@@ -16,6 +16,6 @@ namespace Etherna.VideoImporter.Devcon.Options
 {
     internal sealed class DevconVideoProviderOptions
     {
-        public string DevconSourceFolderPath { get; set; } = default!;
+        public string DevconSourceFolderPath { get; set; } = null!;
     }
 }

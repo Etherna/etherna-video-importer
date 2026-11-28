@@ -61,6 +61,7 @@ Bugs and features are tracked in Jira project **EVI** (https://etherna.atlassian
 - All elements (usings, properties, methods, fields, enum members, etc.) are always alphabetically ordered within their respective sections.
 - Primary constructors are preferred everywhere the constructor is a simple parameter assignment.
 - Keep code clean: remove unused variables, dead code, and redundant imports.
+- Don't extract a private helper method for logic used in a single place — inline it. Reserve helpers for code shared by two or more call sites (or when extraction materially clarifies an otherwise long, complex method).
 - Every source file starts with the standard AGPL-3.0 copyright header (`// Copyright 2022-present Etherna SA` … see any existing file).
 
 ## Naming
@@ -143,7 +144,7 @@ Use principal-style section comments to delimit groups, in this order:
 - Nullable reference types enabled (`<Nullable>enable</Nullable>`)
 - `ArgumentNullException.ThrowIfNull()` for parameter validation
 - `is null` / `is not null` (not `== null`)
-- Prefer `null` over `default` as default value for optional parameters
+- Prefer `null` over `default` wherever the type admits it: optional parameter defaults, late-init member initializers (`= null!`, not `= default!`), returns and assignments. Keep `default` only where `null` can't apply: non-nullable value types (e.g. `CancellationToken cancellationToken = default`) and unconstrained generic type parameters.
 - Throw expressions: `?? throw new InvalidOperationException()`
 
 ## Formatting
@@ -162,6 +163,7 @@ Use principal-style section comments to delimit groups, in this order:
 - Primary constructors everywhere applicable
 - Collection expressions: `[]`, `[..spread]` — prefer them over constructors to initialize any collection (`[]` not `new()`)
 - Target-typed `new()` when type is clear from context (for non-collection types)
+- Lock fields: prefer the dedicated `System.Threading.Lock` type (.NET 9+) over a plain `object` — more expressive, and the compiler enforces correct `lock` usage on it.
 
 ## LINQ
 

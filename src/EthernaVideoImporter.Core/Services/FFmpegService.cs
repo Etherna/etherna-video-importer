@@ -222,9 +222,9 @@ namespace Etherna.VideoImporter.Core.Services
             Directory.CreateDirectory(outputDirectory);
             
             // Compose FFmpeg command args.
-            TimeSpan? duration = default;
+            TimeSpan? duration = null;
             List<string> args;
-            string? masterPlaylistPath = default;
+            string? masterPlaylistPath = null;
             (string filePath, int height, int width)[] outputVariantRefs;
             switch (outputType)
             {

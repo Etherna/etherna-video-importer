@@ -17,6 +17,6 @@ namespace Etherna.VideoImporter.Devcon.Options
     internal sealed class DevconResultReporterOptions
     {
         public bool IsDryRun { get; set; }
-        public string ResultFolderPath { get; set; } = default!;
+        public string ResultFolderPath { get; set; } = null!;
     }
 }

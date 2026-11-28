@@ -25,15 +25,15 @@ namespace Etherna.VideoImporter.Devcon.Models.JsonDto
         
         // Properties.
         [JsonPropertyName("description")]
-        public string Description { get; set; } = default!;
+        public string Description { get; set; } = null!;
         
         [JsonPropertyName("title")]
-        public string Title { get; set; } = default!;
+        public string Title { get; set; } = null!;
         
         [JsonPropertyName(SwarmHashKey)]
         public string? SwarmHash { get; set; }
         
         [JsonPropertyName(YoutubeIdKey)]
-        public string YoutubeId { get; set; } = default!;
+        public string YoutubeId { get; set; } = null!;
     }
 }

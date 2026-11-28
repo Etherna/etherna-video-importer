@@ -36,7 +36,7 @@ namespace Etherna.VideoImporter.Core.Models.FFmpeg
         }
 
         // Properties.
-        public IEnumerable<StreamResult> Streams { get; set; } = default!;
-        public FormatResult Format { get; set; } = default!;
+        public IEnumerable<StreamResult> Streams { get; set; } = null!;
+        public FormatResult Format { get; set; } = null!;
     }
 }
