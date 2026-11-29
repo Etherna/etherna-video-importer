@@ -1,0 +1,873 @@
+﻿// Copyright 2022-present Etherna SA
+// This file is part of Etherna Video Importer.
+// 
+// Etherna Video Importer is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License as published by the Free Software Foundation,
+// either version 3 of the License, or (at your option) any later version.
+// 
+// Etherna Video Importer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See the GNU Affero General Public License for more details.
+// 
+// You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
+// If not, see <https://www.gnu.org/licenses/>.
+
+using Etherna.Authentication;
+using Etherna.Authentication.Native;
+using Etherna.Sdk.Tools.UniversalFiles;
+using Etherna.Sdk.Tools.Video.Models;
+using Etherna.Sdk.Tools.Video.Services;
+using Etherna.Sdk.Users.Index.Clients;
+using Etherna.Sdk.Users.Index.Models;
+using Etherna.SwarmSdk;
+using Etherna.SwarmSdk.Extensions;
+using Etherna.SwarmSdk.Hashing;
+using Etherna.SwarmSdk.Models;
+using Etherna.SwarmSdk.Stores;
+using Etherna.VideoImporter.Core.Models.Domain;
+using Etherna.VideoImporter.Core.Models.Domain.Directories;
+using Etherna.VideoImporter.Core.Options;
+using Etherna.VideoImporter.Core.Services;
+using Moq;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Xunit;
+using Video = Etherna.VideoImporter.Core.Models.Domain.Video;
+
+namespace Etherna.VideoImporter.Core
+{
+    public sealed class EthernaVideoImporterTest : IDisposable
+    {
+        // Consts.
+        private static readonly PostageBatchId ExistingBatchId = PostageBatchId.FromString(new string('e', 64));
+        private const string ExistingIndexId = "existing-index-id";
+        private static readonly SwarmReference ExistingManifestReference = TestData.BuildReference(1);
+        private const string NewIndexId = "new-index-id";
+        private const string SourceName = "test-source";
+        private static readonly SwarmReference UploadedManifestReference = TestData.BuildReference(2);
+        private static readonly string UserEthAddress = TestData.OwnerAddress.ToString();
+
+        // Classes.
+        private sealed record UploadCall(
+            Video Video,
+            bool FundPinning,
+            bool FundDownload,
+            string OwnerEthAddress,
+            ProjectDirectory ProjectDirectory,
+            PostageBatchId? BatchId,
+            bool ProjectDirectoryExisted);
+
+        // Fields.
+        private readonly Mock<IAppVersionService> appVersionServiceMock = new();
+        private readonly Mock<ICleanerVideoService> cleanerVideoServiceMock = new();
+        private readonly Mock<IEthernaUserIndexClient> ethernaIndexClientMock = new();
+        private readonly Mock<IEthernaSignInService> ethernaSignInServiceMock = new();
+        private readonly Hasher hasher = new();
+        private readonly Mock<IIoService> ioServiceMock = new();
+        private readonly Mock<IMigrationService> migrationServiceMock = new();
+        private readonly List<VideoImportResultBase> reportedResults = [];
+        private readonly Mock<IResultReporterService> resultReporterServiceMock = new();
+        private readonly TempDirectory tempDirectory = new();
+        private readonly IUFileProvider uFileProvider = TestData.BuildUFileProvider();
+        private readonly List<UploadCall> uploadCalls = [];
+        private readonly Mock<IVideoManifestService> videoManifestServiceMock = new();
+        private readonly Mock<IVideoProvider> videoProviderMock = new();
+        private readonly Mock<IVideoUploaderService> videoUploaderServiceMock = new();
+        private readonly string workingDirectoryPath;
+
+        // Constructor and dispose.
+        public EthernaVideoImporterTest()
+        {
+            workingDirectoryPath = tempDirectory.GetPath("working");
+
+            appVersionServiceMock.SetupGet(s => s.CurrentVersion).Returns(new Version(0, 4, 0, 0));
+            appVersionServiceMock
+                .Setup(s => s.GetLastVersionAsync())
+                .ReturnsAsync((new Version(0, 4, 0), "https://example.com/release"));
+
+            var authenticatedUserMock = new Mock<IEthernaOpenIdConnectClient>();
+            authenticatedUserMock.Setup(u => u.GetEtherAddressAsync()).ReturnsAsync(UserEthAddress);
+            authenticatedUserMock.Setup(u => u.GetUsernameAsync()).ReturnsAsync("tester");
+            ethernaIndexClientMock.SetupGet(c => c.AuthenticatedUser).Returns(authenticatedUserMock.Object);
+            ethernaIndexClientMock
+                .Setup(c => c.GetIndexParametersAsync(default))
+                .ReturnsAsync(new IndexParameters(1000, 50, 200, 20));
+            SetupIndexedVideos();
+
+            resultReporterServiceMock
+                .Setup(r => r.ReportResultAsync(It.IsAny<VideoImportResultBase>()))
+                .Returns((VideoImportResultBase result) =>
+                {
+                    reportedResults.Add(result);
+                    return Task.CompletedTask;
+                });
+
+            videoProviderMock.SetupGet(p => p.SourceName).Returns(SourceName);
+            videoProviderMock
+                .Setup(p => p.BuildVideoFromMetadataAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()))
+                .Returns(async (VideoMetadataBase metadata, ProjectDirectory _) => await BuildVideoAsync(metadata));
+
+            videoUploaderServiceMock
+                .Setup(u => u.UploadVideoAsync(
+                    It.IsAny<Video>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<string>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<PostageBatchId?>()))
+                .Returns((
+                    Video video,
+                    bool fundPinning,
+                    bool fundDownload,
+                    string ownerEthAddress,
+                    ProjectDirectory projectDirectory,
+                    PostageBatchId? batchId) =>
+                {
+                    //the uploader works in the project directory
+                    projectDirectory.CreateDirectory();
+
+                    uploadCalls.Add(new UploadCall(
+                        video,
+                        fundPinning,
+                        fundDownload,
+                        ownerEthAddress,
+                        projectDirectory,
+                        batchId,
+                        projectDirectory.Exists()));
+                    video.EthernaIndexId ??= NewIndexId;
+                    video.EthernaPermalinkReference = UploadedManifestReference;
+                    return Task.CompletedTask;
+                });
+        }
+
+        public void Dispose() => tempDirectory.Dispose();
+
+        // Tests.
+        [Fact]
+        public async Task RunAsync_CleansTheIndexOnlyWhenRequired()
+        {
+            // Setup.
+            var sourceMetadata = SetupSourceVideos(BuildSourceMetadata("source-1"));
+            var indexedVideos = SetupIndexedVideos(BuildIndexedVideo("another-source-id"));
+            cleanerVideoServiceMock
+                .Setup(c => c.DeleteVideosRemovedFromSourceAsync(sourceMetadata, indexedVideos, true, SourceName))
+                .ReturnsAsync(3);
+            cleanerVideoServiceMock
+                .Setup(c => c.DeleteExogenousVideosAsync(indexedVideos, true))
+                .ReturnsAsync(5);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(
+                importer,
+                removeUnrecognizedVideos: true,
+                removeMissingVideosFromSource: true,
+                unpinRemovedVideos: true);
+
+            // Assert.
+            cleanerVideoServiceMock.Verify(
+                c => c.DeleteVideosRemovedFromSourceAsync(sourceMetadata, indexedVideos, true, SourceName),
+                Times.Once);
+            cleanerVideoServiceMock.Verify(c => c.DeleteExogenousVideosAsync(indexedVideos, true), Times.Once);
+
+            var summary = GetSummary();
+            Assert.Contains("Total video deleted for missing in source: 3", summary);
+            Assert.Contains("Total video deleted because not from this tool: 5", summary);
+        }
+
+        [Fact]
+        public async Task RunAsync_DeletesTheProjectDirectoryOfEveryVideo()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"), BuildSourceMetadata("source-2"));
+            videoProviderMock
+                .Setup(p => p.BuildVideoFromMetadataAsync(
+                    It.Is<VideoMetadataBase>(m => m.SourceId == "source-2"),
+                    It.IsAny<ProjectDirectory>()))
+                .Returns((VideoMetadataBase _, ProjectDirectory projectDirectory) =>
+                {
+                    projectDirectory.CreateDirectory();
+                    File.WriteAllText(Path.Combine(projectDirectory.DirPath, "partial-download"), "content");
+                    return Task.FromException<Video>(new InvalidOperationException("download failed"));
+                });
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            var uploadCall = Assert.Single(uploadCalls);
+            Assert.True(uploadCall.ProjectDirectoryExisted);
+            Assert.StartsWith(workingDirectoryPath, uploadCall.ProjectDirectory.DirPath, StringComparison.Ordinal);
+
+            Assert.True(Directory.Exists(workingDirectoryPath));
+            Assert.Empty(Directory.GetFileSystemEntries(workingDirectoryPath));
+        }
+
+        [Fact]
+        public async Task RunAsync_DoesNotCleanTheIndexByDefault()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"));
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            cleanerVideoServiceMock.VerifyNoOtherCalls();
+
+            var summary = GetSummary();
+            Assert.Contains("Total video deleted for missing in source: 0", summary);
+            Assert.Contains("Total video deleted because not from this tool: 0", summary);
+        }
+
+        [Fact]
+        public async Task RunAsync_FailsTheVideoWhenItsMetadataCanNotBeFetched()
+        {
+            // Setup.
+            var sourceMetadata = new TestVideoMetadata(
+                videoProviderMock.Object,
+                "source-1",
+                fetchHandler: (_, _) => Task.FromResult(false));
+            SetupSourceVideos(sourceMetadata);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            var result = Assert.IsType<VideoImportResultFailed>(Assert.Single(reportedResults));
+            Assert.Equal("Can't fetch source metadata", result.Exception?.Message);
+            Assert.Same(sourceMetadata, result.SourceMetadata);
+            Assert.Equal(1, sourceMetadata.FetchCount);
+            Assert.Empty(uploadCalls);
+        }
+
+        [Theory]
+        [InlineData("A title longer than twenty chars", "description", "Error: Title too long, max length: 20")]
+        [InlineData("title", "A description that is surely longer than the fifty chars allowed", "Error: Description too long, max length: 50")]
+        public async Task RunAsync_FailsTheVideoWhenItsMetadataExceedTheIndexLimits(
+            string title,
+            string description,
+            string expectedMessage)
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1", title, description));
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            var result = Assert.IsType<VideoImportResultFailed>(Assert.Single(reportedResults));
+            Assert.Equal(expectedMessage, result.Exception?.Message);
+            Assert.Empty(uploadCalls);
+            videoProviderMock.Verify(
+                p => p.BuildVideoFromMetadataAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()),
+                Times.Never);
+        }
+
+        [Fact]
+        public async Task RunAsync_FailsTheVideoWhenItsUpdatedMetadataExceedTheIndexLimits()
+        {
+            // Setup.
+            var sourceMetadata = BuildSourceMetadata("source-1", "A title longer than twenty chars");
+            SetupSourceVideos(sourceMetadata);
+            var indexedVideo = BuildIndexedVideo("source-1");
+            SetupIndexedVideos(indexedVideo);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
+                .Returns(OperationType.UpdateManifest);
+            await SetupMigrableManifestAsync();
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            var result = Assert.IsType<VideoImportResultFailed>(Assert.Single(reportedResults));
+            Assert.Equal("Error: Title too long, max length: 20", result.Exception?.Message);
+            Assert.Empty(uploadCalls);
+        }
+
+        [Fact]
+        public async Task RunAsync_FetchesTheMetadataNotFetchedYet()
+        {
+            // Setup.
+            var sourceMetadata = new TestVideoMetadata(
+                videoProviderMock.Object,
+                "source-1",
+                fetchHandler: (metadata, _) =>
+                {
+                    metadata.SetFetchedData("title", "description", TimeSpan.FromSeconds(10));
+                    return Task.FromResult(true);
+                });
+            var alreadyFetchedMetadata = BuildSourceMetadata("source-2");
+            SetupSourceVideos(sourceMetadata, alreadyFetchedMetadata);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            Assert.Equal(1, sourceMetadata.FetchCount);
+            Assert.Equal(0, alreadyFetchedMetadata.FetchCount);
+            Assert.Equal(2, uploadCalls.Count);
+            Assert.All(reportedResults, r => Assert.IsType<VideoImportResultSucceeded>(r));
+        }
+
+        [Fact]
+        public async Task RunAsync_FlushesTheResultsAndPrintsTheSummary()
+        {
+            // Setup.
+            var updatedMetadata = BuildSourceMetadata("updated");
+            var skippedMetadata = BuildSourceMetadata("skipped");
+            SetupSourceVideos(
+                BuildSourceMetadata("new-1"),
+                BuildSourceMetadata("new-2"),
+                updatedMetadata,
+                skippedMetadata,
+                BuildSourceMetadata("failing", "A title longer than twenty chars"));
+            var updatedIndexedVideo = BuildIndexedVideo("updated");
+            var skippedIndexedVideo = BuildIndexedVideo("skipped");
+            SetupIndexedVideos(updatedIndexedVideo, skippedIndexedVideo);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(updatedIndexedVideo, updatedMetadata))
+                .Returns(OperationType.UpdateManifest);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(skippedIndexedVideo, skippedMetadata))
+                .Returns(OperationType.Skip);
+            await SetupMigrableManifestAsync();
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            Assert.Equal(5, reportedResults.Count);
+            resultReporterServiceMock.Verify(r => r.FlushResultOutputAsync(), Times.Once);
+
+            var summary = GetSummary();
+            Assert.Contains("Total video processed: 5", summary);
+            Assert.Contains("Total video imported: 2", summary);
+            Assert.Contains("Total video updated: 1", summary);
+            Assert.Contains("Total video skipped (already present): 1", summary);
+            Assert.Contains("Total video with errors: 1", summary);
+        }
+
+        [Fact]
+        public async Task RunAsync_GoesOnWithTheNextVideoWhenAnImportFails()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("failing"), BuildSourceMetadata("working"));
+            var exception = new InvalidOperationException("upload failed");
+            videoUploaderServiceMock
+                .Setup(u => u.UploadVideoAsync(
+                    It.Is<Video>(v => v.Metadata.SourceId == "failing"),
+                    It.IsAny<bool>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<string>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<PostageBatchId?>()))
+                .ThrowsAsync(exception);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            Assert.Equal(2, reportedResults.Count);
+            var failedResult = Assert.IsType<VideoImportResultFailed>(reportedResults[0]);
+            Assert.Same(exception, failedResult.Exception);
+            Assert.Equal("failing", failedResult.SourceMetadata.SourceId);
+            var succeededResult = Assert.IsType<VideoImportResultSucceeded>(reportedResults[1]);
+            Assert.Equal("working", succeededResult.SourceMetadata.SourceId);
+            ioServiceMock.Verify(io => io.WriteErrorLine("Exception importing video failing", true), Times.Once);
+        }
+
+        [Fact]
+        public async Task RunAsync_GoesOnWhenAResultCanNotBeReported()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"), BuildSourceMetadata("source-2"));
+            resultReporterServiceMock
+                .Setup(r => r.ReportResultAsync(It.Is<VideoImportResultBase>(
+                    result => result.SourceMetadata.SourceId == "source-1")))
+                .ThrowsAsync(new IOException("disk full"));
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            Assert.Equal(2, uploadCalls.Count);
+            Assert.Equal("source-2", Assert.Single(reportedResults).SourceMetadata.SourceId);
+            ioServiceMock.Verify(io => io.WriteErrorLine("Unable to report etherna import result", true), Times.Once);
+            Assert.Contains("Total video processed: 2", GetSummary());
+        }
+
+        [Theory]
+        [InlineData(true, 1)]
+        [InlineData(false, 0)]
+        public async Task RunAsync_GoesOnWithANewVersionOnlyWhenUpdatesAreIgnored(bool ignoreAppUpdates, int expectedSignIns)
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"));
+            appVersionServiceMock
+                .Setup(s => s.GetLastVersionAsync())
+                .ReturnsAsync((new Version(0, 4, 1), "https://example.com/release"));
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer, ignoreAppUpdates: ignoreAppUpdates);
+
+            // Assert.
+            ethernaSignInServiceMock.Verify(s => s.SignInAsync(), Times.Exactly(expectedSignIns));
+            Assert.Equal(expectedSignIns, uploadCalls.Count);
+            ioServiceMock.Verify(
+                io => io.WriteLine(It.Is<string>(s => s.Contains("A new release is available: 0.4.1")), false),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task RunAsync_GoesOnWhenTheLastVersionCanNotBeVerified()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"));
+            appVersionServiceMock
+                .Setup(s => s.GetLastVersionAsync())
+                .ThrowsAsync(new InvalidOperationException("GitHub unavailable"));
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            Assert.Single(uploadCalls);
+            ioServiceMock.Verify(
+                io => io.WriteErrorLine("Unable to verify last version on GitHub", true),
+                Times.Once);
+        }
+
+        [Theory]
+        [InlineData(OperationType.ImportAll, false)]
+        [InlineData(OperationType.Skip, true)]
+        [InlineData(OperationType.UpdateManifest, true)]
+        public async Task RunAsync_ImportsAgainAnIndexedVideoOnItsIndexId(OperationType requiredOperation, bool forceVideoUpload)
+        {
+            // Setup.
+            var sourceMetadata = BuildSourceMetadata("source-1");
+            SetupSourceVideos(sourceMetadata);
+            var indexedVideo = BuildIndexedVideo("source-1");
+            SetupIndexedVideos(indexedVideo);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
+                .Returns(requiredOperation);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer, forceVideoUpload: forceVideoUpload);
+
+            // Assert.
+            var uploadCall = Assert.Single(uploadCalls);
+            Assert.Null(uploadCall.BatchId);
+            Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
+
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.Equal(ExistingIndexId, result.IndexId);
+            Assert.True(result.IsContentUploaded);
+            Assert.True(result.IsManifestUploaded);
+            Assert.Equal(UploadedManifestReference, result.Reference);
+            videoProviderMock.Verify(
+                p => p.BuildVideoFromMetadataAsync(sourceMetadata, It.IsAny<ProjectDirectory>()),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task RunAsync_ImportsANewVideo()
+        {
+            // Setup.
+            var sourceMetadata = BuildSourceMetadata("source-1");
+            SetupSourceVideos(sourceMetadata);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer, fundDownload: true, fundPinning: false);
+
+            // Assert.
+            var uploadCall = Assert.Single(uploadCalls);
+            Assert.Null(uploadCall.BatchId);
+            Assert.True(uploadCall.FundDownload);
+            Assert.False(uploadCall.FundPinning);
+            Assert.Equal(UserEthAddress, uploadCall.OwnerEthAddress);
+            Assert.Same(sourceMetadata, uploadCall.Video.Metadata);
+
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.Equal(NewIndexId, result.IndexId);
+            Assert.True(result.IsContentUploaded);
+            Assert.True(result.IsManifestUploaded);
+            Assert.Equal(UploadedManifestReference, result.Reference);
+            Assert.Same(sourceMetadata, result.SourceMetadata);
+
+            migrationServiceMock.VerifyNoOtherCalls();
+            ethernaIndexClientMock.Verify(c => c.GetAllVideosByOwnerAsync(UserEthAddress, null), Times.Once);
+        }
+
+        [Fact]
+        public async Task RunAsync_ImportsAsNewAVideoIndexedFromAnotherSource()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"));
+            SetupIndexedVideos(BuildIndexedVideo("source-1", sourceProviderName: "another-source"));
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            var uploadCall = Assert.Single(uploadCalls);
+            Assert.Equal(NewIndexId, uploadCall.Video.EthernaIndexId);
+            migrationServiceMock.VerifyNoOtherCalls();
+        }
+
+        [Fact]
+        public async Task RunAsync_ImportsEverythingAgainWhenTheManifestCanNotBeMigrated()
+        {
+            // Setup.
+            var sourceMetadata = BuildSourceMetadata("source-1");
+            SetupSourceVideos(sourceMetadata);
+            var indexedVideo = BuildIndexedVideo("source-1");
+            SetupIndexedVideos(indexedVideo);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
+                .Returns(OperationType.UpdateManifest);
+            videoManifestServiceMock
+                .Setup(s => s.GetPublishedVideoManifestAsync(ExistingManifestReference, It.IsAny<IReadOnlyChunkStore>()))
+                .ThrowsAsync(new KeyNotFoundException("chunk not found"));
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            var uploadCall = Assert.Single(uploadCalls);
+            Assert.Null(uploadCall.BatchId);
+            Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
+
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.True(result.IsContentUploaded);
+            videoProviderMock.Verify(
+                p => p.BuildVideoFromMetadataAsync(sourceMetadata, It.IsAny<ProjectDirectory>()),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task RunAsync_PropagatesASignInFailure()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"));
+            ethernaSignInServiceMock
+                .Setup(s => s.SignInAsync())
+                .ThrowsAsync(new InvalidOperationException("Invalid credentials"));
+            var importer = BuildImporter();
+
+            // Assert.
+            await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(importer));
+            ioServiceMock.Verify(io => io.WriteErrorLine("Error during authentication", true), Times.Once);
+            Assert.Empty(uploadCalls);
+        }
+
+        [Fact]
+        public async Task RunAsync_PropagatesTheFailureOfOpeningTheBrowser()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"));
+            ethernaSignInServiceMock
+                .Setup(s => s.SignInAsync())
+                .ThrowsAsync(new Win32Exception("No browser"));
+            var importer = BuildImporter();
+
+            // Assert.
+            await Assert.ThrowsAsync<Win32Exception>(() => RunAsync(importer));
+            ioServiceMock.Verify(
+                io => io.WriteErrorLine(
+                    "Error opening browser on local system. Try to authenticate with API key.",
+                    true),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task RunAsync_RecognizesAnIndexedVideoByAnOldSourceId()
+        {
+            // Setup.
+            var sourceMetadata = BuildSourceMetadata("source-1", sourceOldIds: ["old-source-1"]);
+            SetupSourceVideos(sourceMetadata);
+            var indexedVideo = BuildIndexedVideo("old-source-1");
+            SetupIndexedVideos(indexedVideo);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
+                .Returns(OperationType.Skip);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            Assert.Empty(uploadCalls);
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.Equal(ExistingIndexId, result.IndexId);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("my-api-key")]
+        public async Task RunAsync_SignsInWithTheFlowOfTheOptions(string? apiKey)
+        {
+            // Setup.
+            SetupSourceVideos();
+            var importer = BuildImporter(apiKey);
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            ethernaSignInServiceMock.Verify(s => s.SignInAsync(), apiKey is null ? Times.Once : Times.Never);
+            ethernaSignInServiceMock.Verify(
+                s => s.SignInAsync(It.IsAny<string>()),
+                apiKey is null ? Times.Never : Times.Once);
+            if (apiKey is not null)
+                ethernaSignInServiceMock.Verify(s => s.SignInAsync(apiKey), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("User tester authenticated", true), Times.Once);
+        }
+
+        [Fact]
+        public async Task RunAsync_SkipsAnIndexedVideoWithUnchangedMetadata()
+        {
+            // Setup.
+            var sourceMetadata = BuildSourceMetadata("source-1");
+            SetupSourceVideos(sourceMetadata);
+            var indexedVideo = BuildIndexedVideo("source-1");
+            SetupIndexedVideos(indexedVideo);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
+                .Returns(OperationType.Skip);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            Assert.Empty(uploadCalls);
+            videoProviderMock.Verify(
+                p => p.BuildVideoFromMetadataAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()),
+                Times.Never);
+
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.Equal(ExistingIndexId, result.IndexId);
+            Assert.False(result.IsContentUploaded);
+            Assert.False(result.IsManifestUploaded);
+            Assert.Equal(ExistingManifestReference, result.Reference);
+        }
+
+        [Fact]
+        public async Task RunAsync_UpdatesOnlyTheManifestOfAnIndexedVideoWithChangedMetadata()
+        {
+            // Setup.
+            var sourceMetadata = BuildSourceMetadata("source-1", "New title");
+            SetupSourceVideos(sourceMetadata);
+            var indexedVideo = BuildIndexedVideo("source-1");
+            SetupIndexedVideos(indexedVideo);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
+                .Returns(OperationType.UpdateManifest);
+            var (thumbnail, videoEncoding) = await SetupMigrableManifestAsync();
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer, fundDownload: true, fundPinning: true);
+
+            // Assert.
+            //the files already on swarm are reused, with the postage batch of the indexed video
+            var uploadCall = Assert.Single(uploadCalls);
+            Assert.Equal(ExistingBatchId, uploadCall.BatchId);
+            Assert.True(uploadCall.FundDownload);
+            Assert.True(uploadCall.FundPinning);
+            Assert.Equal(UserEthAddress, uploadCall.OwnerEthAddress);
+            Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
+            Assert.Same(sourceMetadata, uploadCall.Video.Metadata);
+            Assert.Equal([thumbnail], uploadCall.Video.ThumbnailFiles);
+            Assert.Same(videoEncoding, uploadCall.Video.VideoEncoding);
+            videoProviderMock.Verify(
+                p => p.BuildVideoFromMetadataAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()),
+                Times.Never);
+
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.Equal(ExistingIndexId, result.IndexId);
+            Assert.False(result.IsContentUploaded);
+            Assert.True(result.IsManifestUploaded);
+            Assert.Equal(UploadedManifestReference, result.Reference);
+        }
+
+        [Fact]
+        public async Task RunAsync_UsesTheCustomWorkingDirectory()
+        {
+            // Setup.
+            SetupSourceVideos();
+            WorkingDirectory? providerWorkingDirectory = null;
+            videoProviderMock
+                .Setup(p => p.GetVideosMetadataAsync(It.IsAny<WorkingDirectory>()))
+                .Returns((WorkingDirectory workingDirectory) =>
+                {
+                    providerWorkingDirectory = workingDirectory;
+                    return Task.FromResult<VideoMetadataBase[]>([]);
+                });
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            Assert.Equal(workingDirectoryPath, providerWorkingDirectory?.DirPath);
+            Assert.True(Directory.Exists(workingDirectoryPath));
+        }
+
+        // Helpers.
+        private EthernaVideoImporter BuildImporter(string? apiKey = null) =>
+            new(
+                appVersionServiceMock.Object,
+                Mock.Of<ISwarmClient>(),
+                cleanerVideoServiceMock.Object,
+                ethernaIndexClientMock.Object,
+                ethernaSignInServiceMock.Object,
+                hasher,
+                ioServiceMock.Object,
+                migrationServiceMock.Object,
+                Microsoft.Extensions.Options.Options.Create(new EthernaVideoImporterOptions
+                {
+                    ApiKey = apiKey,
+                    CustomWorkingDirectory = workingDirectoryPath
+                }),
+                resultReporterServiceMock.Object,
+                videoManifestServiceMock.Object,
+                videoProviderMock.Object,
+                videoUploaderServiceMock.Object);
+
+        private IndexedVideo BuildIndexedVideo(string sourceId, string sourceProviderName = SourceName) =>
+            TestData.BuildIndexedVideo(
+                ExistingIndexId,
+                new VideoManifestPersonalData(
+                    CommonConsts.ImporterIdentifier,
+                    "0.4.0.0",
+                    sourceProviderName,
+                    hasher.ComputeHash(sourceId).ToHex()),
+                "title",
+                "description",
+                ExistingManifestReference,
+                ExistingBatchId);
+
+        private TestVideoMetadata BuildSourceMetadata(
+            string sourceId,
+            string title = "title",
+            string description = "description",
+            IEnumerable<string>? sourceOldIds = null) =>
+            new(videoProviderMock.Object, sourceId, title, description, TimeSpan.FromSeconds(10), sourceOldIds);
+
+        private async Task<Video> BuildVideoAsync(VideoMetadataBase metadata)
+        {
+            var directoryPath = tempDirectory.GetPath("videos", Guid.NewGuid().ToString());
+            Directory.CreateDirectory(directoryPath);
+
+            return new Video(
+                metadata,
+                [],
+                [await TestData.CreateThumbnailFileAsync(uFileProvider, Path.Combine(directoryPath, "thumb.jpg"), 64, 36)],
+                TestData.BuildMp4VideoEncoding(uFileProvider, Path.Combine(directoryPath, "video"), [(720, 1280)]));
+        }
+
+        private string GetSummary() =>
+            ioServiceMock.Invocations
+                .Where(i => i.Method.Name == nameof(IIoService.WriteSuccessLine))
+                .Select(i => (string)i.Arguments[0]!)
+                .Single(s => s.StartsWith("Import completed.", StringComparison.Ordinal));
+
+        private static Task RunAsync(
+            EthernaVideoImporter importer,
+            bool removeUnrecognizedVideos = false,
+            bool removeMissingVideosFromSource = false,
+            bool forceVideoUpload = false,
+            bool fundDownload = false,
+            bool fundPinning = false,
+            bool unpinRemovedVideos = false,
+            bool ignoreAppUpdates = false) =>
+            importer.RunAsync(
+                removeUnrecognizedVideos,
+                removeMissingVideosFromSource,
+                forceVideoUpload,
+                fundDownload,
+                fundPinning,
+                unpinRemovedVideos,
+                ignoreAppUpdates);
+
+        private IndexedVideo[] SetupIndexedVideos(params IndexedVideo[] indexedVideos)
+        {
+            ethernaIndexClientMock
+                .Setup(c => c.GetAllVideosByOwnerAsync(UserEthAddress, null))
+                .ReturnsAsync(indexedVideos);
+            return indexedVideos;
+        }
+
+        private async Task<(ThumbnailFile Thumbnail, VideoEncodingBase VideoEncoding)> SetupMigrableManifestAsync()
+        {
+            var directoryPath = tempDirectory.GetPath("migrated");
+            Directory.CreateDirectory(directoryPath);
+            var thumbnail = await TestData.CreateThumbnailFileAsync(
+                uFileProvider,
+                Path.Combine(directoryPath, "thumb.jpg"),
+                64,
+                36);
+            VideoEncodingBase videoEncoding = TestData.BuildMp4VideoEncoding(
+                uFileProvider,
+                Path.Combine(directoryPath, "video"),
+                [(720, 1280)]);
+
+            var manifest = new VideoManifest(
+                16f / 9,
+                new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                "description",
+                TimeSpan.FromSeconds(10),
+                "title",
+                TestData.OwnerAddress,
+                null,
+                [],
+                new VideoManifestImage(
+                    16f / 9,
+                    thumbnail.Blurhash,
+                    [new VideoManifestImageSource("thumb.jpg", ImageType.Jpeg, 64, TestData.BuildReference(10))]),
+                []);
+            videoManifestServiceMock
+                .Setup(s => s.GetPublishedVideoManifestAsync(ExistingManifestReference, It.IsAny<IReadOnlyChunkStore>()))
+                .ReturnsAsync(new PublishedVideoManifest(ExistingManifestReference, manifest, []));
+            migrationServiceMock
+                .Setup(m => m.DownloadThumbnailFile(ExistingManifestReference, It.IsAny<SwarmUri>()))
+                .ReturnsAsync(thumbnail);
+            migrationServiceMock
+                .Setup(m => m.DownloadVideoEncodingFromManifestAsync(ExistingManifestReference, manifest))
+                .ReturnsAsync(videoEncoding);
+
+            return (thumbnail, videoEncoding);
+        }
+
+        private VideoMetadataBase[] SetupSourceVideos(params VideoMetadataBase[] sourceVideosMetadata)
+        {
+            videoProviderMock
+                .Setup(p => p.GetVideosMetadataAsync(It.IsAny<WorkingDirectory>()))
+                .ReturnsAsync(sourceVideosMetadata);
+            return sourceVideosMetadata;
+        }
+    }
+}

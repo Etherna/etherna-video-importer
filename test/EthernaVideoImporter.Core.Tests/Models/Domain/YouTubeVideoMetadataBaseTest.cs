@@ -1,0 +1,157 @@
+﻿// Copyright 2022-present Etherna SA
+// This file is part of Etherna Video Importer.
+// 
+// Etherna Video Importer is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License as published by the Free Software Foundation,
+// either version 3 of the License, or (at your option) any later version.
+// 
+// Etherna Video Importer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See the GNU Affero General Public License for more details.
+// 
+// You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
+// If not, see <https://www.gnu.org/licenses/>.
+
+using Etherna.VideoImporter.Core.Services;
+using Moq;
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace Etherna.VideoImporter.Core.Models.Domain
+{
+    public sealed class YouTubeVideoMetadataBaseTest : IDisposable
+    {
+        // Consts.
+        private const string VideoId = "dQw4w9WgXcQ";
+
+        // Fields.
+        private readonly FakeYouTube fakeYouTube = new();
+        private readonly Mock<IIoService> ioServiceMock = new();
+
+        // Dispose.
+        public void Dispose() => fakeYouTube.Dispose();
+
+        // Tests.
+        [Fact]
+        public void Constructor_KeepsUrlAndPlaylistName()
+        {
+            // Action.
+            var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}", "My playlist");
+
+            // Assert.
+            Assert.Null(metadata.ChannelName);
+            Assert.False(metadata.IsDataFetched);
+            Assert.Equal("My playlist", metadata.PlaylistName);
+            Assert.Empty(metadata.SourceOldIds);
+            Assert.Null(metadata.Thumbnail);
+            Assert.Equal($"https://www.youtube.com/watch?v={VideoId}", metadata.YoutubeUrl);
+        }
+
+        [Fact]
+        public async Task TryFetchMetadataAsync_FailsWithoutRetryingWhenTheVideoIsUnavailable()
+        {
+            // Setup.
+            fakeYouTube.AddUnavailableVideo(VideoId);
+            var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}");
+
+            // Action.
+            var result = await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
+
+            // Assert.
+            Assert.False(result);
+            Assert.False(metadata.IsDataFetched);
+            Assert.Single(fakeYouTube.RequestedUris);
+            ioServiceMock.Verify(
+                io => io.WriteErrorLine($"Unavailable video: https://www.youtube.com/watch?v={VideoId}. Skipped", true),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task TryFetchMetadataAsync_FetchesTheDataOfTheVideo()
+        {
+            // Setup.
+            fakeYouTube.AddVideo(VideoId, "My title", "My description", "My channel", 212, 4096, 2304);
+            var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}");
+
+            // Action.
+            var result = await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
+
+            // Assert.
+            Assert.True(result);
+            Assert.True(metadata.IsDataFetched);
+            Assert.Equal("My channel", metadata.ChannelName);
+            Assert.Equal("My description", metadata.Description);
+            Assert.Equal(TimeSpan.FromSeconds(212), metadata.Duration);
+            Assert.Equal("My title", metadata.Title);
+
+            //the thumbnail with the highest resolution is chosen
+            Assert.NotNull(metadata.Thumbnail);
+            Assert.Equal((4096, 2304), (metadata.Thumbnail.Resolution.Width, metadata.Thumbnail.Resolution.Height));
+            Assert.Equal($"https://i.ytimg.com/vi/{VideoId}/custom.jpg", metadata.Thumbnail.Url);
+
+            ioServiceMock.Verify(io => io.WriteLine("Fetched YouTube metadata for My title", true), Times.Once);
+        }
+
+        [Fact]
+        public async Task TryFetchMetadataAsync_ThrowsWithALiveStream()
+        {
+            // Setup.
+            //a live stream has no duration
+            fakeYouTube.AddVideo(VideoId, "My live", "My description", "My channel", null);
+            var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}");
+
+            // Assert.
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => metadata.TryFetchMetadataAsync(ioServiceMock.Object));
+            Assert.Equal("Live streams are not supported", exception.Message);
+            Assert.False(metadata.IsDataFetched);
+        }
+
+        [Fact]
+        public async Task TryFetchMetadataAsync_ThrowsWithANullIoService()
+        {
+            // Setup.
+            var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}");
+
+            // Assert.
+            await Assert.ThrowsAsync<ArgumentNullException>(() => metadata.TryFetchMetadataAsync(null!));
+        }
+
+        [Theory]
+        [InlineData("https://www.youtube.com/watch?v=dQw4w9WgXcQ")]
+        [InlineData("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf")]
+        [InlineData("https://www.youtube.com/watch?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf&v=dQw4w9WgXcQ")]
+        [InlineData("https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=10s")]
+        [InlineData("https://youtu.be/dQw4w9WgXcQ")]
+        [InlineData("https://youtu.be/dQw4w9WgXcQ?t=10")]
+        [InlineData("https://www.youtube.com/embed/dQw4w9WgXcQ")]
+        [InlineData("https://www.youtube.com/shorts/dQw4w9WgXcQ")]
+        [InlineData("https://www.youtube.com/live/dQw4w9WgXcQ?feature=share")]
+        public void YoutubeId_IsExtractedFromTheUrl(string youtubeUrl)
+        {
+            // Setup.
+            var metadata = BuildMetadata(youtubeUrl);
+
+            // Assert.
+            Assert.Equal(VideoId, metadata.YoutubeId);
+            Assert.Equal(VideoId, metadata.SourceId);
+            Assert.Equal([VideoId], metadata.AllSourceIds.ToArray());
+        }
+
+        [Fact]
+        public void YoutubeId_IsExtractedFromAUrlEndingWithASlash()
+        {
+            // Setup.
+            var metadata = BuildMetadata($"https://youtu.be/{VideoId}/");
+
+            // Assert.
+            Assert.Equal(VideoId, metadata.YoutubeId);
+        }
+
+        // Helpers.
+        private TestYouTubeVideoMetadata BuildMetadata(string youtubeUrl, string? playlistName = null) =>
+            new(fakeYouTube.BuildDownloader(), youtubeUrl, playlistName, Mock.Of<IVideoProvider>());
+    }
+}

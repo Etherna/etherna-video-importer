@@ -1,0 +1,36 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Etherna.VideoImporter.Devcon</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <Nullable>enable</Nullable>
+    
+    <NoWarn>NU1902;NU1903</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="Moq" Version="4.21.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Test helpers shared with the tests of the core project. -->
+    <Compile Include="..\EthernaVideoImporter.Core.Tests\ConsoleCollection.cs" Link="Shared\ConsoleCollection.cs" />
+    <Compile Include="..\EthernaVideoImporter.Core.Tests\FakeYouTube.cs" Link="Shared\FakeYouTube.cs" />
+    <Compile Include="..\EthernaVideoImporter.Core.Tests\TempDirectory.cs" Link="Shared\TempDirectory.cs" />
+    <Compile Include="..\EthernaVideoImporter.Core.Tests\TestData.cs" Link="Shared\TestData.cs" />
+    <Compile Include="..\EthernaVideoImporter.Core.Tests\TestVideoMetadata.cs" Link="Shared\TestVideoMetadata.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\EthernaVideoImporter.Devcon\EthernaVideoImporter.Devcon.csproj" />
+  </ItemGroup>
+
+</Project>

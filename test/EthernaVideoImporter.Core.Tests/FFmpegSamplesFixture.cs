@@ -1,0 +1,145 @@
+﻿// Copyright 2022-present Etherna SA
+// This file is part of Etherna Video Importer.
+// 
+// Etherna Video Importer is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License as published by the Free Software Foundation,
+// either version 3 of the License, or (at your option) any later version.
+// 
+// Etherna Video Importer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See the GNU Affero General Public License for more details.
+// 
+// You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
+// If not, see <https://www.gnu.org/licenses/>.
+
+using System;
+using System.Diagnostics;
+using System.IO;
+
+namespace Etherna.VideoImporter.Core
+{
+    /// <summary>
+    /// Small media files generated with FFmpeg, each one at its first use
+    /// </summary>
+    public sealed class FFmpegSamplesFixture : IDisposable
+    {
+        // Fields.
+        private readonly Lazy<string> audioPath;
+        private readonly Lazy<string> longVideoPath;
+        private readonly Lazy<string> lowResolutionVideoPath;
+        private readonly TempDirectory tempDirectory = new();
+        private readonly Lazy<string> videoPath;
+        private readonly Lazy<string> videoWithSubtitlesPath;
+        private readonly Lazy<string> videoWithoutAudioPath;
+
+        // Constructor and dispose.
+        public FFmpegSamplesFixture()
+        {
+            audioPath = new(CreateAudio);
+            longVideoPath = new(CreateLongVideo);
+            lowResolutionVideoPath = new(() => CreateVideo("low-resolution.mp4", 320, 240, true));
+            videoPath = new(() => CreateVideo("video.mp4", 1280, 720, true));
+            videoWithSubtitlesPath = new(CreateVideoWithSubtitles);
+            videoWithoutAudioPath = new(() => CreateVideo("without-audio.mp4", 640, 360, false));
+        }
+
+        public void Dispose() => tempDirectory.Dispose();
+
+        // Properties.
+        /// <summary>An audio only file of 2 seconds</summary>
+        public string AudioPath => audioPath.Value;
+
+        /// <summary>A 64x36 video of 25 hours at a frame by second, without any audio track</summary>
+        public string LongVideoPath => longVideoPath.Value;
+
+        /// <summary>A 320x240 video of 2 seconds, with an audio track</summary>
+        public string LowResolutionVideoPath => lowResolutionVideoPath.Value;
+
+        /// <summary>A 1280x720 video of 2 seconds, with an audio track</summary>
+        public string VideoPath => videoPath.Value;
+
+        /// <summary>A 640x360 matroska video of 2 seconds, with an english and an italian subtitle track</summary>
+        public string VideoWithSubtitlesPath => videoWithSubtitlesPath.Value;
+
+        /// <summary>A 640x360 video of 2 seconds, without any audio track</summary>
+        public string VideoWithoutAudioPath => videoWithoutAudioPath.Value;
+
+        // Helpers.
+        private string CreateAudio()
+        {
+            var filePath = tempDirectory.GetPath("audio.m4a");
+            RunFFmpeg(["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", "aac", filePath]);
+            return filePath;
+        }
+
+        private string CreateLongVideo()
+        {
+            var filePath = tempDirectory.GetPath("long.mp4");
+            RunFFmpeg(
+            [
+                "-f", "lavfi", "-i", "color=size=64x36:rate=1:duration=90000",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                filePath
+            ]);
+            return filePath;
+        }
+
+        private string CreateVideo(string fileName, int width, int height, bool withAudio)
+        {
+            var filePath = tempDirectory.GetPath(fileName);
+            string[] audioInputArgs = withAudio ? ["-f", "lavfi", "-i", "sine=frequency=440:duration=2"] : [];
+            string[] audioOutputArgs = withAudio ? ["-c:a", "aac"] : [];
+
+            RunFFmpeg(
+            [
+                "-f", "lavfi", "-i", $"testsrc=size={width}x{height}:rate=10:duration=2",
+                .. audioInputArgs,
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                .. audioOutputArgs,
+                filePath
+            ]);
+            return filePath;
+        }
+
+        private string CreateVideoWithSubtitles()
+        {
+            var filePath = tempDirectory.GetPath("with-subtitles.mkv");
+            var englishSubtitlesPath = tempDirectory.GetPath("en.srt");
+            var italianSubtitlesPath = tempDirectory.GetPath("it.srt");
+            File.WriteAllText(englishSubtitlesPath, "1\n00:00:00,000 --> 00:00:01,500\nHello world\n");
+            File.WriteAllText(italianSubtitlesPath, "1\n00:00:00,000 --> 00:00:01,500\nCiao mondo\n");
+
+            RunFFmpeg(
+            [
+                "-f", "lavfi", "-i", "testsrc=size=640x360:rate=10:duration=2",
+                "-i", englishSubtitlesPath,
+                "-i", italianSubtitlesPath,
+                "-map", "0:v", "-map", "1:s", "-map", "2:s",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:s", "srt",
+                filePath
+            ]);
+            return filePath;
+        }
+
+        private static void RunFFmpeg(string[] args)
+        {
+            var startInfo = new ProcessStartInfo(
+                FFmpegLocator.FFmpegPath ?? throw new InvalidOperationException(FFmpegLocator.UnavailableMessage))
+            {
+                RedirectStandardError = true,
+                UseShellExecute = false
+            };
+            foreach (var arg in (string[])["-loglevel", "error", "-nostdin", "-y", .. args])
+                startInfo.ArgumentList.Add(arg);
+
+            using var process = Process.Start(startInfo) ??
+                                throw new InvalidOperationException("Can't start FFmpeg");
+            var errors = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+
+            if (process.ExitCode != 0)
+                throw new InvalidOperationException($"FFmpeg failed with exit code {process.ExitCode}: {errors}");
+        }
+    }
+}
