@@ -1,0 +1,49 @@
+name: Test
+
+# Also invoked as a reusable workflow by the publish workflow, which blocks on its result.
+# Push to main is not listed here: a release is a tag, and the publish workflow runs the tests on it.
+on:
+  pull_request:
+  push:
+    branches:
+      - dev
+      - 'hotfix/**'
+      - 'release/**'
+  workflow_call:
+
+env:
+  # GitVersion can send sampled usage telemetry: opt out
+  GITVERSION_TELEMETRY_OPTOUT: 1
+
+jobs:
+  test:
+    name: Test
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup dotnet
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # The tests that run FFmpeg are skipped where it is not installed: without it the job would be
+      # green on a suite that did not test the encoding. The version commands fail the step if it is missing.
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Build with dotnet
+        run: dotnet build EthernaVideoImporter.sln --configuration Release
+
+      - name: Run tests
+        run: dotnet test EthernaVideoImporter.sln --configuration Release --no-build
