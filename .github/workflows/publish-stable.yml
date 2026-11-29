@@ -10,8 +10,13 @@ env:
   GITVERSION_TELEMETRY_OPTOUT: 1
 
 jobs:
+  test:
+    name: Test
+    uses: ./.github/workflows/test.yml
+
   release:
     name: Release
+    needs: test
 
     strategy:
       matrix:
