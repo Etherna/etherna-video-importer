@@ -1,0 +1,730 @@
+﻿// Copyright 2022-present Etherna SA
+// This file is part of Etherna Video Importer.
+// 
+// Etherna Video Importer is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License as published by the Free Software Foundation,
+// either version 3 of the License, or (at your option) any later version.
+// 
+// Etherna Video Importer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See the GNU Affero General Public License for more details.
+// 
+// You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
+// If not, see <https://www.gnu.org/licenses/>.
+
+using Etherna.Sdk.Tools.UniversalFiles;
+using Etherna.Sdk.Tools.Video.Models;
+using Etherna.Sdk.Tools.Video.Services;
+using Etherna.Sdk.Users.Gateway.Services;
+using Etherna.Sdk.Users.Index.Clients;
+using Etherna.SwarmSdk.Extensions;
+using Etherna.SwarmSdk.Hashing;
+using Etherna.SwarmSdk.Models;
+using Etherna.SwarmSdk.Services;
+using Etherna.SwarmSdk.Stores;
+using Etherna.VideoImporter.Core.Models.Domain;
+using Etherna.VideoImporter.Core.Models.Domain.Directories;
+using Etherna.VideoImporter.Core.Options;
+using Moq;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+using Xunit;
+using Video = Etherna.VideoImporter.Core.Models.Domain.Video;
+
+namespace Etherna.VideoImporter.Core.Services
+{
+    //the uploader writes its retries on the console
+    [Collection(ConsoleCollection.Name)]
+    public sealed class VideoUploaderServiceTest : IDisposable
+    {
+        // Consts.
+        private static readonly PostageBatchId BoughtBatchId = PostageBatchId.FromString(new string('b', 64));
+        private static readonly Version CurrentVersion = new(0, 4, 0, 0);
+        private const string NewIndexId = "new-index-id";
+        private static readonly string OwnerAddress = TestData.OwnerAddress.ToString();
+        private const string SourceId = "source-id";
+        private const string SourceName = "test-source";
+
+        // Fields.
+        private readonly Mock<IAppVersionService> appVersionServiceMock = new();
+        private readonly ChunkService chunkService = new();
+        private readonly Mock<IEthernaUserIndexClient> ethernaIndexClientMock = new();
+        private readonly Mock<IGatewayService> gatewayServiceMock = new();
+        private readonly Hasher hasher = new();
+        private readonly Mock<IIoService> ioServiceMock = new();
+        private readonly ProjectDirectory projectDirectory;
+        private readonly List<(int Depth, BzzValue Amount)> purchasedBatches = [];
+        private readonly TempDirectory tempDirectory = new();
+        private readonly IUFileProvider uFileProvider = TestData.BuildUFileProvider();
+        private readonly List<(SwarmChunk[] Chunks, PostageBatchId BatchId)> uploadedChunkBatches = [];
+        private readonly VideoManifestService videoManifestService;
+        private readonly Mock<IVideoProvider> videoProviderMock = new();
+
+        // Constructor and dispose.
+        public VideoUploaderServiceTest()
+        {
+            projectDirectory = new WorkingDirectory(tempDirectory.DirPath).NewProjectDirectory();
+            videoManifestService = new VideoManifestService(chunkService);
+
+            appVersionServiceMock.SetupGet(s => s.CurrentVersion).Returns(CurrentVersion);
+            ethernaIndexClientMock
+                .Setup(c => c.PublishNewVideoAsync(
+                    It.IsAny<SwarmReference>(),
+                    It.IsAny<PostageBatchId?>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(NewIndexId);
+            gatewayServiceMock
+                .Setup(g => g.BuyPostageBatchAsync(
+                    It.IsAny<BzzValue>(),
+                    It.IsAny<int>(),
+                    It.IsAny<string?>(),
+                    It.IsAny<bool?>(),
+                    It.IsAny<ulong?>(),
+                    It.IsAny<XDaiValue?>(),
+                    It.IsAny<Action?>(),
+                    It.IsAny<Action<PostageBatchId>?>(),
+                    It.IsAny<Action?>(),
+                    It.IsAny<Action?>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((
+                    BzzValue amount,
+                    int depth,
+                    string? _,
+                    bool? _,
+                    ulong? _,
+                    XDaiValue? _,
+                    Action? onWaitingBatchCreation,
+                    Action<PostageBatchId>? onBatchCreated,
+                    Action? onWaitingBatchUsable,
+                    Action? onBatchUsable,
+                    CancellationToken _) =>
+                {
+                    purchasedBatches.Add((depth, amount));
+                    onWaitingBatchCreation?.Invoke();
+                    onBatchCreated?.Invoke(BoughtBatchId);
+                    onWaitingBatchUsable?.Invoke();
+                    onBatchUsable?.Invoke();
+                    return Task.FromResult((BoughtBatchId, EthTxHash.Zero));
+                });
+            gatewayServiceMock
+                .Setup(g => g.ChunksBulkUploadAsync(
+                    It.IsAny<SwarmChunk[]>(),
+                    It.IsAny<PostageBatchId>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((SwarmChunk[] chunks, PostageBatchId batchId, CancellationToken _) =>
+                {
+                    uploadedChunkBatches.Add((chunks, batchId));
+                    return Task.CompletedTask;
+                });
+            gatewayServiceMock
+                .Setup(g => g.CreatePinAsync(
+                    It.IsAny<SwarmReference>(),
+                    It.IsAny<RedundancyLevel?>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            gatewayServiceMock
+                .Setup(g => g.GetChainStateAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ChainState(1, 1, BzzValue.FromPlurDecimal(24000), BzzValue.FromInt32(0), 12));
+            videoProviderMock.SetupGet(p => p.SourceName).Returns(SourceName);
+        }
+
+        public void Dispose() => tempDirectory.Dispose();
+
+        // Tests.
+        [Theory]
+        [InlineData(ConsoleKey.Y)]
+        [InlineData(ConsoleKey.Enter)]
+        public async Task UploadVideoAsync_BuysTheBatchWhenTheUserConfirms(ConsoleKey confirmKey)
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var options = new VideoUploaderServiceOptions();
+            ioServiceMock.Setup(io => io.ReadKey()).Returns(new ConsoleKeyInfo('\0', confirmKey, false, false, false));
+            var videoUploaderService = BuildVideoUploaderService(options);
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            Assert.Single(purchasedBatches);
+            Assert.False(options.AcceptPurchaseOfAllBatches);
+            ioServiceMock.Verify(io => io.ReadKey(), Times.Once);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_AsksAgainAfterAnInvalidSelection()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            ioServiceMock.SetupSequence(io => io.ReadKey())
+                .Returns(new ConsoleKeyInfo('x', ConsoleKey.X, false, false, false))
+                .Returns(new ConsoleKeyInfo('y', ConsoleKey.Y, false, false, false));
+            var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions());
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            Assert.Single(purchasedBatches);
+            ioServiceMock.Verify(io => io.ReadKey(), Times.Exactly(2));
+            ioServiceMock.Verify(io => io.WriteLine("Invalid selection", true), Times.Once);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_BuysABatchWithTheRequiredDepthAndTheAmountOfTheTtl()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var ttl = TimeSpan.FromDays(30);
+            var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions
+            {
+                AcceptPurchaseOfAllBatches = true,
+                TtlPostageStamp = ttl
+            });
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            var (depth, amount) = Assert.Single(purchasedBatches);
+            Assert.Equal(PostageBatch.CalculateAmount(BzzValue.FromPlurDecimal(24000), ttl), amount);
+            Assert.InRange(depth, PostageBatch.MinDepth, PostageBatch.MaxDepth);
+            ioServiceMock.Verify(io => io.ReadKey(), Times.Never);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_ConfirmsEveryNextPurchaseWhenTheUserAcceptsAll()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var options = new VideoUploaderServiceOptions();
+            ioServiceMock.Setup(io => io.ReadKey()).Returns(new ConsoleKeyInfo('a', ConsoleKey.A, false, false, false));
+            var videoUploaderService = BuildVideoUploaderService(options);
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            Assert.Single(purchasedBatches);
+            Assert.True(options.AcceptPurchaseOfAllBatches);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_CreatesAManifestWithTheVideoData()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync(withSubtitles: true);
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                video.EthernaPermalinkReference!.Value,
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+            var manifest = publishedManifest.Manifest;
+            Assert.NotNull(manifest);
+
+            Assert.Equal(video.AspectRatio, manifest.AspectRatio);
+            Assert.Equal("My description", manifest.Description);
+            Assert.Equal(TimeSpan.FromSeconds(12), manifest.Duration);
+            Assert.Equal(TestData.OwnerAddress, manifest.OwnerEthAddress);
+            Assert.Equal("My title", manifest.Title);
+
+            Assert.Equal(
+                new VideoManifestPersonalData(
+                    CommonConsts.ImporterIdentifier,
+                    "0.4.0.0",
+                    SourceName,
+                    hasher.ComputeHash(SourceId).ToHex()),
+                manifest.PersonalData);
+
+            Assert.Equal(
+                [
+                    "sources/hls/master.m3u8",
+                    "sources/hls/360p/playlist.m3u8",
+                    "sources/hls/720p/playlist.m3u8"
+                ],
+                manifest.VideoSources.Select(s => s.Uri.ToString()));
+            Assert.All(manifest.VideoSources, s => Assert.Equal(VideoType.Hls, s.Metadata.VideoType));
+            Assert.Equal([null, "360p", "720p"], manifest.VideoSources.Select(s => s.Metadata.Quality));
+            Assert.Equal(
+                [0, .. video.VideoEncoding.Variants.Select(v => v.TotalByteSize)],
+                manifest.VideoSources.Select(s => s.Metadata.TotalSourceSize));
+
+            Assert.NotNull(manifest.Thumbnail);
+            Assert.Equal(video.AspectRatio, manifest.Thumbnail.AspectRatio);
+            Assert.Equal(video.ThumbnailBlurhash, manifest.Thumbnail.Blurhash);
+            Assert.Equal([48, 96], manifest.Thumbnail.Sources.Select(s => s.Metadata.Width));
+
+            var (_, captionSource) = Assert.Single(manifest.CaptionSources);
+            Assert.Equal("English", captionSource.Label);
+            Assert.Equal("en", captionSource.LanguageCode);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_DoesNotBuyABatchWhenOneIsGiven()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var givenBatchId = PostageBatchId.FromString(new string('a', 64));
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(
+                video,
+                false,
+                false,
+                OwnerAddress,
+                projectDirectory,
+                givenBatchId);
+
+            // Assert.
+            Assert.Empty(purchasedBatches);
+            Assert.NotEmpty(uploadedChunkBatches);
+            Assert.All(uploadedChunkBatches, b => Assert.Equal(givenBatchId, b.BatchId));
+            ethernaIndexClientMock.Verify(
+                c => c.PublishNewVideoAsync(
+                    video.EthernaPermalinkReference!.Value,
+                    givenBatchId,
+                    It.IsAny<CancellationToken>()),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_DoesNotChunkAgainTheFilesAlreadyOnSwarm()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var allFiles = GetAllFiles(video).ToArray();
+            for (var i = 0; i < allFiles.Length; i++)
+                allFiles[i].SwarmReference = TestData.BuildReference(1000 + i);
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            //only the chunks of the new manifest are created and uploaded
+            Assert.Equal(
+                Enumerable.Range(1000, allFiles.Length).Select(TestData.BuildReference),
+                allFiles.Select(f => f.SwarmReference!.Value));
+
+            var uploadedHashes = uploadedChunkBatches.SelectMany(b => b.Chunks).Select(c => c.Hash).ToHashSet();
+            Assert.DoesNotContain(uploadedHashes, h => allFiles.Any(f => f.SwarmReference!.Value.Hash == h));
+            Assert.Contains(video.EthernaPermalinkReference!.Value.Hash, uploadedHashes);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_DoesNotFailWhenTheDownloadFundingFails()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            gatewayServiceMock
+                .Setup(g => g.FundResourceDownloadAsync(It.IsAny<SwarmReference>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("gateway unavailable"));
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, true, OwnerAddress, projectDirectory);
+
+            // Assert.
+            Assert.Equal(NewIndexId, video.EthernaIndexId);
+            ioServiceMock.Verify(io => io.WriteError("Error funding public download"), Times.Once);
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public async Task UploadVideoAsync_FundsPinningAndDownloadOnlyWhenRequired(bool fundPinning, bool fundDownload)
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, fundPinning, fundDownload, OwnerAddress, projectDirectory);
+
+            // Assert.
+            var manifestReference = video.EthernaPermalinkReference!.Value;
+            gatewayServiceMock.Verify(
+                g => g.CreatePinAsync(manifestReference, null, It.IsAny<CancellationToken>()),
+                fundPinning ? Times.Once : Times.Never);
+            gatewayServiceMock.Verify(
+                g => g.FundResourceDownloadAsync(manifestReference, It.IsAny<CancellationToken>()),
+                fundDownload ? Times.Once : Times.Never);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_PublishesANewVideoOnTheIndex()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            Assert.Equal(NewIndexId, video.EthernaIndexId);
+            ethernaIndexClientMock.Verify(
+                c => c.PublishNewVideoAsync(
+                    video.EthernaPermalinkReference!.Value,
+                    BoughtBatchId,
+                    It.IsAny<CancellationToken>()),
+                Times.Once);
+            ethernaIndexClientMock.Verify(
+                c => c.UpdateVideoManifestAsync(
+                    It.IsAny<string>(),
+                    It.IsAny<SwarmReference>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_PropagatesAnUploadFailureThatIsNotRetriable()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            gatewayServiceMock
+                .Setup(g => g.ChunksBulkUploadAsync(
+                    It.IsAny<SwarmChunk[]>(),
+                    It.IsAny<PostageBatchId>(),
+                    It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new ArgumentException("not a network failure"));
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Assert.
+            await Assert.ThrowsAsync<ArgumentException>(
+                () => videoUploaderService.UploadVideoAsync(video, true, true, OwnerAddress, projectDirectory));
+            VerifyNotPublished();
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_RetriesTheChunksUploadAfterATransientFailure()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var attempts = 0;
+            gatewayServiceMock
+                .Setup(g => g.ChunksBulkUploadAsync(
+                    It.IsAny<SwarmChunk[]>(),
+                    It.IsAny<PostageBatchId>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((SwarmChunk[] chunks, PostageBatchId batchId, CancellationToken _) =>
+                {
+                    if (attempts++ == 0)
+                        return Task.FromException(new TimeoutException("the node did not answer"));
+
+                    uploadedChunkBatches.Add((chunks, batchId));
+                    return Task.CompletedTask;
+                });
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            Assert.Equal(2, attempts);
+            await VerifyAllChunksUploadedAsync();
+            Assert.Equal(NewIndexId, video.EthernaIndexId);
+            ioServiceMock.Verify(io => io.WriteErrorLine("Error uploading chunks", true), Times.Once);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_RetriesThePinningAfterAFailure()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            gatewayServiceMock
+                .SetupSequence(g => g.CreatePinAsync(
+                    It.IsAny<SwarmReference>(),
+                    It.IsAny<RedundancyLevel?>(),
+                    It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("gateway unavailable"))
+                .ReturnsAsync(true);
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, true, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            gatewayServiceMock.Verify(
+                g => g.CreatePinAsync(
+                    video.EthernaPermalinkReference!.Value,
+                    null,
+                    It.IsAny<CancellationToken>()),
+                Times.Exactly(2));
+            ioServiceMock.Verify(io => io.WriteLine("Funded video pinning", true), Times.Once);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_SetsTheSwarmReferenceOfEveryFile()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync(withSubtitles: true);
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            var allFiles = GetAllFiles(video).ToArray();
+            Assert.Equal(10, allFiles.Length); //master, 2 playlists with 2 segments each, 2 thumbnails, 1 subtitle
+            Assert.All(allFiles, f => Assert.NotNull(f.SwarmReference));
+            Assert.NotNull(video.EthernaPermalinkReference);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_SkipsUploadAndIndexInDryRun()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions
+            {
+                AcceptPurchaseOfAllBatches = true,
+                IsDryRun = true
+            });
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            Assert.Empty(uploadedChunkBatches);
+            Assert.Equal("0000000", video.EthernaIndexId);
+            Assert.NotNull(video.EthernaPermalinkReference);
+            VerifyNotPublished();
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_ThrowsWhenTheUserDeniesThePurchase()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            ioServiceMock.Setup(io => io.ReadKey()).Returns(new ConsoleKeyInfo('n', ConsoleKey.N, false, false, false));
+            var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions());
+
+            // Assert.
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => videoUploaderService.UploadVideoAsync(video, true, true, OwnerAddress, projectDirectory));
+            Assert.Equal("Batch purchase denied", exception.Message);
+            Assert.Empty(purchasedBatches);
+            Assert.Empty(uploadedChunkBatches);
+            VerifyNotPublished();
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_ThrowsWhenTheChunksUploadKeepsFailing()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            gatewayServiceMock
+                .Setup(g => g.ChunksBulkUploadAsync(
+                    It.IsAny<SwarmChunk[]>(),
+                    It.IsAny<PostageBatchId>(),
+                    It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("gateway unavailable"));
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Assert.
+            await Assert.ThrowsAnyAsync<Exception>(
+                () => videoUploaderService.UploadVideoAsync(video, true, true, OwnerAddress, projectDirectory));
+            VerifyNotPublished();
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_ThrowsWithANullVideo()
+        {
+            // Setup.
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Assert.
+            await Assert.ThrowsAsync<ArgumentNullException>(
+                () => videoUploaderService.UploadVideoAsync(null!, false, false, OwnerAddress, projectDirectory));
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_UpdatesTheManifestOfAVideoAlreadyOnTheIndex()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            video.EthernaIndexId = "existing-index-id";
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            Assert.Equal("existing-index-id", video.EthernaIndexId);
+            ethernaIndexClientMock.Verify(
+                c => c.UpdateVideoManifestAsync(
+                    "existing-index-id",
+                    video.EthernaPermalinkReference!.Value,
+                    It.IsAny<CancellationToken>()),
+                Times.Once);
+            ethernaIndexClientMock.Verify(
+                c => c.PublishNewVideoAsync(
+                    It.IsAny<SwarmReference>(),
+                    It.IsAny<PostageBatchId?>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_UploadsEveryChunkWithTheBoughtBatch()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            await VerifyAllChunksUploadedAsync();
+            Assert.All(uploadedChunkBatches, b => Assert.Equal(BoughtBatchId, b.BatchId));
+            Assert.All(
+                uploadedChunkBatches,
+                b => Assert.InRange(b.Chunks.Length, 1, VideoUploaderService.ChunkBatchMaxSize));
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_UploadsAnMp4Video()
+        {
+            // Setup.
+            var videoEncoding = TestData.BuildMp4VideoEncoding(
+                uFileProvider,
+                projectDirectory.EncodedDirectory.VideoDir.DirPath,
+                [(360, 640), (720, 1280)]);
+            var video = new Video(BuildMetadata(), [], await BuildThumbnailsAsync(), videoEncoding);
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                video.EthernaPermalinkReference!.Value,
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+            Assert.NotNull(publishedManifest.Manifest);
+            Assert.Equal(
+                ["sources/mp4/360.mp4", "sources/mp4/720.mp4"],
+                publishedManifest.Manifest.VideoSources.Select(s => s.Uri.ToString()));
+            Assert.All(
+                publishedManifest.Manifest.VideoSources,
+                s => Assert.Equal(VideoType.Mp4, s.Metadata.VideoType));
+            await VerifyAllChunksUploadedAsync();
+        }
+
+        // Helpers.
+        private async Task<Video> BuildHlsVideoAsync(bool withSubtitles = false)
+        {
+            var videoEncoding = TestData.BuildHlsVideoEncoding(
+                uFileProvider,
+                projectDirectory.EncodedDirectory.VideoDir.DirPath,
+                [(360, 640), (720, 1280)]);
+
+            SubtitleFile[] subtitles = [];
+            if (withSubtitles)
+            {
+                var subtitlesDirectory = projectDirectory.EncodedDirectory.SubtitlesDir.CreateDirectory();
+                var subtitleFilePath = Path.Combine(subtitlesDirectory.FullName, "0.vtt");
+                await File.WriteAllTextAsync(subtitleFilePath, "WEBVTT\n\n00:00.000 --> 00:02.000\nHello\n");
+                subtitles =
+                [
+                    await SubtitleFile.BuildNewAsync(
+                        uFileProvider.BuildNewUFile(new BasicUUri(subtitleFilePath, UUriKind.LocalAbsolute)),
+                        "English",
+                        "en")
+                ];
+            }
+
+            return new Video(BuildMetadata(), subtitles, await BuildThumbnailsAsync(), videoEncoding);
+        }
+
+        private TestVideoMetadata BuildMetadata() =>
+            new(videoProviderMock.Object, SourceId, "My title", "My description", TimeSpan.FromSeconds(12));
+
+        private async Task<ThumbnailFile[]> BuildThumbnailsAsync()
+        {
+            var thumbnailsDirectory = projectDirectory.EncodedDirectory.ThumbnailDir.CreateDirectory();
+            return
+            [
+                await TestData.CreateThumbnailFileAsync(
+                    uFileProvider,
+                    Path.Combine(thumbnailsDirectory.FullName, "27.jpg"),
+                    48,
+                    27),
+                await TestData.CreateThumbnailFileAsync(
+                    uFileProvider,
+                    Path.Combine(thumbnailsDirectory.FullName, "54.jpg"),
+                    96,
+                    54)
+            ];
+        }
+
+        private VideoUploaderService BuildVideoUploaderService(VideoUploaderServiceOptions? options = null) =>
+            new(
+                appVersionServiceMock.Object,
+                chunkService,
+                ethernaIndexClientMock.Object,
+                gatewayServiceMock.Object,
+                hasher,
+                ioServiceMock.Object,
+                Microsoft.Extensions.Options.Options.Create(
+                    options ?? new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true }),
+                videoManifestService);
+
+        private static IEnumerable<FileBase> GetAllFiles(Video video)
+        {
+            if (video.VideoEncoding.MasterFile is not null)
+                yield return video.VideoEncoding.MasterFile;
+            foreach (var variant in video.VideoEncoding.Variants)
+            {
+                yield return variant.EntryFile;
+                if (variant is HlsVideoVariant hlsVariant)
+                    foreach (var segment in hlsVariant.HlsSegmentFiles)
+                        yield return segment;
+            }
+            foreach (var thumbnail in video.ThumbnailFiles)
+                yield return thumbnail;
+            foreach (var subtitle in video.SubtitleFiles)
+                yield return subtitle;
+        }
+
+        private async Task VerifyAllChunksUploadedAsync()
+        {
+            var createdHashes = await new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath)
+                .GetAllHashesAsync();
+            var uploadedHashes = uploadedChunkBatches.SelectMany(b => b.Chunks).Select(c => c.Hash).ToArray();
+
+            Assert.NotEmpty(uploadedHashes);
+            Assert.Equal(uploadedHashes.Length, uploadedHashes.Distinct().Count());
+            Assert.Equal(createdHashes.Order(), uploadedHashes.Order());
+        }
+
+        private void VerifyNotPublished()
+        {
+            ethernaIndexClientMock.Verify(
+                c => c.PublishNewVideoAsync(
+                    It.IsAny<SwarmReference>(),
+                    It.IsAny<PostageBatchId?>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Never);
+            ethernaIndexClientMock.Verify(
+                c => c.UpdateVideoManifestAsync(
+                    It.IsAny<string>(),
+                    It.IsAny<SwarmReference>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+    }
+}

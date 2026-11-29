@@ -9,7 +9,7 @@ Target framework is **.NET 10** with `TreatWarningsAsErrors=true` and `AnalysisM
 ```bash
 dotnet restore EthernaVideoImporter.sln
 dotnet build EthernaVideoImporter.sln -c Release
-dotnet test  EthernaVideoImporter.sln -c Release    # runs the xUnit test project (currently an empty scaffold)
+dotnet test  EthernaVideoImporter.sln -c Release    # runs the xUnit test projects, one for each source project
 dotnet run --project src/EthernaVideoImporter -- --help                    # evi help text
 dotnet run --project src/EthernaVideoImporter -- youtube <url> [OPTIONS]   # import from YouTube
 dotnet run --project src/EthernaVideoImporter -- json <metadata.json> [OPTIONS]
@@ -24,7 +24,7 @@ The **`Debug-DevEnv`** build configuration defines the `DEVENV` constant, which 
 
 ## Architecture
 
-Solution `EthernaVideoImporter.sln`: three source projects plus one test project. Project folders are named `EthernaVideoImporter.*` but root namespaces use `Etherna.VideoImporter[.Core|.Devcon]`; under the root, the namespace mirrors the folder path.
+Solution `EthernaVideoImporter.sln`: three source projects, each with its test project. Project folders are named `EthernaVideoImporter.*` but root namespaces use `Etherna.VideoImporter[.Core|.Devcon]`; under the root, the namespace mirrors the folder path.
 
 - **`src/EthernaVideoImporter.Core`** (`Etherna.VideoImporter.Core`) — All the import logic, shared by both executables.
   - `EthernaVideoImporter.cs` (`IEthernaVideoImporter`) — the orchestrator: `RunAsync` authenticates the user, creates the working directory, gets videos from the `IVideoProvider`, reads the user's already-indexed videos, and per video decides the minimal required operation (skip / manifest-only update via `IMigrationService` / full encode+upload), then reports results and cleans up the index.
@@ -34,7 +34,7 @@ Solution `EthernaVideoImporter.sln`: three source projects plus one test project
   - `Utilities/` — `YoutubeDownloader` (`IYoutubeDownloader`, wraps Etherna's YoutubeExplode fork `Etherna.YoutubeDownloader.Converter`), `UrlBuilder`.
 - **`src/EthernaVideoImporter`** (`Etherna.VideoImporter`, assembly **`evi`**) — Generic CLI host. `Program.cs` parses arguments manually, wires DI, and runs the importer. Implements the two sources: `Services/YouTubeVideoProvider` (command `youtube`) and `Services/JsonListVideoProvider` (command `json`), plus `JsonResultReporterService`; source-specific models under `Models/`, options + validations under `Options/`.
 - **`src/EthernaVideoImporter.Devcon`** (`Etherna.VideoImporter.Devcon`, assembly **`evid`**) — Devcon Archive host, same structure: `DevconVideoProvider`, `DevconResultReporterService`, and their options.
-- **`test/EthernaVideoImporter.Core.Tests`** — xUnit + Moq test project referencing Core. Currently an empty scaffold with no tests: when adding logic worth covering, put tests here mirroring the Core folder layout.
+- **`test/EthernaVideoImporter.Core.Tests`**, **`test/EthernaVideoImporter.Tests`**, **`test/EthernaVideoImporter.Devcon.Tests`** — xUnit + Moq test projects, one for each source project, mirroring its folder layout. Each source project opens its internals to its own test project (`InternalsVisibleTo` in `Properties/AssemblyInfo.cs`). The helpers shared by the tests live in the Core test project, and the other two link their source files (`Shared/` in the csproj).
 
 ### Key cross-cutting points
 
@@ -180,9 +180,14 @@ Use principal-style section comments to delimit groups, in this order:
 
 ## Testing (xUnit + Moq)
 
-The test project is currently an empty scaffold — when adding tests, follow the conventions of the other Etherna repos:
+Every source project has its test project (`EthernaVideoImporter.Core.Tests` mirrors `EthernaVideoImporter.Core`, and so on). The conventions are the ones of the other Etherna repos:
 
-- `[Fact]` for basic tests, `[Theory]` with `[MemberData]` for parameterized cases
-- AAA pattern with section comments: `// Setup.`, `// Action.`, `// Assert.`
-- Moq for mocking (`new Mock<IIoService>()`)
-- Mirror the folder layout of the project under test (`EthernaVideoImporter.Core.Tests` mirrors `EthernaVideoImporter.Core`)
+- One `<Class>Test` class for each class under test, in the same namespace and at the same path of the class
+- `[Fact]` for basic tests, `[Theory]` with `[InlineData]`/`[MemberData]` for parameterized cases
+- Test names as `Member_ExpectedBehaviour`; AAA pattern with section comments: `// Setup.`, `// Action.`, `// Assert.`
+- Moq for the collaborators that reach the outside (`IIoService`, `IGatewayService`, `IEthernaUserIndexClient`), the real SDK services for everything else (`ChunkService`, `VideoManifestService`, `HlsService`, a `UFileProvider` over files of a `TempDirectory`)
+- Nothing touches the network. The outside is replaced by fakes that serve real clients from memory: `FakeYouTube` (an `HttpMessageHandler` under a real `YoutubeClient`: watch pages, streams, captions, playlists, channels) and `FakeSwarm` (a node over a local chunk store, behind a mocked `ISwarmClient` and `IGatewayService`)
+- The tests that run the FFmpeg binaries are `[FFmpegFact]`: they generate their small media with `FFmpegSamplesFixture`, and are skipped where FFmpeg is not installed
+- The tests that read or redirect the console (also the ones of the code that still writes on it directly) are in the `ConsoleCollection`, which runs alone
+- **Open bugs.** A test asserts the right behaviour also when the code is still wrong: it is a plain `[Fact]`/`[FFmpegFact]` that stays red until the bug is fixed. The failing tests of a run are the open bugs, tracked on Jira and closed before the release. Never skip such a test, and never assert a wrong behaviour to keep it green. The issue names its test, the test code carries no issue key
+- The two `ProgramTest` call the private `Main` up to the build of the services: every run must end there with an exception (an invalid `--ttl`), never start the importer
