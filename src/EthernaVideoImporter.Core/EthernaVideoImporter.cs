@@ -12,7 +12,6 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
-using Etherna.Authentication;
 using Etherna.Authentication.Native;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
@@ -44,7 +43,6 @@ namespace Etherna.VideoImporter.Core
         ISwarmClient beeClient,
         ICleanerVideoService cleanerVideoService,
         IEthernaUserIndexClient ethernaIndexClient,
-        IEthernaOpenIdConnectClient ethernaOpenIdConnectClient,
         IEthernaSignInService ethernaSignInService,
         Hasher hasher,
         IIoService ioService,
@@ -80,8 +78,8 @@ namespace Etherna.VideoImporter.Core
             await SignInUserAsync();
 
             // Get info from authenticated user.
-            var userEthAddress = await ethernaOpenIdConnectClient.GetEtherAddressAsync();
-            var userName = await ethernaOpenIdConnectClient.GetUsernameAsync();
+            var userEthAddress = await ethernaIndexClient.AuthenticatedUser.GetEtherAddressAsync();
+            var userName = await ethernaIndexClient.AuthenticatedUser.GetUsernameAsync();
 
             ioService.WriteLine($"User {userName} authenticated");
             

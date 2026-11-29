@@ -94,10 +94,10 @@ namespace Etherna.VideoImporter.Services
                 try
                 {
                     // Build video.
+                    //relative paths of the list are resolved against its directory, a BasicUUri resolves to a BasicUUri
                     var videoEncoding = await ffMpegService.DecodeVideoEncodingFromUUriAsync(
-                        new BasicUUri(
-                            metadataDto.VideoFilePath,
-                            defaultBaseDirectory: jsonMetadataDirectoryAbsoluteUri));
+                        (BasicUUri)new BasicUUri(metadataDto.VideoFilePath).ToAbsoluteUri(
+                            baseDirectory: jsonMetadataDirectoryAbsoluteUri));
 
                     // Build thumbnail.
                     ThumbnailFile thumbnail;
@@ -113,9 +113,8 @@ namespace Etherna.VideoImporter.Services
                     else
                     {
                         thumbnail = await ThumbnailFile.BuildNewAsync(
-                            uFileProvider.BuildNewUFile(new BasicUUri(
-                                metadataDto.ThumbnailFilePath,
-                                defaultBaseDirectory: jsonMetadataDirectoryAbsoluteUri)));
+                            uFileProvider.BuildNewUFile((BasicUUri)new BasicUUri(metadataDto.ThumbnailFilePath).ToAbsoluteUri(
+                                baseDirectory: jsonMetadataDirectoryAbsoluteUri)));
                     }
 
                     // Add video metadata.

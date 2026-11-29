@@ -290,7 +290,8 @@ namespace Etherna.VideoImporter.Core.Services
                     e is HttpRequestException
                         or InvalidOperationException
                         or WebSocketException
-                        or OperationCanceledException)
+                        or OperationCanceledException
+                        or TimeoutException)
                 {
                     ioService.WriteErrorLine($"Error uploading chunks");
                     ioService.PrintException(e);

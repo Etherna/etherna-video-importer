@@ -13,6 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.Sdk.Users;
+using Etherna.Sdk.Users.Index.Clients;
 using Etherna.SwarmSdk;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Models.FFmpeg;
@@ -37,7 +38,6 @@ namespace Etherna.VideoImporter.Devcon
     internal static class Program
     {
         // Consts.
-        private static readonly string[] ApiScopes = ["userApi.gateway", "userApi.index"];
         private static readonly string HelpText = $"""
             Tool to import videos on Etherna from Devcon archive.
             
@@ -258,17 +258,12 @@ namespace Etherna.VideoImporter.Devcon
                 CommonConsts.EthernaVideoImporterClientId,
                 null,
                 11420,
-                ApiScopes,
 #if DEVENV
                 authority: "https://localhost:44379/",
 #else
                 authority: EthernaUserClientsBuilder.DefaultSsoUrl,
 #endif
-                httpClientName: HttpClientName,
-                configureHttpClient: c =>
-                {
-                    c.Timeout = TimeSpan.FromMinutes(30);
-                });
+                httpClientName: HttpClientName);
             ethernaClientsBuilder.AddEthernaGatewayClient(
                     apiCompatibility: swarmApiCompatibility,
                     dryMode: isDryRun,
@@ -278,13 +273,16 @@ namespace Etherna.VideoImporter.Devcon
                     gatewayBaseUrl: customGatewayUrl ?? EthernaUserClientsBuilder.DefaultGatewayUrl
 #endif
                     )
-                .AddEthernaIndexClient(
+                .AddEthernaIndexClient();
+
+            //the sdk registers a factory of index clients, the core services use the client of the etherna index
+            services.AddSingleton(sp => sp.GetRequiredService<IEthernaUserIndexClientFactory>().Create(
 #if DEVENV
-                    indexBaseUrl: "https://localhost:44357/"
+                new Uri("https://localhost:44357/", UriKind.Absolute)
 #else
-                    indexBaseUrl: EthernaUserClientsBuilder.DefaultIndexUrl
+                new Uri(EthernaUserClientsBuilder.DefaultIndexUrl, UriKind.Absolute)
 #endif
-                    );
+                ));
 
             // Setup DI.
             //core
