@@ -5,6 +5,10 @@ on:
     tags:
       - 'v*.*.*'
 
+env:
+  # GitVersion can send sampled usage telemetry: opt out
+  GITVERSION_TELEMETRY_OPTOUT: 1
+
 jobs:
   release:
     name: Release
