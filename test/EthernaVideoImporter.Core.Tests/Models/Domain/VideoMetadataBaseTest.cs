@@ -117,6 +117,23 @@ namespace Etherna.VideoImporter.Core.Models.Domain
             Assert.True(metadata.IsDataFetched);
         }
 
+        [Theory]
+        [InlineData(null, "description", false)]
+        [InlineData("title", null, false)]
+        [InlineData("title", "description", true)]
+        public void IsTextFetched_IsTrueWithTitleAndDescriptionAlsoWithoutTheDuration(
+            string? title,
+            string? description,
+            bool expectedIsTextFetched)
+        {
+            // Setup.
+            var metadata = new TestVideoMetadata(videoProviderMock.Object, "id", title, description);
+
+            // Assert.
+            Assert.False(metadata.IsDataFetched);
+            Assert.Equal(expectedIsTextFetched, metadata.IsTextFetched);
+        }
+
         [Fact]
         public void SourceName_IsTheNameOfTheVideoProvider()
         {

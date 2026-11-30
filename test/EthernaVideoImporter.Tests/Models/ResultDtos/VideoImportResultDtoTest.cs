@@ -12,6 +12,9 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Sdk.Tools.UniversalFiles;
+using Etherna.Sdk.Tools.Video.Models;
+using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Services;
@@ -95,26 +98,44 @@ namespace Etherna.VideoImporter.Models.ResultDtos
 
             // Assert.
             Assert.False(resultDto.Succeeded);
+            Assert.Null(resultDto.SourceMetadata.Duration);
             Assert.Equal(VideoId, resultDto.SourceMetadata.SourceId);
+            Assert.Null(resultDto.SourceMetadata.Title);
+        }
+
+        [Fact]
+        public void JsonSourceMetadata_HasNoDurationWhenTheVideoWasNotRead()
+        {
+            // Setup.
+            //a video already uploaded and not changed is skipped without reading its file
+            var metadata = BuildJsonVideoMetadata(Mock.Of<IFFmpegService>());
+            var result = VideoImportResultSucceeded.Skipped(metadata, "index-id", TestData.BuildReference(1));
+
+            // Action.
+            var resultDto = new VideoImportResultDto(result);
+
+            // Assert.
+            var sourceMetadataDto = Assert.IsType<JsonSourceMetadataDto>(resultDto.SourceMetadata);
+            Assert.Null(sourceMetadataDto.Duration);
+            Assert.Equal("my-id", sourceMetadataDto.SourceId);
+            Assert.Equal("My title", sourceMetadataDto.Title);
+            Assert.True(resultDto.Succeeded);
         }
 
         [Fact]
         public async Task JsonSourceMetadata_ReportsIdTitleAndDuration()
         {
             // Setup.
-            var uFileProvider = TestData.BuildUFileProvider();
-            var metadata = new JsonVideoMetadata(
-                "my-id",
-                "My title",
-                "My description",
-                ["my-old-id"],
-                TestData.BuildMp4VideoEncoding(
-                    uFileProvider,
+            var ffMpegServiceMock = new Mock<IFFmpegService>();
+            ffMpegServiceMock
+                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(It.IsAny<BasicUUri>(), It.IsAny<SwarmAddress?>()))
+                .ReturnsAsync(TestData.BuildMp4VideoEncoding(
+                    TestData.BuildUFileProvider(),
                     tempDirectory.GetPath("video"),
                     [(720, 1280)],
-                    TimeSpan.FromSeconds(42)),
-                await TestData.CreateThumbnailFileAsync(uFileProvider, tempDirectory.GetPath("thumbnail.png"), 64, 36),
-                Mock.Of<IVideoProvider>());
+                    TimeSpan.FromSeconds(42)));
+            var metadata = BuildJsonVideoMetadata(ffMpegServiceMock.Object);
+            await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>());
 
             // Action.
             var resultDto = new VideoImportResultDto(new VideoImportResultFailed(metadata));
@@ -149,6 +170,32 @@ namespace Etherna.VideoImporter.Models.ResultDtos
         }
 
         [Fact]
+        public void YouTubeSourceMetadata_IsReportedAlsoForAYouTubeVideoOfAJsonList()
+        {
+            // Setup.
+            var metadata = new JsonYouTubeVideoMetadata(
+                "my-id",
+                "List title",
+                "List description",
+                null,
+                null,
+                fakeYouTube.BuildDownloader(),
+                $"https://www.youtube.com/watch?v={VideoId}",
+                Mock.Of<IVideoProvider>());
+
+            // Action.
+            var resultDto = new VideoImportResultDto(new VideoImportResultFailed(metadata));
+
+            // Assert.
+            //the video is reported with the id of the list, and with the data that were fetched from YouTube
+            var sourceMetadataDto = Assert.IsType<YouTubeSourceMetadataDto>(resultDto.SourceMetadata);
+            Assert.Null(sourceMetadataDto.ChannelName);
+            Assert.Null(sourceMetadataDto.Duration);
+            Assert.Equal("my-id", sourceMetadataDto.SourceId);
+            Assert.Equal("List title", sourceMetadataDto.Title);
+        }
+
+        [Fact]
         public async Task YouTubeSourceMetadata_ReportsAlsoChannelAndPlaylist()
         {
             // Setup.
@@ -167,6 +214,17 @@ namespace Etherna.VideoImporter.Models.ResultDtos
         }
 
         // Helpers.
+        private JsonVideoMetadata BuildJsonVideoMetadata(IFFmpegService ffMpegService) =>
+            new(
+                "my-id",
+                "My title",
+                "My description",
+                ["my-old-id"],
+                new BasicUUri(tempDirectory.GetPath("video.mp4"), UUriKind.LocalAbsolute),
+                null,
+                ffMpegService,
+                Mock.Of<IVideoProvider>());
+
         private async Task<YouTubeVideoMetadata> BuildFetchedYouTubeVideoMetadataAsync(string? playlistName = null)
         {
             fakeYouTube.AddVideo(VideoId, "My title", "My description", "My channel", 212);

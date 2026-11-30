@@ -146,13 +146,23 @@ namespace Etherna.VideoImporter
             Assert.Equal("Invalid value for TTL Postage Stamp", exception.Message);
         }
 
-        [Fact]
-        public async Task Main_ThrowsWithAnInvalidYouTubeCookie()
+        [Theory]
+        [InlineData("json")]
+        [InlineData("youtube")]
+        public async Task Main_ThrowsWithAnInvalidYouTubeCookie(string command)
         {
+            // Setup.
+            var listPath = tempDirectory.GetPath("list.json");
+            await File.WriteAllTextAsync(listPath, "[]");
+
             // Assert.
-            //the cookies are parsed when the services are built, before the importer runs
+            //the cookies are parsed when the services are built, before the importer runs.
+            //Also a json list uses them, for its YouTube videos
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => RunMainAsync("youtube", VideoUrl, "-k", "id.secret", "--yt-cookies", "first=1; without-value"));
+                () => RunMainAsync(
+                    command, command == "json" ? listPath : VideoUrl,
+                    "-k", "id.secret",
+                    "--yt-cookies", "first=1; without-value"));
             Assert.Equal("Invalid cookie without-value", exception.Message);
         }
 

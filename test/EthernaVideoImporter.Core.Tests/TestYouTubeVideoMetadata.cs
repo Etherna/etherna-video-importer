@@ -25,8 +25,10 @@ namespace Etherna.VideoImporter.Core
         IYoutubeDownloader youtubeDownloader,
         string youtubeUrl,
         string? playlistName,
-        IVideoProvider videoProvider)
-        : YouTubeVideoMetadataBase(youtubeDownloader, youtubeUrl, playlistName, videoProvider)
+        IVideoProvider videoProvider,
+        string? description = null,
+        string? title = null)
+        : YouTubeVideoMetadataBase(youtubeDownloader, youtubeUrl, playlistName, videoProvider, description, title)
     {
         public override string SourceId => YoutubeId;
     }

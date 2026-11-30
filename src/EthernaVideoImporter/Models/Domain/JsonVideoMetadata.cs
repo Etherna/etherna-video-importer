@@ -12,40 +12,48 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Services;
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 namespace Etherna.VideoImporter.Models.Domain
 {
-    internal sealed class JsonVideoMetadata : VideoMetadataBase
+    internal sealed class JsonVideoMetadata(
+        string sourceId,
+        string title,
+        string description,
+        IEnumerable<string>? oldIds,
+        BasicUUri videoUri,
+        BasicUUri? thumbnailUri,
+        IFFmpegService ffMpegService,
+        IVideoProvider videoProvider)
+        : VideoMetadataBase(videoProvider, description, title)
     {
-        // Constructors.
-        internal JsonVideoMetadata(
-            string sourceId,
-            string title,
-            string description,
-            IEnumerable<string>? oldIds,
-            VideoEncodingBase videoEncoding,
-            ThumbnailFile sourceThumbnail,
-            IVideoProvider videoProvider) :
-            base(videoProvider)
-        {
-            Description = description;
-            Duration = videoEncoding.Duration;
-            SourceId = sourceId;
-            SourceOldIds = oldIds ?? Array.Empty<string>();
-            SourceThumbnail = sourceThumbnail;
-            VideoEncoding = videoEncoding;
-            Title = title;
-        }
+        // Fields.
+        private VideoEncodingBase? _videoEncoding;
 
         // Properties.
-        public override string SourceId { get; }
-        public override IEnumerable<string> SourceOldIds { get; }
-        public ThumbnailFile SourceThumbnail { get; }
-        public VideoEncodingBase VideoEncoding { get; }
+        public override string SourceId { get; } = sourceId;
+        public override IEnumerable<string> SourceOldIds { get; } = oldIds ?? [];
+        public BasicUUri? ThumbnailUri { get; } = thumbnailUri;
+        public VideoEncodingBase VideoEncoding =>
+            _videoEncoding ?? throw new InvalidOperationException("Video encoding is not fetched");
+
+        // Methods.
+        public override async Task<bool> TryFetchMetadataAsync(IIoService ioService)
+        {
+            ArgumentNullException.ThrowIfNull(ioService);
+
+            _videoEncoding = await ffMpegService.DecodeVideoEncodingFromUUriAsync(videoUri);
+            Duration = _videoEncoding.Duration;
+
+            ioService.WriteLine($"Loaded metadata for {Title}");
+
+            return true;
+        }
     }
 }

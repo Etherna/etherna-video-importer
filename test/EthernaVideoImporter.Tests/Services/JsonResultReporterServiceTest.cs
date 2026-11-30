@@ -12,6 +12,8 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Sdk.Tools.UniversalFiles;
+using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Services;
@@ -140,19 +142,26 @@ namespace Etherna.VideoImporter.Services
 
         private async Task<JsonVideoMetadata> BuildJsonVideoMetadataAsync(string sourceId, string title)
         {
-            var uFileProvider = TestData.BuildUFileProvider();
-            return new JsonVideoMetadata(
+            var ffMpegServiceMock = new Mock<IFFmpegService>();
+            ffMpegServiceMock
+                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(It.IsAny<BasicUUri>(), It.IsAny<SwarmAddress?>()))
+                .ReturnsAsync(TestData.BuildMp4VideoEncoding(
+                    TestData.BuildUFileProvider(),
+                    tempDirectory.GetPath(sourceId),
+                    [(720, 1280)],
+                    TimeSpan.FromSeconds(42)));
+
+            var metadata = new JsonVideoMetadata(
                 sourceId,
                 title,
                 "description",
                 null,
-                TestData.BuildMp4VideoEncoding(
-                    uFileProvider,
-                    tempDirectory.GetPath(sourceId),
-                    [(720, 1280)],
-                    TimeSpan.FromSeconds(42)),
-                await TestData.CreateThumbnailFileAsync(uFileProvider, tempDirectory.GetPath($"{sourceId}.png"), 64, 36),
+                new BasicUUri(tempDirectory.GetPath($"{sourceId}.mp4"), UUriKind.LocalAbsolute),
+                null,
+                ffMpegServiceMock.Object,
                 Mock.Of<IVideoProvider>());
+            await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>());
+            return metadata;
         }
     }
 }

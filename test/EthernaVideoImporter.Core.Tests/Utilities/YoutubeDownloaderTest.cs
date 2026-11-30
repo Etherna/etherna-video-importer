@@ -126,6 +126,29 @@ namespace Etherna.VideoImporter.Core.Utilities
         }
 
         [FFmpegFact]
+        public async Task BuildVideoFromMetadataAsync_EncodesTheCustomThumbnailInPlaceOfTheYouTubeOne()
+        {
+            // Setup.
+            AddVideoWithStreams();
+            var metadata = BuildMetadata();
+            await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
+            var customThumbnail = await TestData.CreateThumbnailFileAsync(
+                uFileProvider,
+                tempDirectory.GetPath("own-thumbnail.jpg"),
+                640,
+                480);
+
+            // Action.
+            var video = await youtubeDownloader.BuildVideoFromMetadataAsync(false, metadata, projectDirectory, customThumbnail);
+
+            // Assert.
+            //the thumbnail of YouTube is 16:9 and is not even downloaded, the given one is 4:3
+            Assert.NotNull(metadata.Thumbnail);
+            Assert.Equal([(480, 360), (960, 720), (1280, 960)], video.ThumbnailFiles.Select(t => (t.Width, t.Height)));
+            Assert.DoesNotContain(fakeYouTube.RequestedUris, u => u.Host == "i.ytimg.com");
+        }
+
+        [FFmpegFact]
         public async Task BuildVideoFromMetadataAsync_ExtractsTheThumbnailFromTheVideoWhenYouTubeGivesNone()
         {
             // Setup.

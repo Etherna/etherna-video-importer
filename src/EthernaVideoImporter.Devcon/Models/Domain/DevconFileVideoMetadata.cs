@@ -23,10 +23,6 @@ namespace Etherna.VideoImporter.Devcon.Models.Domain
 {
     internal sealed class DevconFileVideoMetadata : YouTubeVideoMetadataBase
     {
-        // Fields.
-        private readonly string descriptionOverride;
-        private readonly string titleOverride;
-        
         // Constructor.
         public DevconFileVideoMetadata(
             string title,
@@ -36,7 +32,7 @@ namespace Etherna.VideoImporter.Devcon.Models.Domain
             string youtubeId,
             SwarmHash? swarmHash,
             IVideoProvider videoProvider)
-            : base(youtubeDownloader, "https://youtu.be/" + youtubeId, null, videoProvider)
+            : base(youtubeDownloader, "https://youtu.be/" + youtubeId, null, videoProvider, description, title)
         {
             if (string.IsNullOrWhiteSpace(devconFileRelativePath))
                 throw new ArgumentException("Value cannot be null or whitespace.", nameof(devconFileRelativePath));
@@ -45,26 +41,14 @@ namespace Etherna.VideoImporter.Devcon.Models.Domain
             SourceId = devconFileRelativePath.Replace('\\', '/'); //use unix-like path
             SourceOldIds = new[] { devconFileRelativePath.Replace('/', '\\') }; //migrate from windows-like path
 
-            descriptionOverride = description;
             DevconFileRelativePath = devconFileRelativePath;
             SwarmHash = swarmHash;
-            titleOverride = title;
         }
 
         // Properties.
-        public override string Description
-        {
-            get => descriptionOverride;
-            protected set { }
-        }
         public string DevconFileRelativePath { get; }
         public override string SourceId { get; }
         public override IEnumerable<string> SourceOldIds { get; }
         public SwarmHash? SwarmHash { get; }
-        public override string Title
-        {
-            get => titleOverride;
-            protected set { }
-        }
     }
 }
