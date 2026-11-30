@@ -26,14 +26,15 @@ namespace Etherna.VideoImporter.Models.ResultDtos
         {
             ArgumentNullException.ThrowIfNull(sourceMetadata);
             
+            //a video that is skipped, or that fails before, may have not fetched its data from the source
             SourceId = sourceMetadata.SourceId;
-            Duration = sourceMetadata.Duration;
-            Title = sourceMetadata.Title;
+            Duration = sourceMetadata.IsDataFetched ? sourceMetadata.Duration : null;
+            Title = sourceMetadata.IsTextFetched ? sourceMetadata.Title : null;
         }
         
         // Properties.
         public string SourceId { get; }
-        public TimeSpan Duration { get; }
-        public string Title { get; }
+        public TimeSpan? Duration { get; }
+        public string? Title { get; }
     }
 }

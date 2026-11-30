@@ -120,12 +120,6 @@ namespace Etherna.VideoImporter.Core
                     ioService.WriteLine("===============================", false);
                     ioService.WriteLine($"Processing video #{i + 1} of #{totalSourceVideo}. Source Id: {sourceMetadata.SourceId}");
 
-                    if (!sourceMetadata.IsDataFetched &&
-                        !await sourceMetadata.TryFetchMetadataAsync(ioService))
-                        throw new InvalidOperationException("Can't fetch source metadata");
-
-                    ioService.WriteLine($"Title: {sourceMetadata.Title}", false);
-
                     // Search already uploaded video. Compare serialized id on manifest personal data with metadata id from source.
                     var allVideoIdHashes = sourceMetadata.AllSourceIds
                         .Select(id => hasher.ComputeHash(id).ToHex());
@@ -134,16 +128,28 @@ namespace Etherna.VideoImporter.Core
                         indexedVideo => indexedVideo.PersonalData?.SourceVideoId is not null &&
                                         indexedVideo.PersonalData.SourceProviderName == videoProvider.SourceName &&
                                         allVideoIdHashes.Contains(indexedVideo.PersonalData.SourceVideoId));
+
+                    // Check minimal required operation, fetching from source only the data it needs.
+                    // Title and description are enough to find that an uploaded video hasn't changed.
+                    var requiredOperation = OperationType.ImportAll;
+                    if (alreadyIndexedVideo is not null && !forceVideoUpload)
+                    {
+                        if (!sourceMetadata.IsTextFetched)
+                            await FetchSourceMetadataAsync(sourceMetadata);
+
+                        requiredOperation = migrationService.DecideOperation(
+                            alreadyIndexedVideo,
+                            sourceMetadata);
+                    }
+                    if (requiredOperation != OperationType.Skip && !sourceMetadata.IsDataFetched)
+                        await FetchSourceMetadataAsync(sourceMetadata);
+
+                    ioService.WriteLine($"Title: {sourceMetadata.Title}", false);
                     
                     // Try to minimize operations as much as possible.
                     if (alreadyIndexedVideo is not null && !forceVideoUpload)
                     {
                         ioService.WriteLine("Video already uploaded on etherna");
-                        
-                        // Check minimal required operation.
-                        var requiredOperation = migrationService.DecideOperation(
-                            alreadyIndexedVideo,
-                            sourceMetadata);
 
                         switch (requiredOperation)
                         {
@@ -305,6 +311,12 @@ namespace Etherna.VideoImporter.Core
             }
 
             return false;
+        }
+
+        private async Task FetchSourceMetadataAsync(VideoMetadataBase sourceMetadata)
+        {
+            if (!await sourceMetadata.TryFetchMetadataAsync(ioService))
+                throw new InvalidOperationException("Can't fetch source metadata");
         }
         
         private void PrintStartupHeader()

@@ -29,12 +29,19 @@ namespace Etherna.VideoImporter.Core.Models.Domain
         IYoutubeDownloader youtubeDownloader,
         string youtubeUrl,
         string? playlistName,
-        IVideoProvider videoProvider)
-        : VideoMetadataBase(videoProvider)
+        IVideoProvider videoProvider,
+        string? description = null,
+        string? title = null)
+        : VideoMetadataBase(videoProvider, description, title)
     {
         // Consts.
         private readonly TimeSpan FetchRetryDelay = TimeSpan.FromMinutes(10);
         private const int FetchRetryMax = 20;
+
+        // Fields.
+        //a description and a title given with the video replace the YouTube ones
+        private readonly string? customDescription = description;
+        private readonly string? customTitle = title;
 
         // Properties.
         public string? ChannelName { get; private set; }
@@ -75,11 +82,11 @@ namespace Etherna.VideoImporter.Core.Models.Domain
                 {
                     var metadata = await YoutubeDownloader.YoutubeClient.Videos.GetAsync(YoutubeUrl);
                     ChannelName = metadata.Author.ChannelTitle;
-                    Description = metadata.Description;
+                    Description = customDescription ?? metadata.Description;
                     Duration = metadata.Duration ??
                                throw new InvalidOperationException("Live streams are not supported");
                     Thumbnail = metadata.Thumbnails.MaxBy(t => t.Resolution.Area);
-                    Title = metadata.Title;
+                    Title = customTitle ?? metadata.Title;
 
                     ioService.WriteLine($"Fetched YouTube metadata for {metadata.Title}");
 

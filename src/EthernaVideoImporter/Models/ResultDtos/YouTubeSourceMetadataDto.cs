@@ -13,7 +13,6 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.VideoImporter.Core.Models.Domain;
-using System;
 
 namespace Etherna.VideoImporter.Models.ResultDtos
 {
@@ -22,11 +21,11 @@ namespace Etherna.VideoImporter.Models.ResultDtos
         internal YouTubeSourceMetadataDto(YouTubeVideoMetadataBase youtubeSource)
             : base(youtubeSource)
         {
-            ChannelName = youtubeSource.ChannelName ?? throw new InvalidOperationException();
+            ChannelName = youtubeSource.ChannelName;
             PlaylistName = youtubeSource.PlaylistName;
         }
         
-        public string ChannelName { get; }
+        public string? ChannelName { get; }
         public string? PlaylistName { get; }
     }
 }

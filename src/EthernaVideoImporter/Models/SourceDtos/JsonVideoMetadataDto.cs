@@ -20,9 +20,9 @@ namespace Etherna.VideoImporter.Models.SourceDtos
     {
         // Properties.
         public string Id { get; set; } = null!;
-        public string Title { get; set; } = null!;
-        public string Description { get; set; } = null!;
-        public string VideoFilePath { get; set; } = null!;
+        public string? Title { get; set; }
+        public string? Description { get; set; }
+        public string? Source { get; set; }
         public string? ThumbnailFilePath { get; set; }
         public IEnumerable<string>? OldIds { get; set; }
     }

@@ -295,6 +295,43 @@ namespace Etherna.VideoImporter.Core
             Assert.Empty(uploadCalls);
         }
 
+        [Theory]
+        [InlineData(OperationType.ImportAll, false)]
+        [InlineData(OperationType.Skip, true)]
+        [InlineData(OperationType.UpdateManifest, false)]
+        public async Task RunAsync_FetchesAllTheDataOfAnIndexedVideoThatIsNotSkipped(
+            OperationType requiredOperation,
+            bool forceVideoUpload)
+        {
+            // Setup.
+            //title and description are known, the duration has to be fetched
+            var sourceMetadata = new TestVideoMetadata(
+                videoProviderMock.Object,
+                "source-1",
+                "New title",
+                "description",
+                fetchHandler: (metadata, _) =>
+                {
+                    metadata.SetFetchedData("New title", "description", TimeSpan.FromSeconds(10));
+                    return Task.FromResult(true);
+                });
+            SetupSourceVideos(sourceMetadata);
+            var indexedVideo = BuildIndexedVideo("source-1");
+            SetupIndexedVideos(indexedVideo);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
+                .Returns(requiredOperation);
+            await SetupMigrableManifestAsync();
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer, forceVideoUpload: forceVideoUpload);
+
+            // Assert.
+            Assert.Equal(1, sourceMetadata.FetchCount);
+            Assert.True(Assert.Single(uploadCalls).Video.Metadata.IsDataFetched);
+        }
+
         [Fact]
         public async Task RunAsync_FetchesTheMetadataNotFetchedYet()
         {
@@ -319,6 +356,40 @@ namespace Etherna.VideoImporter.Core
             Assert.Equal(0, alreadyFetchedMetadata.FetchCount);
             Assert.Equal(2, uploadCalls.Count);
             Assert.All(reportedResults, r => Assert.IsType<VideoImportResultSucceeded>(r));
+        }
+
+        [Fact]
+        public async Task RunAsync_FetchesTheTextOfAnIndexedVideoBeforeComparingIt()
+        {
+            // Setup.
+            var sourceMetadata = new TestVideoMetadata(
+                videoProviderMock.Object,
+                "source-1",
+                fetchHandler: (metadata, _) =>
+                {
+                    metadata.SetFetchedData("title", "description", TimeSpan.FromSeconds(10));
+                    return Task.FromResult(true);
+                });
+            SetupSourceVideos(sourceMetadata);
+            var indexedVideo = BuildIndexedVideo("source-1");
+            SetupIndexedVideos(indexedVideo);
+            var wasTextFetchedAtDecision = false;
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
+                .Returns(() =>
+                {
+                    wasTextFetchedAtDecision = sourceMetadata.IsTextFetched;
+                    return OperationType.Skip;
+                });
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            Assert.True(wasTextFetchedAtDecision);
+            Assert.Equal(1, sourceMetadata.FetchCount);
+            Assert.Empty(uploadCalls);
         }
 
         [Fact]
@@ -672,6 +743,33 @@ namespace Etherna.VideoImporter.Core
             Assert.False(result.IsContentUploaded);
             Assert.False(result.IsManifestUploaded);
             Assert.Equal(ExistingManifestReference, result.Reference);
+        }
+
+        [Fact]
+        public async Task RunAsync_SkipsAnIndexedVideoWithoutFetchingTheDataItDoesNotNeed()
+        {
+            // Setup.
+            //title and description are enough to find that the video hasn't changed
+            var sourceMetadata = new TestVideoMetadata(videoProviderMock.Object, "source-1", "title", "description");
+            SetupSourceVideos(sourceMetadata);
+            var indexedVideo = BuildIndexedVideo("source-1");
+            SetupIndexedVideos(indexedVideo);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
+                .Returns(OperationType.Skip);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            Assert.Equal(0, sourceMetadata.FetchCount);
+            Assert.False(sourceMetadata.IsDataFetched);
+            Assert.Empty(uploadCalls);
+
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.Equal(ExistingIndexId, result.IndexId);
+            Assert.False(result.IsManifestUploaded);
         }
 
         [Fact]

@@ -50,6 +50,23 @@ namespace Etherna.VideoImporter.Core.Models.Domain
         }
 
         [Fact]
+        public void Constructor_KnowsTheCustomTextBeforeAnyFetch()
+        {
+            // Action.
+            var metadata = BuildMetadata(
+                $"https://www.youtube.com/watch?v={VideoId}",
+                description: "Custom description",
+                title: "Custom title");
+
+            // Assert.
+            Assert.Equal("Custom description", metadata.Description);
+            Assert.False(metadata.IsDataFetched);
+            Assert.True(metadata.IsTextFetched);
+            Assert.Equal("Custom title", metadata.Title);
+            Assert.Empty(fakeYouTube.RequestedUris);
+        }
+
+        [Fact]
         public async Task TryFetchMetadataAsync_FailsWithoutRetryingWhenTheVideoIsUnavailable()
         {
             // Setup.
@@ -92,6 +109,33 @@ namespace Etherna.VideoImporter.Core.Models.Domain
             Assert.Equal($"https://i.ytimg.com/vi/{VideoId}/custom.jpg", metadata.Thumbnail.Url);
 
             ioServiceMock.Verify(io => io.WriteLine("Fetched YouTube metadata for My title", true), Times.Once);
+        }
+
+        [Theory]
+        [InlineData("Custom title", "Custom description", "Custom title", "Custom description")]
+        [InlineData("Custom title", null, "Custom title", "YouTube description")]
+        [InlineData(null, "Custom description", "YouTube title", "Custom description")]
+        public async Task TryFetchMetadataAsync_TakesFromYouTubeOnlyTheTextWithoutACustomOne(
+            string? title,
+            string? description,
+            string expectedTitle,
+            string expectedDescription)
+        {
+            // Setup.
+            fakeYouTube.AddVideo(VideoId, "YouTube title", "YouTube description", "My channel", 212);
+            var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}", description: description, title: title);
+
+            // Action.
+            var result = await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
+
+            // Assert.
+            Assert.True(result);
+            Assert.True(metadata.IsDataFetched);
+            Assert.Equal("My channel", metadata.ChannelName);
+            Assert.Equal(expectedDescription, metadata.Description);
+            Assert.Equal(TimeSpan.FromSeconds(212), metadata.Duration);
+            Assert.NotNull(metadata.Thumbnail);
+            Assert.Equal(expectedTitle, metadata.Title);
         }
 
         [Fact]
@@ -151,7 +195,11 @@ namespace Etherna.VideoImporter.Core.Models.Domain
         }
 
         // Helpers.
-        private TestYouTubeVideoMetadata BuildMetadata(string youtubeUrl, string? playlistName = null) =>
-            new(fakeYouTube.BuildDownloader(), youtubeUrl, playlistName, Mock.Of<IVideoProvider>());
+        private TestYouTubeVideoMetadata BuildMetadata(
+            string youtubeUrl,
+            string? playlistName = null,
+            string? description = null,
+            string? title = null) =>
+            new(fakeYouTube.BuildDownloader(), youtubeUrl, playlistName, Mock.Of<IVideoProvider>(), description, title);
     }
 }
