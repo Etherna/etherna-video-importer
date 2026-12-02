@@ -58,6 +58,7 @@ namespace Etherna.VideoImporter.Devcon.Models.Domain
             var metadata = new DevconFileVideoMetadata(
                 "Devcon title",
                 "Devcon description",
+                "/archive/talk.json",
                 "talk.json",
                 fakeYouTube.BuildDownloader(),
                 VideoId,
@@ -66,6 +67,7 @@ namespace Etherna.VideoImporter.Devcon.Models.Domain
 
             // Assert.
             Assert.Equal("Devcon description", metadata.Description);
+            Assert.Equal("/archive/talk.json", metadata.DevconFilePath);
             Assert.Equal(swarmHash, metadata.SwarmHash);
             Assert.Equal("Devcon title", metadata.Title);
             Assert.Equal(VideoId, metadata.YoutubeId);
@@ -121,6 +123,7 @@ namespace Etherna.VideoImporter.Devcon.Models.Domain
             new(
                 "Devcon title",
                 "Devcon description",
+                "/archive/" + devconFileRelativePath,
                 devconFileRelativePath,
                 fakeYouTube.BuildDownloader(),
                 VideoId,

@@ -12,20 +12,33 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.SwarmSdk;
 using Etherna.VideoImporter.Core;
+using Etherna.VideoImporter.Core.Options;
+using Etherna.VideoImporter.Devcon.Options;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using System;
+using System.Diagnostics;
 using System.IO;
-using System.Reflection;
+using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
 
 namespace Etherna.VideoImporter.Devcon
 {
+    /// <summary>
+    /// No test here can start an import, not even when what it asserts stops working: a run asks for the help,
+    /// or its args are refused for two independent reasons, the second being the folder that is missing or an
+    /// argument too many
+    /// </summary>
     //the program writes on the console
     [Collection(ConsoleCollection.Name)]
     public sealed class ProgramTest : IDisposable
     {
         // Fields.
+        private readonly StringWriter error = new();
+        private readonly TextWriter originalError = Console.Error;
         private readonly TextWriter originalOut = Console.Out;
         private readonly StringWriter output = new();
         private readonly TempDirectory tempDirectory = new();
@@ -34,35 +47,74 @@ namespace Etherna.VideoImporter.Devcon
         public ProgramTest()
         {
             Console.SetOut(output);
+            Console.SetError(error);
         }
 
         public void Dispose()
         {
             Console.SetOut(originalOut);
+            Console.SetError(originalError);
             output.Dispose();
+            error.Dispose();
             tempDirectory.Dispose();
         }
 
         // Tests.
         [Fact]
-        public async Task Main_AcceptsEveryDocumentedOption()
+        public void ConfigureServices_ConfiguresTheClientsWithTheDefaultsWithoutOptions()
         {
             // Setup.
-            var cookiesFilePath = tempDirectory.GetPath("cookies.txt");
-            await File.WriteAllTextAsync(cookiesFilePath, "first=1; second=2");
-            string[] args =
+            var services = new ServiceCollection();
+
+            // Action.
+            Program.ConfigureServices(services, [tempDirectory.DirPath]);
+
+            // Assert.
+            using var serviceProvider = services.BuildServiceProvider();
+            var swarmClient = serviceProvider.GetRequiredService<ISwarmClient>();
+            Assert.Equal(SwarmClients.Beehive, swarmClient.ApiCompatibility);
+            Assert.False(swarmClient.IsDryMode);
+        }
+
+        [Fact]
+        public void ConfigureServices_ConfiguresTheServicesWithTheOptions()
+        {
+            // Setup.
+            var services = new ServiceCollection();
+
+            // Action.
+            Program.ConfigureServices(
+                services,
+                ["--bee-node", "--dry", "--gateway-url", "http://localhost:1633", "--ttl", "30", tempDirectory.DirPath]);
+
+            // Assert.
+            using var serviceProvider = services.BuildServiceProvider();
+            var swarmClient = serviceProvider.GetRequiredService<ISwarmClient>();
+            Assert.Equal(new Uri("http://localhost:1633/"), swarmClient.NodeUrl);
+            Assert.Equal(SwarmClients.Bee, swarmClient.ApiCompatibility);
+            Assert.True(swarmClient.IsDryMode);
+            Assert.True(serviceProvider.GetRequiredService<IOptions<DevconResultReporterOptions>>().Value.IsDryRun);
+            var uploaderOptions = serviceProvider.GetRequiredService<IOptions<VideoUploaderServiceOptions>>().Value;
+            Assert.True(uploaderOptions.IsDryRun);
+            Assert.Equal(TimeSpan.FromDays(30), uploaderOptions.TtlPostageStamp);
+        }
+
+        [Fact]
+        public async Task Main_AcceptsEveryOption()
+        {
+            // Action.
+            var exitCode = await Program.Main(
             [
-                tempDirectory.DirPath,
                 "--api-key", "id.secret",
                 "--ffmpeg-path", tempDirectory.DirPath,
                 "--ignore-update",
                 "--auto-purchase",
                 "--dry",
                 "--yt-cookies", "first=1; second=2",
-                "--yt-cookies-file", cookiesFilePath,
                 "--working-dir", tempDirectory.GetPath("working"),
+                "--ttl", "30",
                 "--offer",
-                "--no-pin",
+                "--pin",
                 "--force",
                 "--remove-missing",
                 "--remove-unrecognized",
@@ -71,109 +123,167 @@ namespace Etherna.VideoImporter.Devcon
                 "--ffmpeg-preset", "slow",
                 "--bee-node",
                 "--gateway-url", "http://localhost:1633",
-                "-k", "id.secret", "-f", tempDirectory.DirPath, "-i", "-a", "-o", "-m", "-u",
 
-                //stops the program when its services are built, before the importer runs
-                "--ttl", "one-year"
-            ];
+                //the help of the command, built with all its services, ends the run before the import
+                "--help"
+            ]);
 
             // Assert.
-            var exception = await Assert.ThrowsAsync<ArgumentException>(() => RunMainAsync(args));
-            Assert.Equal("Invalid value for TTL Postage Stamp", exception.Message);
-            Assert.Contains("Dry Run", output.ToString());
+            Assert.Equal(0, exitCode);
+            Assert.Contains("Usage:  evid [OPTIONS] VIDEO_FOLDER", output.ToString());
+            Assert.Equal("", error.ToString());
+        }
+
+        [Fact]
+        public async Task Main_ExitsWithAnErrorCodeWhenTheArgsAreNotValid()
+        {
+            // Action.
+            var exitCode = await RunProgramProcessAsync("--not-an-option");
+
+            // Assert.
+            Assert.Equal(1, exitCode);
+        }
+
+        [Fact]
+        public async Task Main_ExitsWithZeroAfterTheHelp()
+        {
+            // Action.
+            var exitCode = await RunProgramProcessAsync("--help");
+
+            // Assert.
+            Assert.Equal(0, exitCode);
         }
 
         [Theory]
         [InlineData]
         [InlineData("-h")]
         [InlineData("--help")]
+        [InlineData("--dry", "--help")]
         public async Task Main_PrintsTheHelp(params string[] args)
         {
             // Action.
-            await RunMainAsync(args);
+            var exitCode = await Program.Main(args);
 
             // Assert.
-            var printedOutput = output.ToString();
-            Assert.Contains("Usage:  evid VIDEO_FOLDER [OPTIONS]", printedOutput);
-            Assert.Contains("--dry", printedOutput);
-            Assert.Contains("Run 'evid -h' or 'evid --help' to print help.", printedOutput);
-        }
-
-        [Theory]
-        [InlineData("-k", "Api Key is missing")]
-        [InlineData("--api-key", "Api Key is missing")]
-        [InlineData("-f", "FFmpeg folder is missing")]
-        [InlineData("--ffmpeg-path", "FFmpeg folder is missing")]
-        [InlineData("--yt-cookies", "YT cookies are missing")]
-        [InlineData("--yt-cookies-file", "YT cookies file path is missing")]
-        [InlineData("--working-dir", "Working directory is missing")]
-        [InlineData("-t", "TTL value is missing")]
-        [InlineData("--ttl", "TTL value is missing")]
-        [InlineData("--bitrate-reduction", "Bitrate reduction value is missing")]
-        [InlineData("--ffmpeg-preset", "Preset value is missing")]
-        [InlineData("--gateway-url", "Gateway url is missing")]
-        public async Task Main_ThrowsWhenAnOptionHasNoValue(string option, string expectedMessage)
-        {
-            // Assert.
-            var exception = await Assert.ThrowsAsync<ArgumentException>(
-                () => RunMainAsync(tempDirectory.DirPath, option));
-            Assert.Equal(expectedMessage, exception.Message);
+            Assert.Equal(0, exitCode);
+            Assert.Contains("Usage:  evid [OPTIONS] VIDEO_FOLDER", output.ToString());
+            Assert.DoesNotContain("Exception", output.ToString());
+            Assert.Equal("", error.ToString());
         }
 
         [Fact]
-        public async Task Main_ThrowsWhenTheSourceFolderDoesNotExist()
+        public async Task Main_PrintsTheHelpEmbeddedInTheReadme()
+        {
+            // Setup.
+            var readmeLines = await File.ReadAllLinesAsync(Path.Combine(FindRepositoryPath(), "README.md"));
+            var readmeHelpLines = readmeLines
+                .SkipWhile(l => l != "**EthernaVideoImporter.Devcon's help**").Skip(1)
+                .SkipWhile(l => l != "```").Skip(1)
+                .TakeWhile(l => l != "```");
+
+            // Action.
+            await Program.Main(["--help"]);
+
+            // Assert.
+            Assert.Equal(
+                string.Join('\n', readmeHelpLines).Trim(),
+                output.ToString().ReplaceLineEndings("\n").Trim());
+        }
+
+        [Fact]
+        public async Task Main_ReportsTheViolatedRequirementsOfTheOptions()
+        {
+            // Action.
+            var exitCode = await Program.Main(["--ttl", "1"]);
+
+            // Assert.
+            Assert.Equal(1, exitCode);
+            Assert.Equal(
+                """
+                evid: invalid options:
+                  --ttl has min value 2.
+                """,
+                error.ToString().ReplaceLineEndings("\n").Trim());
+            Assert.Equal("", output.ToString());
+        }
+
+        [Theory]
+        [InlineData("evid: '--dri' is not a valid option.", "--dri")]
+        [InlineData("evid: -k requires 1 args: string.", "-k")]
+        [InlineData("evid: 'one-year' is not a valid int32 for --ttl.", "--ttl", "one-year")]
+        [InlineData("evid: Invalid cookie without-value", "--yt-cookies", "first=1; without-value")]
+        [InlineData("evid: Not found the YouTube cookies file /missing/cookies.txt", "--yt-cookies-file", "/missing/cookies.txt")]
+        [InlineData("evid: 'huge' is not a valid ffmpegbitratereduction for --bitrate-reduction.", "--bitrate-reduction", "huge")]
+        [InlineData("evid: 'fastest' is not a valid ffmpegh264preset for --ffmpeg-preset.", "--ffmpeg-preset", "fastest")]
+        [InlineData("evid: 'not a url' is not an absolute http or https url for --gateway-url.", "--gateway-url", "not a url")]
+        public async Task Main_ReturnsAnErrorCodeWhenTheArgsAreNotValid(string expectedError, params string[] args)
+        {
+            // Action.
+            var exitCode = await Program.Main(args);
+
+            // Assert.
+            //only the message of the mistake is written, on the standard error
+            Assert.Equal(1, exitCode);
+            Assert.Equal("", output.ToString());
+            Assert.Equal(expectedError, error.ToString().Trim());
+        }
+
+        [Fact]
+        public async Task Main_ReturnsAnErrorCodeWhenTheSourceFolderDoesNotExist()
         {
             // Setup.
             var missingFolderPath = tempDirectory.GetPath("missing");
 
+            // Action.
+            var exitCode = await Program.Main([missingFolderPath, "one-argument-too-many"]);
+
             // Assert.
-            var exception = await Assert.ThrowsAsync<ArgumentException>(() => RunMainAsync(missingFolderPath));
-            Assert.Equal("Not found Json directory path", exception.Message);
-            Assert.Contains($"Not found Json directory path {missingFolderPath}", output.ToString());
+            Assert.Equal(1, exitCode);
+            Assert.Equal($"evid: Not found Json directory path {missingFolderPath}", error.ToString().Trim());
+            Assert.Equal("", output.ToString());
         }
 
         [Fact]
-        public async Task Main_ThrowsWhenTheTtlIsNotANumber()
+        public async Task Main_WritesOnlyTheMessageOfAnErrorInTheArgs()
         {
-            // Assert.
-            //the value is validated when the services are built, before the importer runs
-            var exception = await Assert.ThrowsAsync<ArgumentException>(
-                () => RunMainAsync(tempDirectory.DirPath, "-k", "id.secret", "--ttl", "one-year"));
-            Assert.Equal("Invalid value for TTL Postage Stamp", exception.Message);
-        }
+            // Action.
+            await Program.Main(["--not-an-option"]);
 
-        [Fact]
-        public async Task Main_ThrowsWithAnInvalidYouTubeCookie()
-        {
             // Assert.
-            //the cookies are parsed when the services are built, before the importer runs
-            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => RunMainAsync(tempDirectory.DirPath, "-k", "id.secret", "--yt-cookies", "first=1; without-value"));
-            Assert.Equal("Invalid cookie without-value", exception.Message);
-        }
-
-        [Theory]
-        [InlineData("--bitrate-reduction", "huge")]
-        [InlineData("--ffmpeg-preset", "fastest")]
-        public async Task Main_ThrowsWithAnInvalidEncodingOption(string option, string value)
-        {
-            // Assert.
-            await Assert.ThrowsAsync<ArgumentException>(() => RunMainAsync(tempDirectory.DirPath, option, value));
-        }
-
-        [Fact]
-        public async Task Main_ThrowsWithAnOptionThatDoesNotExist()
-        {
-            // Assert.
-            var exception = await Assert.ThrowsAsync<ArgumentException>(
-                () => RunMainAsync(tempDirectory.DirPath, "--dri"));
-            Assert.Equal("--dri is not a valid option", exception.Message);
+            Assert.Equal("evid: '--not-an-option' is not a valid option.", (output.ToString() + error).Trim());
         }
 
         // Helpers.
-        private static Task RunMainAsync(params string[] args) =>
-            (Task)typeof(Program)
-                .GetMethod("Main", BindingFlags.NonPublic | BindingFlags.Static)!
-                .Invoke(null, [args])!;
+        private static string FindRepositoryPath()
+        {
+            var directory = new DirectoryInfo(AppContext.BaseDirectory);
+            while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "EthernaVideoImporter.sln")))
+                directory = directory.Parent;
+            return directory?.FullName ?? throw new InvalidOperationException("Can't find the repository");
+        }
+
+        /// <summary>
+        /// Run the program in its own process, the only way to read the exit code it gives to the shell
+        /// </summary>
+        private static async Task<int> RunProgramProcessAsync(params string[] args)
+        {
+            using var process = new Process();
+            process.StartInfo = new ProcessStartInfo(Environment.ProcessPath ?? "dotnet")
+            {
+                RedirectStandardError = true,
+                RedirectStandardOutput = true
+            };
+            process.StartInfo.ArgumentList.Add(typeof(Program).Assembly.Location);
+            foreach (var arg in args)
+                process.StartInfo.ArgumentList.Add(arg);
+
+            process.Start();
+            await Task.WhenAll(
+                process.StandardOutput.ReadToEndAsync(),
+                process.StandardError.ReadToEndAsync());
+            await process.WaitForExitAsync();
+
+            return process.ExitCode;
+        }
     }
 }

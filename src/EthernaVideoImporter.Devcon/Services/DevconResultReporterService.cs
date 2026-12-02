@@ -14,6 +14,7 @@
 
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Services;
+using Etherna.VideoImporter.Devcon.Models.Domain;
 using Etherna.VideoImporter.Devcon.Models.JsonDto;
 using Etherna.VideoImporter.Devcon.Options;
 using Microsoft.Extensions.Options;
@@ -50,7 +51,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             if (importResult is not VideoImportResultSucceeded { IsManifestUploaded: true } updatedResult)
                 return;
             
-            var filePath = Path.Combine(options.ResultFolderPath, updatedResult.SourceMetadata.SourceId);
+            var filePath = ((DevconFileVideoMetadata)updatedResult.SourceMetadata).DevconFilePath;
 
             // Read full json file.
             var jsonString = await File.ReadAllTextAsync(filePath);

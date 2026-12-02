@@ -53,10 +53,18 @@ namespace Etherna.VideoImporter.Services
                 projectDirectory);
 
         public async Task<VideoMetadataBase[]> GetVideosMetadataAsync(
+            IEnumerable<string> sourceUris,
             WorkingDirectory workingDirectory)
         {
+            ArgumentNullException.ThrowIfNull(sourceUris);
+
+            //a run with no source would find nothing, and take every published video as removed from the source
+            var sourceUrls = sourceUris.ToArray();
+            if (sourceUrls.Length == 0)
+                throw new ArgumentException("Empty YouTube urls", nameof(sourceUris));
+
             List<YouTubeVideoMetadata> videosMetadata = new();
-            foreach (var sourceUrl in options.SourceUrls)
+            foreach (var sourceUrl in sourceUrls)
             {
                 //channel
                 if (ChannelHandle.TryParse(sourceUrl) != null)

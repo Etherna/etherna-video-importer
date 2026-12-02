@@ -12,6 +12,9 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.VideoImporter.Core.Services;
+using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Etherna.VideoImporter.Core
@@ -19,12 +22,15 @@ namespace Etherna.VideoImporter.Core
     public interface IEthernaVideoImporter
     {
         Task RunAsync(
+            IVideoProvider videoProvider,
+            IEnumerable<string> sourceUris,
             bool removeUnrecognizedVideos,
             bool removeMissingVideosFromSource,
             bool forceVideoUpload,
             bool fundDownload,
             bool fundPinning,
             bool unpinRemovedVideos,
-            bool ignoreAppUpdates);
+            bool ignoreAppUpdates,
+            CancellationToken cancellationToken = default);
     }
 }

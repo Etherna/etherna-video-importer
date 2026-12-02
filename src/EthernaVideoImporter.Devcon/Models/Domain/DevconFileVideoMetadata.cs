@@ -27,6 +27,7 @@ namespace Etherna.VideoImporter.Devcon.Models.Domain
         public DevconFileVideoMetadata(
             string title,
             string description,
+            string devconFilePath,
             string devconFileRelativePath,
             IYoutubeDownloader youtubeDownloader,
             string youtubeId,
@@ -41,11 +42,13 @@ namespace Etherna.VideoImporter.Devcon.Models.Domain
             SourceId = devconFileRelativePath.Replace('\\', '/'); //use unix-like path
             SourceOldIds = new[] { devconFileRelativePath.Replace('/', '\\') }; //migrate from windows-like path
 
+            DevconFilePath = devconFilePath;
             DevconFileRelativePath = devconFileRelativePath;
             SwarmHash = swarmHash;
         }
 
         // Properties.
+        public string DevconFilePath { get; }
         public string DevconFileRelativePath { get; }
         public override string SourceId { get; }
         public override IEnumerable<string> SourceOldIds { get; }

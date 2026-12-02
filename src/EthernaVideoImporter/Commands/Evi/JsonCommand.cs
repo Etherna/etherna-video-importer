@@ -12,18 +12,27 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
-using Microsoft.Extensions.Options;
+using Etherna.CliHelper.Commands.Models;
+using Etherna.VideoImporter.Core;
+using Etherna.VideoImporter.Services;
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 
-namespace Etherna.VideoImporter.Options
+namespace Etherna.VideoImporter.Commands.Evi
 {
-    internal sealed class JsonListVideoProviderOptionsValidation : IValidateOptions<JsonListVideoProviderOptions>
+    [CommandDescription("Import from json video list (see 'evi json --help' for its format)")]
+    internal sealed class JsonCommand(
+        IEthernaVideoImporter importer,
+        JsonListVideoProvider videoProvider)
+        : ImportCommandBase<JsonCommandArguments>(importer)
     {
-        public ValidateOptionsResult Validate(string? name, JsonListVideoProviderOptions options)
+        // Protected methods.
+        protected override async Task ExecuteAsync(string[] commandArgs, CancellationToken cancellationToken)
         {
-            if (options.JsonMetadataUri is null)
-                return ValidateOptionsResult.Fail($"Json metadata uri can't be null");
+            ArgumentNullException.ThrowIfNull(commandArgs);
 
-            return ValidateOptionsResult.Success;
+            await ImportAsync(videoProvider, [Arguments.ListUri.Value!], cancellationToken);
         }
     }
 }

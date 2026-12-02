@@ -14,6 +14,7 @@
 
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Models.Domain.Directories;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 namespace Etherna.VideoImporter.Core.Services
@@ -29,6 +30,7 @@ namespace Etherna.VideoImporter.Core.Services
             ProjectDirectory projectDirectory);
         
         Task<VideoMetadataBase[]> GetVideosMetadataAsync(
+            IEnumerable<string> sourceUris,
             WorkingDirectory workingDirectory);
     }
 }

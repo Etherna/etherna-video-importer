@@ -27,7 +27,9 @@ namespace Etherna.VideoImporter.Core.Services
         private static partial Regex TimeStampPrefixRegex();
 
         // Fields.
+        private readonly StringWriter error = new() { NewLine = "\n" };
         private readonly ConsoleIoService ioService = new();
+        private readonly TextWriter originalError = Console.Error;
         private readonly TextReader originalIn = Console.In;
         private readonly TextWriter originalOut = Console.Out;
         private readonly StringWriter output = new() { NewLine = "\n" };
@@ -36,13 +38,16 @@ namespace Etherna.VideoImporter.Core.Services
         public ConsoleIoServiceTest()
         {
             Console.SetOut(output);
+            Console.SetError(error);
         }
 
         public void Dispose()
         {
             Console.SetIn(originalIn);
             Console.SetOut(originalOut);
+            Console.SetError(originalError);
             output.Dispose();
+            error.Dispose();
         }
 
         // Tests.
@@ -77,7 +82,9 @@ namespace Etherna.VideoImporter.Core.Services
             ioService.PrintException(new InvalidOperationException("something went wrong"));
 
             // Assert.
-            Assert.Equal("InvalidOperationException: something went wrong\n", output.ToString());
+            //an exception follows the error it explains, on the standard error
+            Assert.Equal("InvalidOperationException: something went wrong\n", error.ToString());
+            Assert.Equal("", output.ToString());
         }
 
         [Fact]
@@ -158,12 +165,34 @@ namespace Etherna.VideoImporter.Core.Services
             ioService.WriteSuccessLine("success");
 
             // Assert.
+            //the errors are written on the standard error: a redirected output carries no error
             var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            Assert.Equal(3, lines.Length);
+            var errorLines = error.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
             Assert.All(lines, line => Assert.Matches(TimeStampPrefixRegex(), line));
+            Assert.All(errorLines, line => Assert.Matches(TimeStampPrefixRegex(), line));
             Assert.Equal(
-                ["error", "message", "success"],
+                ["message", "success"],
                 Array.ConvertAll(lines, line => TimeStampPrefixRegex().Replace(line, "")));
+            Assert.Equal(
+                ["error"],
+                Array.ConvertAll(errorLines, line => TimeStampPrefixRegex().Replace(line, "")));
+        }
+
+        [Fact]
+        public void WriteLines_OfTheCommandsHaveNoTimeStamp()
+        {
+            // Setup.
+            //the commands, their help and the mistakes in the args go through the io service of CliHelper
+            CliHelper.Services.IIoService commandsIoService = ioService;
+
+            // Action.
+            commandsIoService.WriteErrorLine("mistake");
+            commandsIoService.WriteLine("help");
+            commandsIoService.WriteLine();
+
+            // Assert.
+            Assert.Equal("help\n\n", output.ToString());
+            Assert.Equal("mistake\n", error.ToString());
         }
 
         [Fact]
@@ -175,7 +204,8 @@ namespace Etherna.VideoImporter.Core.Services
             ioService.WriteSuccessLine("success", false);
 
             // Assert.
-            Assert.Equal("error\nmessage\nsuccess\n", output.ToString());
+            Assert.Equal("message\nsuccess\n", output.ToString());
+            Assert.Equal("error\n", error.ToString());
         }
 
         [Fact]
@@ -187,7 +217,8 @@ namespace Etherna.VideoImporter.Core.Services
             ioService.WriteSuccess("success");
 
             // Assert.
-            Assert.Equal("error|success", output.ToString());
+            Assert.Equal("|success", output.ToString());
+            Assert.Equal("error", error.ToString());
         }
     }
 }
