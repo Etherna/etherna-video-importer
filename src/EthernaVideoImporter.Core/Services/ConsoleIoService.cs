@@ -17,10 +17,13 @@ using System.Globalization;
 
 namespace Etherna.VideoImporter.Core.Services
 {
-    public class ConsoleIoService : IIoService
+    /// <summary>
+    /// The io service on the system console. It is the one of CliHelper, which writes the output on the standard
+    /// output and the errors on the standard error, with the lines of the import, which have a time stamp
+    /// </summary>
+    public class ConsoleIoService : CliHelper.Services.ConsoleIoService, IIoService
     {
         // Consts.
-        private const ConsoleColor ErrorForegroundColor = ConsoleColor.DarkRed;
         private const ConsoleColor SuccessForegroundColor = ConsoleColor.DarkGreen;
         
         // Events.
@@ -42,35 +45,20 @@ namespace Etherna.VideoImporter.Core.Services
         public void PrintException(Exception exception)
         {
             ArgumentNullException.ThrowIfNull(exception);
-            WriteLine($"{exception.GetType().Name}: {exception.Message}", false);
+
+            //an exception follows the error it explains, on the standard error
+            Console.Error.WriteLine($"{exception.GetType().Name}: {exception.Message}");
         }
 
         public void PrintTimeStamp() => Console.Write($"[{GetTimeStamp()}] ");
-
-        public ConsoleKeyInfo ReadKey() => Console.ReadKey();
-
-        public string? ReadLine() => Console.ReadLine();
         
         public void SetCursorPosition(int left, int top) => Console.SetCursorPosition(left, top);
 
-        public void Write(string? value) => Console.Write(value);
-        
-        public void WriteError(string value)
-        {
-            Console.ForegroundColor = ErrorForegroundColor;
-            Console.Write(value);
-            Console.ResetColor();
-        }
-
-        public void WriteErrorLine(string value, bool addTimeStamp = true)
-        {
-            Console.ForegroundColor = ErrorForegroundColor;
-            Console.WriteLine(addTimeStamp ? GetLineWithTimeStamp(value) : value);
-            Console.ResetColor();
-        }
+        public void WriteErrorLine(string value, bool addTimeStamp = true) =>
+            base.WriteErrorLine(addTimeStamp ? GetLineWithTimeStamp(value) : value);
 
         public void WriteLine(string? value = null, bool addTimeStamp = true) =>
-            Console.WriteLine(addTimeStamp ? GetLineWithTimeStamp(value) : value);
+            base.WriteLine(addTimeStamp ? GetLineWithTimeStamp(value) : value);
         
         public void WriteSuccess(string value)
         {

@@ -12,19 +12,27 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
-using Microsoft.Extensions.Options;
-using System.IO;
+using Etherna.CliHelper.Commands.Models;
+using Etherna.VideoImporter.Core;
+using Etherna.VideoImporter.Services;
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 
-namespace Etherna.VideoImporter.Devcon.Options
+namespace Etherna.VideoImporter.Commands.Evi
 {
-    internal sealed class DevconVideoProviderOptionsValidation : IValidateOptions<DevconVideoProviderOptions>
+    [CommandDescription("Import from multiple YouTube links. Supports videos, channels and playlists urls")]
+    internal sealed class YouTubeCommand(
+        IEthernaVideoImporter importer,
+        YouTubeVideoProvider videoProvider)
+        : ImportCommandBase<YouTubeCommandArguments>(importer)
     {
-        public ValidateOptionsResult Validate(string? name, DevconVideoProviderOptions options)
+        // Protected methods.
+        protected override async Task ExecuteAsync(string[] commandArgs, CancellationToken cancellationToken)
         {
-            if (!Directory.Exists(options.DevconSourceFolderPath))
-                return ValidateOptionsResult.Fail($"Not found directory at ({options.DevconSourceFolderPath})");
+            ArgumentNullException.ThrowIfNull(commandArgs);
 
-            return ValidateOptionsResult.Success;
+            await ImportAsync(videoProvider, Arguments.SourceUris.Values, cancellationToken);
         }
     }
 }

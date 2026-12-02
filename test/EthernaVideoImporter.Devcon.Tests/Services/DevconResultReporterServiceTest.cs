@@ -16,6 +16,8 @@ using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Services;
+using Etherna.VideoImporter.Core.Utilities;
+using Etherna.VideoImporter.Devcon.Models.Domain;
 using Etherna.VideoImporter.Devcon.Options;
 using Moq;
 using System;
@@ -36,7 +38,7 @@ namespace Etherna.VideoImporter.Devcon.Services
 
         // Fields.
         private readonly string filePath;
-        private readonly TestVideoMetadata sourceMetadata = new(Mock.Of<IVideoProvider>(), FileRelativePath);
+        private readonly DevconFileVideoMetadata sourceMetadata;
         private readonly TempDirectory tempDirectory = new();
 
         // Constructor and dispose.
@@ -44,6 +46,15 @@ namespace Etherna.VideoImporter.Devcon.Services
         {
             filePath = tempDirectory.GetPath("devcon-1", "talk.json");
             Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
+            sourceMetadata = new DevconFileVideoMetadata(
+                "Talk",
+                "Description",
+                filePath,
+                FileRelativePath,
+                Mock.Of<IYoutubeDownloader>(),
+                "dQw4w9WgXcQ",
+                null,
+                Mock.Of<IVideoProvider>());
         }
 
         public void Dispose() => tempDirectory.Dispose();
@@ -227,8 +238,7 @@ namespace Etherna.VideoImporter.Devcon.Services
         private DevconResultReporterService BuildDevconResultReporterService(bool isDryRun = false) =>
             new(Microsoft.Extensions.Options.Options.Create(new DevconResultReporterOptions
             {
-                IsDryRun = isDryRun,
-                ResultFolderPath = tempDirectory.DirPath
+                IsDryRun = isDryRun
             }));
 
         private async Task<string?> ReadPropertyAsync(string propertyName)

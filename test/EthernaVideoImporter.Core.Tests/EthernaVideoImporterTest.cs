@@ -34,6 +34,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 using Video = Etherna.VideoImporter.Core.Models.Domain.Video;
@@ -48,6 +49,7 @@ namespace Etherna.VideoImporter.Core
         private static readonly SwarmReference ExistingManifestReference = TestData.BuildReference(1);
         private const string NewIndexId = "new-index-id";
         private const string SourceName = "test-source";
+        private static readonly string[] SourceUris = ["source-uri"];
         private static readonly SwarmReference UploadedManifestReference = TestData.BuildReference(2);
         private static readonly string UserEthAddress = TestData.OwnerAddress.ToString();
 
@@ -94,7 +96,7 @@ namespace Etherna.VideoImporter.Core
             authenticatedUserMock.Setup(u => u.GetUsernameAsync()).ReturnsAsync("tester");
             ethernaIndexClientMock.SetupGet(c => c.AuthenticatedUser).Returns(authenticatedUserMock.Object);
             ethernaIndexClientMock
-                .Setup(c => c.GetIndexParametersAsync(default))
+                .Setup(c => c.GetIndexParametersAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new IndexParameters(1000, 50, 200, 20));
             SetupIndexedVideos();
 
@@ -638,6 +640,36 @@ namespace Etherna.VideoImporter.Core
         }
 
         [Fact]
+        public async Task RunAsync_ImportsNoOtherVideoWhenCanceled()
+        {
+            // Setup.
+            using var cancellationTokenSource = new CancellationTokenSource();
+            var firstMetadata = BuildSourceMetadata("source-1");
+            var secondMetadata = BuildSourceMetadata("source-2");
+            SetupSourceVideos(firstMetadata, secondMetadata);
+            videoProviderMock
+                .Setup(p => p.BuildVideoFromMetadataAsync(firstMetadata, It.IsAny<ProjectDirectory>()))
+                .Returns(async (VideoMetadataBase metadata, ProjectDirectory _) =>
+                {
+                    await cancellationTokenSource.CancelAsync();
+                    return await BuildVideoAsync(metadata);
+                });
+            var importer = BuildImporter();
+
+            // Action.
+            var exception = await Record.ExceptionAsync(
+                () => RunAsync(importer, cancellationToken: cancellationTokenSource.Token));
+
+            // Assert.
+            //the video in progress ends, then the run stops
+            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
+            Assert.Equal(["source-1"], reportedResults.Select(r => r.SourceMetadata.SourceId));
+            videoProviderMock.Verify(
+                p => p.BuildVideoFromMetadataAsync(secondMetadata, It.IsAny<ProjectDirectory>()),
+                Times.Never);
+        }
+
+        [Fact]
         public async Task RunAsync_PropagatesASignInFailure()
         {
             // Setup.
@@ -692,6 +724,35 @@ namespace Etherna.VideoImporter.Core
             Assert.Empty(uploadCalls);
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.Equal(ExistingIndexId, result.IndexId);
+        }
+
+        [Fact]
+        public async Task RunAsync_RemovesNothingFromTheIndexWhenCanceled()
+        {
+            // Setup.
+            using var cancellationTokenSource = new CancellationTokenSource();
+            var sourceMetadata = SetupSourceVideos(BuildSourceMetadata("source-1"));
+            SetupIndexedVideos(BuildIndexedVideo("another-source-id"));
+            videoProviderMock
+                .Setup(p => p.BuildVideoFromMetadataAsync(sourceMetadata[0], It.IsAny<ProjectDirectory>()))
+                .Returns(async (VideoMetadataBase metadata, ProjectDirectory _) =>
+                {
+                    await cancellationTokenSource.CancelAsync();
+                    return await BuildVideoAsync(metadata);
+                });
+            var importer = BuildImporter();
+
+            // Action.
+            //canceled during the last video
+            var exception = await Record.ExceptionAsync(() => RunAsync(
+                importer,
+                removeUnrecognizedVideos: true,
+                removeMissingVideosFromSource: true,
+                cancellationToken: cancellationTokenSource.Token));
+
+            // Assert.
+            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
+            cleanerVideoServiceMock.VerifyNoOtherCalls();
         }
 
         [Theory]
@@ -818,8 +879,8 @@ namespace Etherna.VideoImporter.Core
             SetupSourceVideos();
             WorkingDirectory? providerWorkingDirectory = null;
             videoProviderMock
-                .Setup(p => p.GetVideosMetadataAsync(It.IsAny<WorkingDirectory>()))
-                .Returns((WorkingDirectory workingDirectory) =>
+                .Setup(p => p.GetVideosMetadataAsync(SourceUris, It.IsAny<WorkingDirectory>()))
+                .Returns((IEnumerable<string> _, WorkingDirectory workingDirectory) =>
                 {
                     providerWorkingDirectory = workingDirectory;
                     return Task.FromResult<VideoMetadataBase[]>([]);
@@ -852,7 +913,6 @@ namespace Etherna.VideoImporter.Core
                 }),
                 resultReporterServiceMock.Object,
                 videoManifestServiceMock.Object,
-                videoProviderMock.Object,
                 videoUploaderServiceMock.Object);
 
         private IndexedVideo BuildIndexedVideo(string sourceId, string sourceProviderName = SourceName) =>
@@ -893,7 +953,7 @@ namespace Etherna.VideoImporter.Core
                 .Select(i => (string)i.Arguments[0]!)
                 .Single(s => s.StartsWith("Import completed.", StringComparison.Ordinal));
 
-        private static Task RunAsync(
+        private Task RunAsync(
             EthernaVideoImporter importer,
             bool removeUnrecognizedVideos = false,
             bool removeMissingVideosFromSource = false,
@@ -901,15 +961,19 @@ namespace Etherna.VideoImporter.Core
             bool fundDownload = false,
             bool fundPinning = false,
             bool unpinRemovedVideos = false,
-            bool ignoreAppUpdates = false) =>
+            bool ignoreAppUpdates = false,
+            CancellationToken cancellationToken = default) =>
             importer.RunAsync(
+                videoProviderMock.Object,
+                SourceUris,
                 removeUnrecognizedVideos,
                 removeMissingVideosFromSource,
                 forceVideoUpload,
                 fundDownload,
                 fundPinning,
                 unpinRemovedVideos,
-                ignoreAppUpdates);
+                ignoreAppUpdates,
+                cancellationToken);
 
         private IndexedVideo[] SetupIndexedVideos(params IndexedVideo[] indexedVideos)
         {
@@ -963,7 +1027,7 @@ namespace Etherna.VideoImporter.Core
         private VideoMetadataBase[] SetupSourceVideos(params VideoMetadataBase[] sourceVideosMetadata)
         {
             videoProviderMock
-                .Setup(p => p.GetVideosMetadataAsync(It.IsAny<WorkingDirectory>()))
+                .Setup(p => p.GetVideosMetadataAsync(SourceUris, It.IsAny<WorkingDirectory>()))
                 .ReturnsAsync(sourceVideosMetadata);
             return sourceVideosMetadata;
         }

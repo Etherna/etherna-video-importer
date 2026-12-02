@@ -106,11 +106,13 @@ namespace Etherna.VideoImporter.Services
         }
 
         public async Task<VideoMetadataBase[]> GetVideosMetadataAsync(
+            IEnumerable<string> sourceUris,
             WorkingDirectory workingDirectory)
         {
             // Read json list.
-            string jsonData = await uFileProvider.BuildNewUFile(options.JsonMetadataUri).ReadToStringAsync();
-            string jsonMetadataDirectoryAbsoluteUri = (options.JsonMetadataUri.TryGetParentDirectoryAsAbsoluteUri() ??
+            var jsonMetadataUri = new BasicUUri(sourceUris.Single(), UUriKind.Local | UUriKind.OnlineAbsolute);
+            string jsonData = await uFileProvider.BuildNewUFile(jsonMetadataUri).ReadToStringAsync();
+            string jsonMetadataDirectoryAbsoluteUri = (jsonMetadataUri.TryGetParentDirectoryAsAbsoluteUri() ??
                 throw new InvalidOperationException("Must exist a parent directory")).OriginalUri;
 
             // Parse json video list.

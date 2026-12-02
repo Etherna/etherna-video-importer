@@ -19,8 +19,6 @@ using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Core.Utilities;
 using Etherna.VideoImporter.Devcon.Models.Domain;
 using Etherna.VideoImporter.Devcon.Models.JsonDto;
-using Etherna.VideoImporter.Devcon.Options;
-using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -32,13 +30,9 @@ namespace Etherna.VideoImporter.Devcon.Services
 {
     internal sealed class DevconVideoProvider(
         IIoService ioService,
-        IOptions<DevconVideoProviderOptions> options,
         IYoutubeDownloader youtubeDownloader)
         : IVideoProvider
     {
-        // Fields.
-        private readonly DevconVideoProviderOptions options = options.Value;
-
         // Properties.
         public string SourceName => "devcon";
 
@@ -52,16 +46,18 @@ namespace Etherna.VideoImporter.Devcon.Services
                 projectDirectory);
 
         public async Task<VideoMetadataBase[]> GetVideosMetadataAsync(
+            IEnumerable<string> sourceUris,
             WorkingDirectory workingDirectory)
         {
-            var jsonFilesPaths = Directory.GetFiles(options.DevconSourceFolderPath, "*.json", SearchOption.AllDirectories);
+            var devconSourceFolderPath = sourceUris.Single();
+            var jsonFilesPaths = Directory.GetFiles(devconSourceFolderPath, "*.json", SearchOption.AllDirectories);
 
             ioService.WriteLine($"Found {jsonFilesPaths.Length} videos");
 
-            var videosMetadata = new List<(DevconFileDto jsonDto, string jsonRelativePath)>();
+            var videosMetadata = new List<(DevconFileDto jsonDto, string jsonPath, string jsonRelativePath)>();
             foreach (var (jsonFilePath, i) in jsonFilesPaths.Select((f, i) => (f, i)))
             {
-                var jsonFileRelativePath = Path.GetRelativePath(options.DevconSourceFolderPath, jsonFilePath);
+                var jsonFileRelativePath = Path.GetRelativePath(devconSourceFolderPath, jsonFilePath);
 
                 ioService.WriteLine($"File #{i + 1} of {jsonFilesPaths.Length}: {jsonFileRelativePath}");
 
@@ -82,13 +78,14 @@ namespace Etherna.VideoImporter.Devcon.Services
                     continue;
                 }
                 
-                videosMetadata.Add((videoDataInfoDto, jsonFileRelativePath));
+                videosMetadata.Add((videoDataInfoDto, jsonFilePath, jsonFileRelativePath));
             }
 
             return videosMetadata.Where(p => !string.IsNullOrEmpty(p.jsonDto.YoutubeId))
                 .Select(p => new DevconFileVideoMetadata(
                     p.jsonDto.Title,
                     p.jsonDto.Description,
+                    p.jsonPath,
                     p.jsonRelativePath,
                     youtubeDownloader,
                     p.jsonDto.YoutubeId,

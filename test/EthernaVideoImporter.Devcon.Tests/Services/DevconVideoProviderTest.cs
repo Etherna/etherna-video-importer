@@ -18,7 +18,6 @@ using Etherna.VideoImporter.Core.Models.Domain.Directories;
 using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Core.Utilities;
 using Etherna.VideoImporter.Devcon.Models.Domain;
-using Etherna.VideoImporter.Devcon.Options;
 using Moq;
 using System;
 using System.IO;
@@ -47,10 +46,6 @@ namespace Etherna.VideoImporter.Devcon.Services
 
             devconVideoProvider = new DevconVideoProvider(
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new DevconVideoProviderOptions
-                {
-                    DevconSourceFolderPath = sourceFolderPath
-                }),
                 youtubeDownloaderMock.Object);
         }
 
@@ -65,6 +60,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             var metadata = new DevconFileVideoMetadata(
                 "My title",
                 "My description",
+                Path.Combine(sourceFolderPath, "devcon-1", "talk.json"),
                 "devcon-1/talk.json",
                 youtubeDownloaderMock.Object,
                 "dQw4w9WgXcQ",
@@ -99,7 +95,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             WriteFile("working.json", BuildFileContent("Working", "dQw4w9WgXcQ"));
 
             // Action.
-            var result = await devconVideoProvider.GetVideosMetadataAsync(workingDirectory);
+            var result = await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory);
 
             // Assert.
             //the file is still in the archive: nobody has to take its video as removed
@@ -114,7 +110,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             WriteFile("working.json", BuildFileContent("Working", "dQw4w9WgXcQ"));
 
             // Action.
-            var result = await devconVideoProvider.GetVideosMetadataAsync(workingDirectory);
+            var result = await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory);
 
             // Assert.
             Assert.Contains(result, m => m.SourceId == "working.json");
@@ -135,7 +131,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             WriteFile(Path.Combine("devcon-1", "notes.txt"), "not a talk");
 
             // Action.
-            var result = await devconVideoProvider.GetVideosMetadataAsync(workingDirectory);
+            var result = await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory);
 
             // Assert.
             var videosMetadata = result.Cast<DevconFileVideoMetadata>().OrderBy(m => m.Title).ToArray();
@@ -143,6 +139,7 @@ namespace Etherna.VideoImporter.Devcon.Services
 
             var nestedTalk = videosMetadata[0];
             Assert.Equal("Description of Nested talk", nestedTalk.Description);
+            Assert.Equal(Path.Combine(sourceFolderPath, "devcon-1", "nested-talk.json"), nestedTalk.DevconFilePath);
             Assert.Equal(Path.Combine("devcon-1", "nested-talk.json"), nestedTalk.DevconFileRelativePath);
             Assert.Equal("devcon-1/nested-talk.json", nestedTalk.SourceId);
             Assert.Equal("devcon", nestedTalk.SourceName);
@@ -164,7 +161,7 @@ namespace Etherna.VideoImporter.Devcon.Services
         public async Task GetVideosMetadataAsync_ReturnsNothingFromAnEmptyFolder()
         {
             // Action.
-            var result = await devconVideoProvider.GetVideosMetadataAsync(workingDirectory);
+            var result = await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory);
 
             // Assert.
             Assert.Empty(result);
@@ -181,7 +178,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             WriteFile("with-video.json", BuildFileContent("With video", "dQw4w9WgXcQ"));
 
             // Action.
-            var result = await devconVideoProvider.GetVideosMetadataAsync(workingDirectory);
+            var result = await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory);
 
             // Assert.
             Assert.Equal("with-video.json", Assert.Single(result).SourceId);

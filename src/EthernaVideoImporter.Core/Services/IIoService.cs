@@ -16,7 +16,11 @@ using System;
 
 namespace Etherna.VideoImporter.Core.Services
 {
-    public interface IIoService
+    /// <summary>
+    /// The io service of CliHelper, which the commands read and write through, with what the import adds to it:
+    /// the lines with a time stamp, the successes, and the control of the console
+    /// </summary>
+    public interface IIoService : CliHelper.Services.IIoService
     {
         // Events.
         event ConsoleCancelEventHandler? CancelKeyPress;
@@ -28,11 +32,7 @@ namespace Etherna.VideoImporter.Core.Services
         // Methods.
         void PrintException(Exception exception);
         void PrintTimeStamp();
-        ConsoleKeyInfo ReadKey();
-        string? ReadLine();
         void SetCursorPosition(int left, int top);
-        void Write(string? value);
-        void WriteError(string value);
         void WriteErrorLine(string value, bool addTimeStamp = true);
         void WriteLine(string? value = null, bool addTimeStamp = true);
         void WriteSuccess(string value);

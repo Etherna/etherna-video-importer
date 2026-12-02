@@ -33,6 +33,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Video = Etherna.VideoImporter.Core.Models.Domain.Video;
 
@@ -50,7 +51,6 @@ namespace Etherna.VideoImporter.Core
         IOptions<EthernaVideoImporterOptions> options,
         IResultReporterService resultReporterService,
         IVideoManifestService videoManifestService,
-        IVideoProvider videoProvider,
         IVideoUploaderService videoUploaderService)
         : IEthernaVideoImporter
     {
@@ -60,14 +60,19 @@ namespace Etherna.VideoImporter.Core
 
         // Public methods.
         public async Task RunAsync(
+            IVideoProvider videoProvider,
+            IEnumerable<string> sourceUris,
             bool removeUnrecognizedVideos,
             bool removeMissingVideosFromSource,
             bool forceVideoUpload,
             bool fundDownload,
             bool fundPinning,
             bool unpinRemovedVideos,
-            bool ignoreAppUpdates)
+            bool ignoreAppUpdates,
+            CancellationToken cancellationToken = default)
         {
+            ArgumentNullException.ThrowIfNull(videoProvider);
+
             // Startup operations.
             PrintStartupHeader();
             
@@ -92,7 +97,7 @@ namespace Etherna.VideoImporter.Core
             // Get videos info.
             ioService.WriteLine($"Get videos metadata from {videoProvider.SourceName}");
 
-            var sourceVideosMetadata = await videoProvider.GetVideosMetadataAsync(workingDirectory);
+            var sourceVideosMetadata = await videoProvider.GetVideosMetadataAsync(sourceUris, workingDirectory);
             var totalSourceVideo = sourceVideosMetadata.Length;
 
             ioService.WriteLine($"Found {totalSourceVideo} valid distinct videos from source");
@@ -101,7 +106,7 @@ namespace Etherna.VideoImporter.Core
             ioService.WriteLine("Reading user videos from etherna index... (it may take a while)");
 
             var userVideosOnIndex = await ethernaIndexClient.GetAllVideosByOwnerAsync(userEthAddress);
-            var ethernaIndexParameters = await ethernaIndexClient.GetIndexParametersAsync();
+            var ethernaIndexParameters = await ethernaIndexClient.GetIndexParametersAsync(cancellationToken);
 
             ioService.WriteLine($"Found {userVideosOnIndex.Length} videos already published on etherna index");
 
@@ -112,6 +117,9 @@ namespace Etherna.VideoImporter.Core
             var results = new List<VideoImportResultBase>();
             foreach (var (sourceMetadata, i) in sourceVideosMetadata.Select((m, i) => (m, i)))
             {
+                //a canceled run imports no other video
+                cancellationToken.ThrowIfCancellationRequested();
+
                 VideoImportResultBase? importResult = null;
                 var projectDirectory = workingDirectory.NewProjectDirectory();
 
@@ -256,6 +264,8 @@ namespace Etherna.VideoImporter.Core
             }
 
             // Clean up user channel on etherna index.
+            //a canceled run removes nothing from the index
+            cancellationToken.ThrowIfCancellationRequested();
             if (removeMissingVideosFromSource)
                 importSummaryModelView.TotDeletedRemovedFromSource = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
                     sourceVideosMetadata,

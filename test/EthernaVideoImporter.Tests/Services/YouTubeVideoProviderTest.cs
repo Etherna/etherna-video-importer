@@ -101,10 +101,10 @@ namespace Etherna.VideoImporter.Services
                 "@my-handle",
                 "c/MySlug",
                 "user/MyUser");
-            var youTubeVideoProvider = BuildYouTubeVideoProvider(sourceUrls: [channelUrl]);
+            var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Action.
-            var result = await youTubeVideoProvider.GetVideosMetadataAsync(new WorkingDirectory(tempDirectory.DirPath));
+            var result = await youTubeVideoProvider.GetVideosMetadataAsync([channelUrl], new WorkingDirectory(tempDirectory.DirPath));
 
             // Assert.
             Assert.Equal(["dQw4w9WgXcQ", "9bZkp7q19f0"], result.Select(m => m.SourceId));
@@ -123,10 +123,10 @@ namespace Etherna.VideoImporter.Services
                 "PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf",
                 "My playlist",
                 ["dQw4w9WgXcQ", "9bZkp7q19f0", "kJQP7kiw5Fk"]);
-            var youTubeVideoProvider = BuildYouTubeVideoProvider(sourceUrls: [playlistUrl]);
+            var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Action.
-            var result = await youTubeVideoProvider.GetVideosMetadataAsync(new WorkingDirectory(tempDirectory.DirPath));
+            var result = await youTubeVideoProvider.GetVideosMetadataAsync([playlistUrl], new WorkingDirectory(tempDirectory.DirPath));
 
             // Assert.
             Assert.Equal(["dQw4w9WgXcQ", "9bZkp7q19f0", "kJQP7kiw5Fk"], result.Select(m => m.SourceId));
@@ -147,15 +147,15 @@ namespace Etherna.VideoImporter.Services
                 "PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf",
                 "My playlist",
                 ["dQw4w9WgXcQ", "9bZkp7q19f0"]);
-            var youTubeVideoProvider = BuildYouTubeVideoProvider(
-                sourceUrls:
-                [
-                    "https://youtu.be/9bZkp7q19f0",
-                    "https://www.youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf"
-                ]);
+            string[] sourceUrls =
+            [
+                "https://youtu.be/9bZkp7q19f0",
+                "https://www.youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf"
+            ];
+            var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Action.
-            var result = await youTubeVideoProvider.GetVideosMetadataAsync(new WorkingDirectory(tempDirectory.DirPath));
+            var result = await youTubeVideoProvider.GetVideosMetadataAsync(sourceUrls, new WorkingDirectory(tempDirectory.DirPath));
 
             // Assert.
             //the first source that lists a video wins
@@ -169,15 +169,15 @@ namespace Etherna.VideoImporter.Services
         public async Task GetVideosMetadataAsync_ListsTheVideoOfEveryUrlWithoutFetchingIt()
         {
             // Setup.
-            var youTubeVideoProvider = BuildYouTubeVideoProvider(
-                sourceUrls:
-                [
-                    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                    "https://youtu.be/9bZkp7q19f0"
-                ]);
+            string[] sourceUrls =
+            [
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "https://youtu.be/9bZkp7q19f0"
+            ];
+            var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Action.
-            var result = await youTubeVideoProvider.GetVideosMetadataAsync(new WorkingDirectory(tempDirectory.DirPath));
+            var result = await youTubeVideoProvider.GetVideosMetadataAsync(sourceUrls, new WorkingDirectory(tempDirectory.DirPath));
 
             // Assert.
             Assert.Equal(["dQw4w9WgXcQ", "9bZkp7q19f0"], result.Select(m => m.SourceId));
@@ -198,34 +198,21 @@ namespace Etherna.VideoImporter.Services
         public async Task GetVideosMetadataAsync_RemovesTheUrlsOfTheSameVideo()
         {
             // Setup.
-            var youTubeVideoProvider = BuildYouTubeVideoProvider(
-                sourceUrls:
-                [
-                    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                    "https://youtu.be/dQw4w9WgXcQ",
-                    "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s"
-                ]);
+            string[] sourceUrls =
+            [
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "https://youtu.be/dQw4w9WgXcQ",
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s"
+            ];
+            var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Action.
-            var result = await youTubeVideoProvider.GetVideosMetadataAsync(new WorkingDirectory(tempDirectory.DirPath));
+            var result = await youTubeVideoProvider.GetVideosMetadataAsync(sourceUrls, new WorkingDirectory(tempDirectory.DirPath));
 
             // Assert.
             var metadata = Assert.IsType<YouTubeVideoMetadata>(Assert.Single(result));
             Assert.Equal("dQw4w9WgXcQ", metadata.SourceId);
             Assert.Equal("https://www.youtube.com/watch?v=dQw4w9WgXcQ", metadata.YoutubeUrl);
-        }
-
-        [Fact]
-        public async Task GetVideosMetadataAsync_ReturnsNothingWithoutUrls()
-        {
-            // Setup.
-            var youTubeVideoProvider = BuildYouTubeVideoProvider(sourceUrls: []);
-
-            // Action.
-            var result = await youTubeVideoProvider.GetVideosMetadataAsync(new WorkingDirectory(tempDirectory.DirPath));
-
-            // Assert.
-            Assert.Empty(result);
         }
 
         [Theory]
@@ -234,12 +221,25 @@ namespace Etherna.VideoImporter.Services
         public async Task GetVideosMetadataAsync_ThrowsWithAUrlThatIsNotOfYouTube(string sourceUrl)
         {
             // Setup.
-            var youTubeVideoProvider = BuildYouTubeVideoProvider(sourceUrls: [sourceUrl]);
+            var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Assert.
             var exception = await Assert.ThrowsAsync<ArgumentException>(
-                () => youTubeVideoProvider.GetVideosMetadataAsync(new WorkingDirectory(tempDirectory.DirPath)));
+                () => youTubeVideoProvider.GetVideosMetadataAsync([sourceUrl], new WorkingDirectory(tempDirectory.DirPath)));
             Assert.Equal($"Can't parse YouTube url {sourceUrl}", exception.Message);
+        }
+
+        [Fact]
+        public async Task GetVideosMetadataAsync_ThrowsWithoutUrls()
+        {
+            // Setup.
+            var youTubeVideoProvider = BuildYouTubeVideoProvider();
+
+            // Assert.
+            //with no source every published video would be taken as removed from the source
+            var exception = await Assert.ThrowsAsync<ArgumentException>(
+                () => youTubeVideoProvider.GetVideosMetadataAsync([], new WorkingDirectory(tempDirectory.DirPath)));
+            Assert.StartsWith("Empty YouTube urls", exception.Message, StringComparison.Ordinal);
         }
 
         [Fact]
@@ -250,15 +250,12 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
-        private YouTubeVideoProvider BuildYouTubeVideoProvider(
-            bool importAutogeneratedSubtitles = false,
-            string[]? sourceUrls = null) =>
+        private YouTubeVideoProvider BuildYouTubeVideoProvider(bool importAutogeneratedSubtitles = false) =>
             new(
                 ioServiceMock.Object,
                 Microsoft.Extensions.Options.Options.Create(new YouTubeVideoProviderOptions
                 {
-                    ImportAutogeneratedSubtitles = importAutogeneratedSubtitles,
-                    SourceUrls = sourceUrls ?? ["https://youtu.be/dQw4w9WgXcQ"]
+                    ImportAutogeneratedSubtitles = importAutogeneratedSubtitles
                 }),
                 youtubeDownloaderMock.Object);
     }
