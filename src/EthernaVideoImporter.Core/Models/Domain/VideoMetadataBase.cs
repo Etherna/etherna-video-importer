@@ -12,6 +12,9 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Sdk.Tools.Video.Models;
+using Etherna.SwarmSdk.Extensions;
+using Etherna.SwarmSdk.Hashing;
 using Etherna.VideoImporter.Core.Services;
 using System;
 using System.Collections.Generic;
@@ -59,6 +62,32 @@ namespace Etherna.VideoImporter.Core.Models.Domain
         }
 
         // Methods.
+        /// <summary>
+        /// The source video id that the personal data of a new manifest of the video give. By default it is the
+        /// hash of the source id
+        /// </summary>
+        /// <param name="hasher">The hasher of the source ids</param>
+        /// <param name="indexedSourceVideoId">The source video id of the video already on the index, if any</param>
+        public virtual string BuildSourceVideoId(Hasher hasher, string? indexedSourceVideoId)
+        {
+            ArgumentNullException.ThrowIfNull(hasher);
+
+            return hasher.ComputeHash(SourceId).ToHex();
+        }
+
+        /// <summary>
+        /// True when the personal data are of a manifest of this source video. By default they are when they have
+        /// the name of its provider, and the hash of one of its ids
+        /// </summary>
+        public virtual bool IsSourceOf(VideoManifestPersonalData personalData, Hasher hasher)
+        {
+            ArgumentNullException.ThrowIfNull(hasher);
+            ArgumentNullException.ThrowIfNull(personalData);
+
+            return personalData.SourceProviderName == SourceName &&
+                   AllSourceIds.Any(id => hasher.ComputeHash(id).ToHex() == personalData.SourceVideoId);
+        }
+
         public virtual Task<bool> TryFetchMetadataAsync(IIoService ioService) => Task.FromResult(true);
     }
 }

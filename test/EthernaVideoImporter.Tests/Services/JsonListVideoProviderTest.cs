@@ -215,11 +215,36 @@ namespace Etherna.VideoImporter.Services
             var jsonVideoProvider = BuildJsonListVideoProvider();
 
             // Action.
-            var result = await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory);
+            var result = (await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory)).VideosMetadata;
 
             // Assert.
             //the video is still listed by the source: nobody has to take it as removed
             Assert.Equal(["failing-id", "working-id"], result.Select(m => m.SourceId));
+        }
+
+        [Theory]
+        [InlineData("json", true)]
+        [InlineData("youtube", false)]
+        public async Task GetVideosMetadataAsync_OwnsEveryPublishedVideoOfTheProvider(
+            string sourceProviderName,
+            bool expectedResult)
+        {
+            // Setup.
+            //also the YouTube videos of the list, and the ones it doesn't list anymore
+            var listPath = WriteList(new { Id = "youtube-id", Source = $"https://youtu.be/{YouTubeVideoId}" });
+            var jsonVideoProvider = BuildJsonListVideoProvider();
+
+            // Action.
+            var result = await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory);
+
+            // Assert.
+            Assert.Equal(
+                expectedResult,
+                result.Owns(new VideoManifestPersonalData(
+                    CommonConsts.ImporterIdentifier,
+                    "0.4.0.0",
+                    sourceProviderName,
+                    "hash-of-a-removed-id")));
         }
 
         [Fact]
@@ -232,7 +257,7 @@ namespace Etherna.VideoImporter.Services
             var jsonVideoProvider = BuildJsonListVideoProvider();
 
             // Action.
-            var result = await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory);
+            var result = (await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory)).VideosMetadata;
 
             // Assert.
             //the data of a video are fetched from its source only when the import needs them
@@ -269,10 +294,10 @@ namespace Etherna.VideoImporter.Services
             var jsonVideoProvider = BuildJsonListVideoProvider();
 
             // Action.
-            var result = await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory);
+            var result = (await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory)).VideosMetadata;
 
             // Assert.
-            Assert.Equal(2, result.Length);
+            Assert.Equal(2, result.Count);
 
             var firstMetadata = Assert.IsType<JsonVideoMetadata>(result[0]);
             Assert.Equal(["first-id", "first-old-id-1", "first-old-id-2"], firstMetadata.AllSourceIds);
@@ -316,10 +341,10 @@ namespace Etherna.VideoImporter.Services
             var jsonVideoProvider = BuildJsonListVideoProvider();
 
             // Action.
-            var result = await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory);
+            var result = (await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory)).VideosMetadata;
 
             // Assert.
-            Assert.Equal(2, result.Length);
+            Assert.Equal(2, result.Count);
 
             //the video is identified by the id of the list, not by the YouTube one
             var firstMetadata = Assert.IsType<JsonYouTubeVideoMetadata>(result[0]);
@@ -350,7 +375,7 @@ namespace Etherna.VideoImporter.Services
             var jsonVideoProvider = BuildJsonListVideoProvider();
 
             // Action.
-            var result = await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory);
+            var result = (await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory)).VideosMetadata;
 
             // Assert.
             Assert.Empty(result);
@@ -371,7 +396,7 @@ namespace Etherna.VideoImporter.Services
             var jsonVideoProvider = BuildJsonListVideoProvider();
 
             // Action.
-            var result = await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory);
+            var result = (await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory)).VideosMetadata;
 
             // Assert.
             //also when it carries the id of a YouTube video: only an http url of YouTube is a YouTube video
@@ -393,7 +418,7 @@ namespace Etherna.VideoImporter.Services
             var jsonVideoProvider = BuildJsonListVideoProvider();
 
             // Action.
-            var result = await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory);
+            var result = (await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory)).VideosMetadata;
 
             // Assert.
             var metadata = Assert.IsType<JsonYouTubeVideoMetadata>(Assert.Single(result));

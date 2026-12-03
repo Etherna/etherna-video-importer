@@ -12,6 +12,8 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Sdk.Tools.Video.Models;
+using Etherna.SwarmSdk.Hashing;
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Services;
 using System;
@@ -21,12 +23,15 @@ using System.Threading.Tasks;
 namespace Etherna.VideoImporter.Core
 {
     /// <summary>
-    /// A source metadata whose data can be set at construction, or fetched later by a handler
+    /// A source metadata whose data can be set at construction, or fetched later by a handler. Its source video id
+    /// is the hash of its source id, unless handlers give another one
     /// </summary>
     public sealed class TestVideoMetadata : VideoMetadataBase
     {
         // Fields.
+        private readonly Func<string?, string>? buildSourceVideoIdHandler;
         private readonly Func<TestVideoMetadata, IIoService, Task<bool>>? fetchHandler;
+        private readonly Func<VideoManifestPersonalData, bool>? isSourceOfHandler;
 
         // Constructor.
         public TestVideoMetadata(
@@ -36,10 +41,14 @@ namespace Etherna.VideoImporter.Core
             string? description = null,
             TimeSpan? duration = null,
             IEnumerable<string>? sourceOldIds = null,
-            Func<TestVideoMetadata, IIoService, Task<bool>>? fetchHandler = null)
+            Func<TestVideoMetadata, IIoService, Task<bool>>? fetchHandler = null,
+            Func<string?, string>? buildSourceVideoIdHandler = null,
+            Func<VideoManifestPersonalData, bool>? isSourceOfHandler = null)
             : base(videoProvider)
         {
+            this.buildSourceVideoIdHandler = buildSourceVideoIdHandler;
             this.fetchHandler = fetchHandler;
+            this.isSourceOfHandler = isSourceOfHandler;
             SourceId = sourceId;
             SourceOldIds = sourceOldIds ?? [];
 
@@ -57,6 +66,16 @@ namespace Etherna.VideoImporter.Core
         public override IEnumerable<string> SourceOldIds { get; }
 
         // Methods.
+        public override string BuildSourceVideoId(Hasher hasher, string? indexedSourceVideoId) =>
+            buildSourceVideoIdHandler is null ?
+                base.BuildSourceVideoId(hasher, indexedSourceVideoId) :
+                buildSourceVideoIdHandler(indexedSourceVideoId);
+
+        public override bool IsSourceOf(VideoManifestPersonalData personalData, Hasher hasher) =>
+            isSourceOfHandler is null ?
+                base.IsSourceOf(personalData, hasher) :
+                isSourceOfHandler(personalData);
+
         public void SetFetchedData(string title, string description, TimeSpan duration)
         {
             Description = description;

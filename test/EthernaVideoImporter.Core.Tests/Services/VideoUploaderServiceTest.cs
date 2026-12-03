@@ -624,8 +624,36 @@ namespace Etherna.VideoImporter.Core.Services
             await VerifyAllChunksUploadedAsync();
         }
 
+        [Fact]
+        public async Task UploadVideoAsync_WritesTheSourceVideoIdTheMetadataBuildsFromTheIndexedOne()
+        {
+            // Setup.
+            var metadata = new TestVideoMetadata(
+                videoProviderMock.Object,
+                SourceId,
+                "My title",
+                "My description",
+                TimeSpan.FromSeconds(12),
+                buildSourceVideoIdHandler: indexedId => $"built-from:{indexedId}");
+            var video = await BuildHlsVideoAsync(metadata: metadata);
+            video.EthernaIndexId = "existing-index-id";
+            video.IndexedSourceVideoId = "indexed-source-video-id";
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                video.EthernaPermalinkReference!.Value,
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+            Assert.Equal(
+                "built-from:indexed-source-video-id",
+                publishedManifest.Manifest?.PersonalData?.SourceVideoId);
+        }
+
         // Helpers.
-        private async Task<Video> BuildHlsVideoAsync(bool withSubtitles = false)
+        private async Task<Video> BuildHlsVideoAsync(bool withSubtitles = false, VideoMetadataBase? metadata = null)
         {
             var videoEncoding = TestData.BuildHlsVideoEncoding(
                 uFileProvider,
@@ -647,7 +675,7 @@ namespace Etherna.VideoImporter.Core.Services
                 ];
             }
 
-            return new Video(BuildMetadata(), subtitles, await BuildThumbnailsAsync(), videoEncoding);
+            return new Video(metadata ?? BuildMetadata(), subtitles, await BuildThumbnailsAsync(), videoEncoding);
         }
 
         private TestVideoMetadata BuildMetadata() =>

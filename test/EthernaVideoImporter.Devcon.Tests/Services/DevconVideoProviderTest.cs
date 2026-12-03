@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Sdk.Tools.Video.Models;
 using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Models.Domain.Directories;
@@ -95,11 +96,33 @@ namespace Etherna.VideoImporter.Devcon.Services
             WriteFile("working.json", BuildFileContent("Working", "dQw4w9WgXcQ"));
 
             // Action.
-            var result = await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory);
+            var result = (await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory)).VideosMetadata;
 
             // Assert.
             //the file is still in the archive: nobody has to take its video as removed
             Assert.Equal(["broken.json", "working.json"], result.Select(m => m.SourceId).Order());
+        }
+
+        [Theory]
+        [InlineData("devcon", true)]
+        [InlineData("youtube", false)]
+        public async Task GetVideosMetadataAsync_OwnsEveryPublishedVideoOfTheProvider(
+            string sourceProviderName,
+            bool expectedResult)
+        {
+            // Setup.
+            //the archive is a single collection: also the videos it doesn't hold anymore
+            var personalData = new VideoManifestPersonalData(
+                CommonConsts.ImporterIdentifier,
+                "0.4.0.0",
+                sourceProviderName,
+                "hash-of-a-removed-file");
+
+            // Action.
+            var result = await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory);
+
+            // Assert.
+            Assert.Equal(expectedResult, result.Owns(personalData));
         }
 
         [Fact]
@@ -110,7 +133,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             WriteFile("working.json", BuildFileContent("Working", "dQw4w9WgXcQ"));
 
             // Action.
-            var result = await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory);
+            var result = (await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory)).VideosMetadata;
 
             // Assert.
             Assert.Contains(result, m => m.SourceId == "working.json");
@@ -131,7 +154,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             WriteFile(Path.Combine("devcon-1", "notes.txt"), "not a talk");
 
             // Action.
-            var result = await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory);
+            var result = (await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory)).VideosMetadata;
 
             // Assert.
             var videosMetadata = result.Cast<DevconFileVideoMetadata>().OrderBy(m => m.Title).ToArray();
@@ -161,7 +184,7 @@ namespace Etherna.VideoImporter.Devcon.Services
         public async Task GetVideosMetadataAsync_ReturnsNothingFromAnEmptyFolder()
         {
             // Action.
-            var result = await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory);
+            var result = (await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory)).VideosMetadata;
 
             // Assert.
             Assert.Empty(result);
@@ -178,7 +201,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             WriteFile("with-video.json", BuildFileContent("With video", "dQw4w9WgXcQ"));
 
             // Action.
-            var result = await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory);
+            var result = (await devconVideoProvider.GetVideosMetadataAsync([sourceFolderPath], workingDirectory)).VideosMetadata;
 
             // Assert.
             Assert.Equal("with-video.json", Assert.Single(result).SourceId);

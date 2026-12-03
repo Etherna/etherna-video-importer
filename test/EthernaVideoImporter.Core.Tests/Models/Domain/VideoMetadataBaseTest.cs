@@ -12,6 +12,9 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Sdk.Tools.Video.Models;
+using Etherna.SwarmSdk.Extensions;
+using Etherna.SwarmSdk.Hashing;
 using Etherna.VideoImporter.Core.Services;
 using Moq;
 using System;
@@ -23,6 +26,7 @@ namespace Etherna.VideoImporter.Core.Models.Domain
     public class VideoMetadataBaseTest
     {
         // Fields.
+        private readonly Hasher hasher = new();
         private readonly Mock<IVideoProvider> videoProviderMock = new();
 
         // Constructor.
@@ -53,6 +57,21 @@ namespace Etherna.VideoImporter.Core.Models.Domain
 
             // Assert.
             Assert.Equal(["current-id"], metadata.AllSourceIds);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("indexed-source-video-id")]
+        public void BuildSourceVideoId_IsTheHashOfTheSourceId(string? indexedSourceVideoId)
+        {
+            // Setup.
+            var metadata = new TestVideoMetadata(videoProviderMock.Object, "current-id", sourceOldIds: ["old-id"]);
+
+            // Action.
+            var result = metadata.BuildSourceVideoId(hasher, indexedSourceVideoId);
+
+            // Assert.
+            Assert.Equal(hasher.ComputeHash("current-id").ToHex(), result);
         }
 
         [Fact]
@@ -115,6 +134,49 @@ namespace Etherna.VideoImporter.Core.Models.Domain
 
             // Assert.
             Assert.True(metadata.IsDataFetched);
+        }
+
+        [Fact]
+        public void IsSourceOf_IsFalseForAnIdThatIsNotHashed()
+        {
+            // Setup.
+            var metadata = new TestVideoMetadata(videoProviderMock.Object, "current-id");
+            var personalData = new VideoManifestPersonalData(
+                CommonConsts.ImporterIdentifier,
+                "0.4.0.0",
+                "test-source",
+                "current-id");
+
+            // Action.
+            var result = metadata.IsSourceOf(personalData, hasher);
+
+            // Assert.
+            Assert.False(result);
+        }
+
+        [Theory]
+        [InlineData("test-source", "current-id", true)]
+        [InlineData("test-source", "old-id", true)]
+        [InlineData("test-source", "another-id", false)]
+        [InlineData("another-source", "current-id", false)]
+        public void IsSourceOf_IsTrueForTheHashOfAnIdOfTheVideoFromItsProvider(
+            string sourceProviderName,
+            string hashedSourceId,
+            bool expectedResult)
+        {
+            // Setup.
+            var metadata = new TestVideoMetadata(videoProviderMock.Object, "current-id", sourceOldIds: ["old-id"]);
+            var personalData = new VideoManifestPersonalData(
+                CommonConsts.ImporterIdentifier,
+                "0.4.0.0",
+                sourceProviderName,
+                hasher.ComputeHash(hashedSourceId).ToHex());
+
+            // Action.
+            var result = metadata.IsSourceOf(personalData, hasher);
+
+            // Assert.
+            Assert.Equal(expectedResult, result);
         }
 
         [Theory]

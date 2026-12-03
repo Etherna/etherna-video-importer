@@ -105,7 +105,7 @@ namespace Etherna.VideoImporter.Services
             }
         }
 
-        public async Task<VideoMetadataBase[]> GetVideosMetadataAsync(
+        public async Task<SourceListing> GetVideosMetadataAsync(
             IEnumerable<string> sourceUris,
             WorkingDirectory workingDirectory)
         {
@@ -184,7 +184,7 @@ namespace Etherna.VideoImporter.Services
                 }
             }
 
-            return videosMetadataList.ToArray();
+            return new SourceListing(this, videosMetadataList);
         }
 
         // Helpers.

@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Models.Domain.Directories;
@@ -61,6 +62,7 @@ namespace Etherna.VideoImporter.Services
                 youtubeDownloaderMock.Object,
                 "https://youtu.be/dQw4w9WgXcQ",
                 null,
+                null,
                 youTubeVideoProvider);
 
             // Action.
@@ -104,11 +106,16 @@ namespace Etherna.VideoImporter.Services
             var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Action.
-            var result = await youTubeVideoProvider.GetVideosMetadataAsync([channelUrl], new WorkingDirectory(tempDirectory.DirPath));
+            var result = (await youTubeVideoProvider.GetVideosMetadataAsync([channelUrl], new WorkingDirectory(tempDirectory.DirPath))).VideosMetadata;
 
             // Assert.
             Assert.Equal(["dQw4w9WgXcQ", "9bZkp7q19f0"], result.Select(m => m.SourceId));
-            Assert.All(result, m => Assert.Null(Assert.IsType<YouTubeVideoMetadata>(m).PlaylistName));
+            Assert.All(result, m =>
+            {
+                var metadata = Assert.IsType<YouTubeVideoMetadata>(m);
+                Assert.Null(metadata.PlaylistId);
+                Assert.Null(metadata.PlaylistName);
+            });
             ioServiceMock.Verify(io => io.WriteLine($"Found 2 videos on {channelUrl} channel", true), Times.Once);
         }
 
@@ -126,7 +133,7 @@ namespace Etherna.VideoImporter.Services
             var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Action.
-            var result = await youTubeVideoProvider.GetVideosMetadataAsync([playlistUrl], new WorkingDirectory(tempDirectory.DirPath));
+            var result = (await youTubeVideoProvider.GetVideosMetadataAsync([playlistUrl], new WorkingDirectory(tempDirectory.DirPath))).VideosMetadata;
 
             // Assert.
             Assert.Equal(["dQw4w9WgXcQ", "9bZkp7q19f0", "kJQP7kiw5Fk"], result.Select(m => m.SourceId));
@@ -134,6 +141,7 @@ namespace Etherna.VideoImporter.Services
             {
                 var metadata = Assert.IsType<YouTubeVideoMetadata>(m);
                 Assert.False(metadata.IsDataFetched);
+                Assert.Equal("PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf", metadata.PlaylistId);
                 Assert.Equal("My playlist", metadata.PlaylistName);
             });
             ioServiceMock.Verify(io => io.WriteLine($"Found 3 videos on {playlistUrl} playlist", true), Times.Once);
@@ -155,7 +163,7 @@ namespace Etherna.VideoImporter.Services
             var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Action.
-            var result = await youTubeVideoProvider.GetVideosMetadataAsync(sourceUrls, new WorkingDirectory(tempDirectory.DirPath));
+            var result = (await youTubeVideoProvider.GetVideosMetadataAsync(sourceUrls, new WorkingDirectory(tempDirectory.DirPath))).VideosMetadata;
 
             // Assert.
             //the first source that lists a video wins
@@ -163,6 +171,9 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal(
                 [null, "My playlist"],
                 result.Cast<YouTubeVideoMetadataBase>().Select(m => m.PlaylistName));
+            Assert.Equal(
+                [null, "PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf"],
+                result.Cast<YouTubeVideoMetadata>().Select(m => m.PlaylistId));
         }
 
         [Fact]
@@ -177,7 +188,7 @@ namespace Etherna.VideoImporter.Services
             var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Action.
-            var result = await youTubeVideoProvider.GetVideosMetadataAsync(sourceUrls, new WorkingDirectory(tempDirectory.DirPath));
+            var result = (await youTubeVideoProvider.GetVideosMetadataAsync(sourceUrls, new WorkingDirectory(tempDirectory.DirPath))).VideosMetadata;
 
             // Assert.
             Assert.Equal(["dQw4w9WgXcQ", "9bZkp7q19f0"], result.Select(m => m.SourceId));
@@ -185,6 +196,7 @@ namespace Etherna.VideoImporter.Services
             {
                 var metadata = Assert.IsType<YouTubeVideoMetadata>(m);
                 Assert.False(metadata.IsDataFetched);
+                Assert.Null(metadata.PlaylistId);
                 Assert.Null(metadata.PlaylistName);
                 Assert.Equal("youtube", metadata.SourceName);
             });
@@ -192,6 +204,69 @@ namespace Etherna.VideoImporter.Services
                 ["https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/9bZkp7q19f0"],
                 result.Cast<YouTubeVideoMetadataBase>().Select(m => m.YoutubeUrl));
             Assert.Empty(fakeYouTube.RequestedUris);
+        }
+
+        [Theory]
+        [InlineData("{id:dQw4w9WgXcQ,c:UCabcdefghijklmnopqrstuv}", true)]
+        [InlineData("{id:dQw4w9WgXcQ,c:UCabcdefghijklmnopqrstuv,p:PLanotherplaylist}", true)]
+        [InlineData("{id:removedVideo,c:UCabcdefghijklmnopqrstuv}", true)]
+        [InlineData("{id:dQw4w9WgXcQ,c:UCanotherchannelxxxxxxxx}", false)]
+        public async Task GetVideosMetadataAsync_OwnsEveryPublishedVideoOfAChannel(
+            string sourceVideoId,
+            bool expectedResult)
+        {
+            // Setup.
+            //the channel of a handle is known only asking YouTube
+            fakeYouTube.AddChannel("UCabcdefghijklmnopqrstuv", "My channel", ["dQw4w9WgXcQ"], "@my-handle");
+            var youTubeVideoProvider = BuildYouTubeVideoProvider();
+
+            // Action.
+            var result = await youTubeVideoProvider.GetVideosMetadataAsync(
+                ["https://www.youtube.com/@my-handle"],
+                new WorkingDirectory(tempDirectory.DirPath));
+
+            // Assert.
+            Assert.Equal(expectedResult, result.Owns(BuildPersonalData(sourceVideoId)));
+        }
+
+        [Fact]
+        public async Task GetVideosMetadataAsync_OwnsNothingWithVideosAlone()
+        {
+            // Setup.
+            //a video alone is not a collection: its channel doesn't own the videos removed from it
+            var youTubeVideoProvider = BuildYouTubeVideoProvider();
+
+            // Action.
+            var result = await youTubeVideoProvider.GetVideosMetadataAsync(
+                ["https://youtu.be/dQw4w9WgXcQ"],
+                new WorkingDirectory(tempDirectory.DirPath));
+
+            // Assert.
+            Assert.False(result.Owns(BuildPersonalData($"{{id:dQw4w9WgXcQ,c:{FakeYouTube.ChannelId}}}")));
+            Assert.False(result.Owns(BuildPersonalData($"{{id:removedVideo,c:{FakeYouTube.ChannelId}}}")));
+        }
+
+        [Theory]
+        [InlineData("{id:dQw4w9WgXcQ,c:UC0123456789abcdefghijkl,p:PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf}", true)]
+        [InlineData("{id:dQw4w9WgXcQ,c:UC0123456789abcdefghijkl,p:PLanotherplaylist}", false)]
+        [InlineData("{id:dQw4w9WgXcQ,c:UC0123456789abcdefghijkl}", false)]
+        public async Task GetVideosMetadataAsync_OwnsThePublishedVideosOfAPlaylistAlsoWhenItIsEmpty(
+            string sourceVideoId,
+            bool expectedResult)
+        {
+            // Setup.
+            //a playlist emptied on YouTube still owns its videos, that are then all removed from the source
+            fakeYouTube.AddPlaylist("PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf", "My playlist", []);
+            var youTubeVideoProvider = BuildYouTubeVideoProvider();
+
+            // Action.
+            var result = await youTubeVideoProvider.GetVideosMetadataAsync(
+                ["https://www.youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf"],
+                new WorkingDirectory(tempDirectory.DirPath));
+
+            // Assert.
+            Assert.Empty(result.VideosMetadata);
+            Assert.Equal(expectedResult, result.Owns(BuildPersonalData(sourceVideoId)));
         }
 
         [Fact]
@@ -207,7 +282,7 @@ namespace Etherna.VideoImporter.Services
             var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Action.
-            var result = await youTubeVideoProvider.GetVideosMetadataAsync(sourceUrls, new WorkingDirectory(tempDirectory.DirPath));
+            var result = (await youTubeVideoProvider.GetVideosMetadataAsync(sourceUrls, new WorkingDirectory(tempDirectory.DirPath))).VideosMetadata;
 
             // Assert.
             var metadata = Assert.IsType<YouTubeVideoMetadata>(Assert.Single(result));
@@ -250,6 +325,9 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
+        private static VideoManifestPersonalData BuildPersonalData(string sourceVideoId) =>
+            new(CommonConsts.ImporterIdentifier, "0.4.0.0", "youtube", sourceVideoId);
+
         private YouTubeVideoProvider BuildYouTubeVideoProvider(bool importAutogeneratedSubtitles = false) =>
             new(
                 ioServiceMock.Object,

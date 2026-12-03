@@ -90,6 +90,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
                 fakeYouTube.BuildDownloader(),
                 $"https://www.youtube.com/watch?v={VideoId}",
                 null,
+                null,
                 Mock.Of<IVideoProvider>());
             var result = new VideoImportResultFailed(metadata, new InvalidOperationException("Can't fetch source metadata"));
 
@@ -231,6 +232,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             var metadata = new YouTubeVideoMetadata(
                 fakeYouTube.BuildDownloader(),
                 $"https://www.youtube.com/watch?v={VideoId}",
+                null,
                 playlistName,
                 Mock.Of<IVideoProvider>());
             Assert.True(await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>()));

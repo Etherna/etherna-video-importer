@@ -184,14 +184,40 @@ namespace Etherna.VideoImporter.Core.Services
 
             // Action.
             var result = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                [BuildSourceMetadata("source-1")],
+                BuildSourceListing(BuildSourceMetadata("source-1")),
                 indexedVideos,
-                false,
-                SourceProviderName);
+                false);
 
             // Assert.
             Assert.Equal(0, result);
             VerifyRemovedFromIndex();
+        }
+
+        [Fact]
+        public async Task DeleteVideosRemovedFromSourceAsync_KeepsTheVideosOfWhichAListedVideoIsTheSource()
+        {
+            // Setup.
+            //a source can recognize its videos by something else than the hash of their ids
+            IndexedVideo[] indexedVideos =
+            [
+                BuildIndexedVideo("recognized", sourceVideoId: "{id:source-1,c:from-another-collection}"),
+                BuildIndexedVideo("missing", sourceVideoId: "{id:source-2,c:from-another-collection}")
+            ];
+            var sourceMetadata = new TestVideoMetadata(
+                videoProviderMock.Object,
+                "source-1",
+                isSourceOfHandler: personalData => personalData.SourceVideoId.StartsWith("{id:source-1,", StringComparison.Ordinal));
+            var cleanerVideoService = BuildCleanerVideoService();
+
+            // Action.
+            var result = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                BuildSourceListing(sourceMetadata),
+                indexedVideos,
+                false);
+
+            // Assert.
+            Assert.Equal(1, result);
+            VerifyRemovedFromIndex("missing");
         }
 
         [Fact]
@@ -208,13 +234,11 @@ namespace Etherna.VideoImporter.Core.Services
 
             // Action.
             var result = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                [
+                BuildSourceListing(
                     BuildSourceMetadata("source-1"),
-                    BuildSourceMetadata("source-2", "old-source-2")
-                ],
+                    BuildSourceMetadata("source-2", "old-source-2")),
                 indexedVideos,
-                false,
-                SourceProviderName);
+                false);
 
             // Assert.
             Assert.Equal(1, result);
@@ -234,10 +258,9 @@ namespace Etherna.VideoImporter.Core.Services
 
             // Action.
             var result = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                [],
+                BuildSourceListing(),
                 indexedVideos,
-                false,
-                SourceProviderName);
+                false);
 
             // Assert.
             Assert.Equal(2, result);
@@ -245,14 +268,46 @@ namespace Etherna.VideoImporter.Core.Services
         }
 
         [Fact]
-        public async Task DeleteVideosRemovedFromSourceAsync_ThrowsWithNullIndexedVideos()
+        public async Task DeleteVideosRemovedFromSourceAsync_RemovesOnlyTheVideosTheSourcesOwn()
+        {
+            // Setup.
+            //the sources of the run decide which published videos are theirs, also of the same provider
+            IndexedVideo[] indexedVideos =
+            [
+                BuildIndexedVideo("owned", sourceId: "source-1"),
+                BuildIndexedVideo("of-another-collection", sourceId: "source-2")
+            ];
+            var sourceListingMock = new Mock<SourceListing>(
+                videoProviderMock.Object,
+                Array.Empty<VideoMetadataBase>());
+            sourceListingMock
+                .Setup(l => l.Owns(It.IsAny<VideoManifestPersonalData>()))
+                .Returns((VideoManifestPersonalData personalData) =>
+                    personalData.SourceVideoId == hasher.ComputeHash("source-1").ToHex());
+            var cleanerVideoService = BuildCleanerVideoService();
+
+            // Action.
+            var result = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                sourceListingMock.Object,
+                indexedVideos,
+                false);
+
+            // Assert.
+            Assert.Equal(1, result);
+            VerifyRemovedFromIndex("owned");
+        }
+
+        [Fact]
+        public async Task DeleteVideosRemovedFromSourceAsync_ThrowsWithNullArguments()
         {
             // Setup.
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Assert.
             await Assert.ThrowsAsync<ArgumentNullException>(
-                () => cleanerVideoService.DeleteVideosRemovedFromSourceAsync([], null!, false, SourceProviderName));
+                () => cleanerVideoService.DeleteVideosRemovedFromSourceAsync(BuildSourceListing(), null!, false));
+            await Assert.ThrowsAsync<ArgumentNullException>(
+                () => cleanerVideoService.DeleteVideosRemovedFromSourceAsync(null!, [], false));
         }
 
         [Fact]
@@ -346,10 +401,9 @@ namespace Etherna.VideoImporter.Core.Services
 
             // Action.
             await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                [],
+                BuildSourceListing(),
                 indexedVideos,
-                true,
-                SourceProviderName);
+                true);
 
             // Assert.
             VerifyRemovedFromIndex("missing");
@@ -370,17 +424,21 @@ namespace Etherna.VideoImporter.Core.Services
             string clientName = CommonConsts.ImporterIdentifier,
             string sourceProviderName = SourceProviderName,
             string sourceId = "source-id",
-            int? manifestReferenceSeed = null) =>
+            int? manifestReferenceSeed = null,
+            string? sourceVideoId = null) =>
             TestData.BuildIndexedVideo(
                 id,
                 new VideoManifestPersonalData(
                     clientName,
                     "0.4.0",
                     sourceProviderName,
-                    hasher.ComputeHash(sourceId).ToHex()),
+                    sourceVideoId ?? hasher.ComputeHash(sourceId).ToHex()),
                 "title",
                 "description",
                 manifestReferenceSeed is null ? (SwarmReference?)null : TestData.BuildReference(manifestReferenceSeed.Value));
+
+        private SourceListing BuildSourceListing(params VideoMetadataBase[] videosMetadata) =>
+            new(videoProviderMock.Object, videosMetadata);
 
         private VideoMetadataBase BuildSourceMetadata(string sourceId, params string[] sourceOldIds) =>
             new TestVideoMetadata(videoProviderMock.Object, sourceId, sourceOldIds: sourceOldIds);

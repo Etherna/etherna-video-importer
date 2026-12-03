@@ -13,10 +13,13 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.Sdk.Tools.UniversalFiles;
+using Etherna.SwarmSdk.Extensions;
+using Etherna.SwarmSdk.Hashing;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Services;
 using Moq;
 using System;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace Etherna.VideoImporter.Models.Domain
@@ -33,6 +36,31 @@ namespace Etherna.VideoImporter.Models.Domain
         public void Dispose() => fakeYouTube.Dispose();
 
         // Tests.
+        [Fact]
+        public async Task BuildSourceVideoId_IsTheHashOfTheIdOfTheList()
+        {
+            // Setup.
+            //a YouTube video of a list is a video of the list, not of a YouTube collection
+            fakeYouTube.AddVideo(VideoId, "My title", "My description", "My channel", 212);
+            var hasher = new Hasher();
+            var metadata = new JsonYouTubeVideoMetadata(
+                "my-id",
+                null,
+                null,
+                null,
+                null,
+                fakeYouTube.BuildDownloader(),
+                $"https://www.youtube.com/watch?v={VideoId}",
+                Mock.Of<IVideoProvider>());
+            Assert.True(await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>()));
+
+            // Action.
+            var result = metadata.BuildSourceVideoId(hasher, $"{{id:{VideoId},c:{FakeYouTube.ChannelId}}}");
+
+            // Assert.
+            Assert.Equal(hasher.ComputeHash("my-id").ToHex(), result);
+        }
+
         [Fact]
         public void Constructor_IdentifiesTheVideoByTheIdsOfTheList()
         {

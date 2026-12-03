@@ -44,6 +44,10 @@ namespace Etherna.VideoImporter.Core.Models.Domain
         private readonly string? customTitle = title;
 
         // Properties.
+        /// <summary>
+        /// The id of the channel that published the video, known once the metadata are fetched
+        /// </summary>
+        public string? ChannelId { get; private set; }
         public string? ChannelName { get; private set; }
         public string? PlaylistName { get; private set; } = playlistName;
         public override IEnumerable<string> SourceOldIds => Array.Empty<string>();
@@ -81,6 +85,7 @@ namespace Etherna.VideoImporter.Core.Models.Domain
                 try
                 {
                     var metadata = await YoutubeDownloader.YoutubeClient.Videos.GetAsync(YoutubeUrl);
+                    ChannelId = metadata.Author.ChannelId.Value;
                     ChannelName = metadata.Author.ChannelTitle;
                     Description = customDescription ?? metadata.Description;
                     Duration = metadata.Duration ??

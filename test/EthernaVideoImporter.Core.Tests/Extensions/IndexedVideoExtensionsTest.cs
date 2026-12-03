@@ -40,6 +40,36 @@ namespace Etherna.VideoImporter.Core.Extensions
             ["old-source-id"]);
 
         // Tests.
+        [Theory]
+        [InlineData("{id:source-id,p:kept}", true)]
+        [InlineData("{id:another-source-id,p:kept}", false)]
+        public void HasEqualMetadata_ComparesTheSourceVideoIdTheMetadataBuildsFromTheIndexedOne(
+            string indexedSourceVideoId,
+            bool expectedResult)
+        {
+            // Setup.
+            //a source can keep in a new manifest a part of the source video id of the indexed one
+            var keepingMetadata = new TestVideoMetadata(
+                Mock.Of<IVideoProvider>(),
+                SourceId,
+                Title,
+                Description,
+                buildSourceVideoIdHandler: indexedId => indexedId?.EndsWith(",p:kept}", StringComparison.Ordinal) == true ?
+                    "{id:source-id,p:kept}" :
+                    "{id:source-id}");
+            var indexedVideo = TestData.BuildIndexedVideo(
+                "index-id",
+                new VideoManifestPersonalData(CommonConsts.ImporterIdentifier, "0.4.0", "test-source", indexedSourceVideoId),
+                Title,
+                Description);
+
+            // Action.
+            var result = indexedVideo.HasEqualMetadata(keepingMetadata, hasher);
+
+            // Assert.
+            Assert.Equal(expectedResult, result);
+        }
+
         [Fact]
         public void HasEqualMetadata_IsFalseWhenTheDescriptionDiffers()
         {

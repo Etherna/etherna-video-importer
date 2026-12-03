@@ -54,6 +54,10 @@ namespace Etherna.VideoImporter.Core.Models.Domain
         }
         public string? EthernaIndexId { get; set; }
         public SwarmReference? EthernaPermalinkReference { get; set; }
+        /// <summary>
+        /// The source video id in the personal data of the video already on the index, when the video is on it
+        /// </summary>
+        public string? IndexedSourceVideoId { get; set; }
         public VideoMetadataBase Metadata { get; }
         public IEnumerable<SubtitleFile> SubtitleFiles { get; }
         public string ThumbnailBlurhash => ThumbnailFiles.First().Blurhash;
