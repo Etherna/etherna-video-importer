@@ -18,7 +18,6 @@ using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Index.Clients;
 using Etherna.Sdk.Users.Index.Models;
 using Etherna.SwarmSdk;
-using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Models;
 using Etherna.SwarmSdk.Stores;
@@ -97,8 +96,8 @@ namespace Etherna.VideoImporter.Core
             // Get videos info.
             ioService.WriteLine($"Get videos metadata from {videoProvider.SourceName}");
 
-            var sourceVideosMetadata = await videoProvider.GetVideosMetadataAsync(sourceUris, workingDirectory);
-            var totalSourceVideo = sourceVideosMetadata.Length;
+            var sourceListing = await videoProvider.GetVideosMetadataAsync(sourceUris, workingDirectory);
+            var totalSourceVideo = sourceListing.VideosMetadata.Count;
 
             ioService.WriteLine($"Found {totalSourceVideo} valid distinct videos from source");
 
@@ -115,7 +114,7 @@ namespace Etherna.VideoImporter.Core
 
             var importSummaryModelView = new ImportSummaryModelView();
             var results = new List<VideoImportResultBase>();
-            foreach (var (sourceMetadata, i) in sourceVideosMetadata.Select((m, i) => (m, i)))
+            foreach (var (sourceMetadata, i) in sourceListing.VideosMetadata.Select((m, i) => (m, i)))
             {
                 //a canceled run imports no other video
                 cancellationToken.ThrowIfCancellationRequested();
@@ -128,14 +127,10 @@ namespace Etherna.VideoImporter.Core
                     ioService.WriteLine("===============================", false);
                     ioService.WriteLine($"Processing video #{i + 1} of #{totalSourceVideo}. Source Id: {sourceMetadata.SourceId}");
 
-                    // Search already uploaded video. Compare serialized id on manifest personal data with metadata id from source.
-                    var allVideoIdHashes = sourceMetadata.AllSourceIds
-                        .Select(id => hasher.ComputeHash(id).ToHex());
-                    
+                    // Search already uploaded video. Compare the personal data of its manifest with the source video.
                     var alreadyIndexedVideo = userVideosOnIndex.FirstOrDefault(
-                        indexedVideo => indexedVideo.PersonalData?.SourceVideoId is not null &&
-                                        indexedVideo.PersonalData.SourceProviderName == videoProvider.SourceName &&
-                                        allVideoIdHashes.Contains(indexedVideo.PersonalData.SourceVideoId));
+                        indexedVideo => indexedVideo.PersonalData is not null &&
+                                        sourceMetadata.IsSourceOf(indexedVideo.PersonalData, hasher));
 
                     // Check minimal required operation, fetching from source only the data it needs.
                     // Title and description are enough to find that an uploaded video hasn't changed.
@@ -206,6 +201,7 @@ namespace Etherna.VideoImporter.Core
                             sourceMetadata,
                             projectDirectory);
                         video.EthernaIndexId = alreadyIndexedVideo?.Id;
+                        video.IndexedSourceVideoId = alreadyIndexedVideo?.PersonalData?.SourceVideoId;
 
                         // Upload video and all related data.
                         await videoUploaderService.UploadVideoAsync(
@@ -268,10 +264,9 @@ namespace Etherna.VideoImporter.Core
             cancellationToken.ThrowIfCancellationRequested();
             if (removeMissingVideosFromSource)
                 importSummaryModelView.TotDeletedRemovedFromSource = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                    sourceVideosMetadata,
+                    sourceListing,
                     userVideosOnIndex,
-                    unpinRemovedVideos,
-                    videoProvider.SourceName);
+                    unpinRemovedVideos);
 
             if (removeUnrecognizedVideos)
                 importSummaryModelView.TotDeletedExogenous = await cleanerVideoService.DeleteExogenousVideosAsync(
@@ -407,7 +402,8 @@ namespace Etherna.VideoImporter.Core
                     thumbnailFiles.ToArray(),
                     videoEncoding)
                 {
-                    EthernaIndexId = alreadyIndexedVideo.Id
+                    EthernaIndexId = alreadyIndexedVideo.Id,
+                    IndexedSourceVideoId = alreadyIndexedVideo.PersonalData?.SourceVideoId
                 };
             }
             catch { return null; }

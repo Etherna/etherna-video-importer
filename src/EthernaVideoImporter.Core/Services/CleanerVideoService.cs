@@ -15,7 +15,6 @@
 using Etherna.Sdk.Users.Gateway.Services;
 using Etherna.Sdk.Users.Index.Clients;
 using Etherna.Sdk.Users.Index.Models;
-using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Core.Models.Domain;
@@ -69,26 +68,24 @@ namespace Etherna.VideoImporter.Core.Services
         }
 
         public async Task<int> DeleteVideosRemovedFromSourceAsync(
-            IEnumerable<VideoMetadataBase> videosMetadataFromSource,
+            SourceListing sourceListing,
             IEnumerable<IndexedVideo> indexedVideos,
-            bool unpinRemovedVideos,
-            string sourceProviderName)
+            bool unpinRemovedVideos)
         {
             ArgumentNullException.ThrowIfNull(indexedVideos);
+            ArgumentNullException.ThrowIfNull(sourceListing);
 
             ioService.WriteLine($"Start removing videos deleted from source");
 
             // From all indexed videos, select only videos where:
-            // - Importer was this same client                                            (not remove videos from other importers)
-            // - Video source was this same current one                                   (not remove videos from other sources)
-            // - The indexed source id is not listed into any current imported source id  (has been removed from source)
+            // - Importer was this same client                         (not remove videos from other importers)
+            // - The sources of the run own the video                  (not remove videos from other sources)
+            // - No video listed by the sources is the one published   (has been removed from source)
             var sourceRemovedVideos = indexedVideos
                 .Where(indexedVideo =>
-                    indexedVideo.PersonalData?.ClientName == CommonConsts.ImporterIdentifier &&
-                    indexedVideo.PersonalData.SourceProviderName == sourceProviderName &&
-                    !videosMetadataFromSource.Any(sourceMeta => sourceMeta.AllSourceIds
-                        .Select(id => hasher.ComputeHash(id).ToHex()) //get hashed version of all source Ids
-                        .Contains(indexedVideo.PersonalData!.SourceVideoId)));
+                    indexedVideo.PersonalData is { ClientName: CommonConsts.ImporterIdentifier } personalData &&
+                    sourceListing.Owns(personalData) &&
+                    !sourceListing.VideosMetadata.Any(sourceMetadata => sourceMetadata.IsSourceOf(personalData, hasher)));
 
             var deindexedVideos = 0;
             foreach (var sourceRemovedVideo in sourceRemovedVideos)

@@ -45,7 +45,7 @@ namespace Etherna.VideoImporter.Devcon.Services
                 videoMetadata as DevconFileVideoMetadata ?? throw new ArgumentException($"Metadata bust be of type {nameof(DevconFileVideoMetadata)}", nameof(videoMetadata)),
                 projectDirectory);
 
-        public async Task<VideoMetadataBase[]> GetVideosMetadataAsync(
+        public async Task<SourceListing> GetVideosMetadataAsync(
             IEnumerable<string> sourceUris,
             WorkingDirectory workingDirectory)
         {
@@ -81,7 +81,7 @@ namespace Etherna.VideoImporter.Devcon.Services
                 videosMetadata.Add((videoDataInfoDto, jsonFilePath, jsonFileRelativePath));
             }
 
-            return videosMetadata.Where(p => !string.IsNullOrEmpty(p.jsonDto.YoutubeId))
+            return new SourceListing(this, videosMetadata.Where(p => !string.IsNullOrEmpty(p.jsonDto.YoutubeId))
                 .Select(p => new DevconFileVideoMetadata(
                     p.jsonDto.Title,
                     p.jsonDto.Description,
@@ -92,7 +92,7 @@ namespace Etherna.VideoImporter.Devcon.Services
                     string.IsNullOrWhiteSpace(p.jsonDto.SwarmHash) ?
                         (SwarmHash?)null :
                         new SwarmHash(p.jsonDto.SwarmHash),
-                    this)).Cast<VideoMetadataBase>().ToArray();
+                    this)));
         }
     }
 }

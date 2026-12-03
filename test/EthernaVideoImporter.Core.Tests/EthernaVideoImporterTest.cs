@@ -153,10 +153,10 @@ namespace Etherna.VideoImporter.Core
         public async Task RunAsync_CleansTheIndexOnlyWhenRequired()
         {
             // Setup.
-            var sourceMetadata = SetupSourceVideos(BuildSourceMetadata("source-1"));
+            var sourceListing = SetupSourceVideos(BuildSourceMetadata("source-1"));
             var indexedVideos = SetupIndexedVideos(BuildIndexedVideo("another-source-id"));
             cleanerVideoServiceMock
-                .Setup(c => c.DeleteVideosRemovedFromSourceAsync(sourceMetadata, indexedVideos, true, SourceName))
+                .Setup(c => c.DeleteVideosRemovedFromSourceAsync(sourceListing, indexedVideos, true))
                 .ReturnsAsync(3);
             cleanerVideoServiceMock
                 .Setup(c => c.DeleteExogenousVideosAsync(indexedVideos, true))
@@ -172,7 +172,7 @@ namespace Etherna.VideoImporter.Core
 
             // Assert.
             cleanerVideoServiceMock.Verify(
-                c => c.DeleteVideosRemovedFromSourceAsync(sourceMetadata, indexedVideos, true, SourceName),
+                c => c.DeleteVideosRemovedFromSourceAsync(sourceListing, indexedVideos, true),
                 Times.Once);
             cleanerVideoServiceMock.Verify(c => c.DeleteExogenousVideosAsync(indexedVideos, true), Times.Once);
 
@@ -547,9 +547,11 @@ namespace Etherna.VideoImporter.Core
             await RunAsync(importer, forceVideoUpload: forceVideoUpload);
 
             // Assert.
+            //the new manifest starts from the source video id of the indexed one
             var uploadCall = Assert.Single(uploadCalls);
             Assert.Null(uploadCall.BatchId);
             Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
+            Assert.Equal(indexedVideo.PersonalData!.SourceVideoId, uploadCall.Video.IndexedSourceVideoId);
 
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.Equal(ExistingIndexId, result.IndexId);
@@ -579,6 +581,7 @@ namespace Etherna.VideoImporter.Core
             Assert.False(uploadCall.FundPinning);
             Assert.Equal(UserEthAddress, uploadCall.OwnerEthAddress);
             Assert.Same(sourceMetadata, uploadCall.Video.Metadata);
+            Assert.Null(uploadCall.Video.IndexedSourceVideoId);
 
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.Equal(NewIndexId, result.IndexId);
@@ -727,14 +730,45 @@ namespace Etherna.VideoImporter.Core
         }
 
         [Fact]
+        public async Task RunAsync_RecognizesTheIndexedVideoOfWhichTheMetadataIsTheSource()
+        {
+            // Setup.
+            //a source can recognize its videos by something else than the hash of their ids
+            var sourceMetadata = new TestVideoMetadata(
+                videoProviderMock.Object,
+                "source-1",
+                "title",
+                "description",
+                TimeSpan.FromSeconds(10),
+                isSourceOfHandler: personalData => personalData.SourceVideoId == "{id:source-1}");
+            SetupSourceVideos(sourceMetadata);
+            var indexedVideo = BuildIndexedVideo("source-1", sourceVideoId: "{id:source-1}");
+            SetupIndexedVideos(BuildIndexedVideo("source-1"), indexedVideo);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
+                .Returns(OperationType.Skip);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            Assert.Empty(uploadCalls);
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.Equal(ExistingIndexId, result.IndexId);
+            migrationServiceMock.Verify(m => m.DecideOperation(indexedVideo, sourceMetadata), Times.Once);
+        }
+
+        [Fact]
         public async Task RunAsync_RemovesNothingFromTheIndexWhenCanceled()
         {
             // Setup.
             using var cancellationTokenSource = new CancellationTokenSource();
-            var sourceMetadata = SetupSourceVideos(BuildSourceMetadata("source-1"));
+            var sourceMetadata = BuildSourceMetadata("source-1");
+            SetupSourceVideos(sourceMetadata);
             SetupIndexedVideos(BuildIndexedVideo("another-source-id"));
             videoProviderMock
-                .Setup(p => p.BuildVideoFromMetadataAsync(sourceMetadata[0], It.IsAny<ProjectDirectory>()))
+                .Setup(p => p.BuildVideoFromMetadataAsync(sourceMetadata, It.IsAny<ProjectDirectory>()))
                 .Returns(async (VideoMetadataBase metadata, ProjectDirectory _) =>
                 {
                     await cancellationTokenSource.CancelAsync();
@@ -858,6 +892,7 @@ namespace Etherna.VideoImporter.Core
             Assert.True(uploadCall.FundPinning);
             Assert.Equal(UserEthAddress, uploadCall.OwnerEthAddress);
             Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
+            Assert.Equal(indexedVideo.PersonalData!.SourceVideoId, uploadCall.Video.IndexedSourceVideoId);
             Assert.Same(sourceMetadata, uploadCall.Video.Metadata);
             Assert.Equal([thumbnail], uploadCall.Video.ThumbnailFiles);
             Assert.Same(videoEncoding, uploadCall.Video.VideoEncoding);
@@ -883,7 +918,7 @@ namespace Etherna.VideoImporter.Core
                 .Returns((IEnumerable<string> _, WorkingDirectory workingDirectory) =>
                 {
                     providerWorkingDirectory = workingDirectory;
-                    return Task.FromResult<VideoMetadataBase[]>([]);
+                    return Task.FromResult(new SourceListing(videoProviderMock.Object, []));
                 });
             var importer = BuildImporter();
 
@@ -915,14 +950,17 @@ namespace Etherna.VideoImporter.Core
                 videoManifestServiceMock.Object,
                 videoUploaderServiceMock.Object);
 
-        private IndexedVideo BuildIndexedVideo(string sourceId, string sourceProviderName = SourceName) =>
+        private IndexedVideo BuildIndexedVideo(
+            string sourceId,
+            string sourceProviderName = SourceName,
+            string? sourceVideoId = null) =>
             TestData.BuildIndexedVideo(
                 ExistingIndexId,
                 new VideoManifestPersonalData(
                     CommonConsts.ImporterIdentifier,
                     "0.4.0.0",
                     sourceProviderName,
-                    hasher.ComputeHash(sourceId).ToHex()),
+                    sourceVideoId ?? hasher.ComputeHash(sourceId).ToHex()),
                 "title",
                 "description",
                 ExistingManifestReference,
@@ -1024,12 +1062,13 @@ namespace Etherna.VideoImporter.Core
             return (thumbnail, videoEncoding);
         }
 
-        private VideoMetadataBase[] SetupSourceVideos(params VideoMetadataBase[] sourceVideosMetadata)
+        private SourceListing SetupSourceVideos(params VideoMetadataBase[] sourceVideosMetadata)
         {
+            var sourceListing = new SourceListing(videoProviderMock.Object, sourceVideosMetadata);
             videoProviderMock
                 .Setup(p => p.GetVideosMetadataAsync(SourceUris, It.IsAny<WorkingDirectory>()))
-                .ReturnsAsync(sourceVideosMetadata);
-            return sourceVideosMetadata;
+                .ReturnsAsync(sourceListing);
+            return sourceListing;
         }
     }
 }

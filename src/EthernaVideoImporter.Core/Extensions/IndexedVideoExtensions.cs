@@ -13,7 +13,6 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.Sdk.Users.Index.Models;
-using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.VideoImporter.Core.Models.Domain;
 using System;
@@ -28,7 +27,11 @@ namespace Etherna.VideoImporter.Core.Extensions
             ArgumentNullException.ThrowIfNull(indexedVideo);
             ArgumentNullException.ThrowIfNull(metadata);
             
-            return indexedVideo.PersonalData?.SourceVideoId == hasher.ComputeHash(metadata.SourceId).ToHex() &&
+            //the source video id is up to date when a new manifest would give the same
+            return indexedVideo.PersonalData is not null &&
+                   indexedVideo.PersonalData.SourceVideoId == metadata.BuildSourceVideoId(
+                       hasher,
+                       indexedVideo.PersonalData.SourceVideoId) &&
                    indexedVideo.Title == metadata.Title &&
                    indexedVideo.Description == metadata.Description;
         }

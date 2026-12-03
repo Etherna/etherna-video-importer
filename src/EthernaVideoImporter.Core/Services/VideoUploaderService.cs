@@ -16,7 +16,6 @@ using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Gateway.Services;
 using Etherna.Sdk.Users.Index.Clients;
-using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Hashing.Postage;
 using Etherna.SwarmSdk.Models;
@@ -142,7 +141,7 @@ namespace Etherna.VideoImporter.Core.Services
                 CommonConsts.ImporterIdentifier,
                 appVersionService.CurrentVersion.ToString(),
                 video.Metadata.SourceName,
-                hasher.ComputeHash(video.Metadata.SourceId).ToHex());
+                video.Metadata.BuildSourceVideoId(hasher, video.IndexedSourceVideoId));
             
             //video manifest video sources
             var manifestVideoSources = video.VideoEncoding.Variants.Select(v =>

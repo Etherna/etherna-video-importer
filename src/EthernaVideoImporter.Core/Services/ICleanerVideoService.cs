@@ -26,9 +26,8 @@ namespace Etherna.VideoImporter.Core.Services
             bool unpinRemovedVideos);
 
         Task<int> DeleteVideosRemovedFromSourceAsync(
-            IEnumerable<VideoMetadataBase> videosMetadataFromSource,
+            SourceListing sourceListing,
             IEnumerable<IndexedVideo> indexedVideos,
-            bool unpinRemovedVideos,
-            string sourceProviderName);
+            bool unpinRemovedVideos);
     }
 }

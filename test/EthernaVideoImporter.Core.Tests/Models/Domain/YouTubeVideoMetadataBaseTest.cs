@@ -41,6 +41,7 @@ namespace Etherna.VideoImporter.Core.Models.Domain
             var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}", "My playlist");
 
             // Assert.
+            Assert.Null(metadata.ChannelId);
             Assert.Null(metadata.ChannelName);
             Assert.False(metadata.IsDataFetched);
             Assert.Equal("My playlist", metadata.PlaylistName);
@@ -98,6 +99,7 @@ namespace Etherna.VideoImporter.Core.Models.Domain
             // Assert.
             Assert.True(result);
             Assert.True(metadata.IsDataFetched);
+            Assert.Equal(FakeYouTube.ChannelId, metadata.ChannelId);
             Assert.Equal("My channel", metadata.ChannelName);
             Assert.Equal("My description", metadata.Description);
             Assert.Equal(TimeSpan.FromSeconds(212), metadata.Duration);

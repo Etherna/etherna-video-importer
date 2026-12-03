@@ -29,7 +29,10 @@ namespace Etherna.VideoImporter.Core.Services
             VideoMetadataBase videoMetadata,
             ProjectDirectory projectDirectory);
         
-        Task<VideoMetadataBase[]> GetVideosMetadataAsync(
+        /// <summary>
+        /// List the videos of the sources, and say which published videos the sources own
+        /// </summary>
+        Task<SourceListing> GetVideosMetadataAsync(
             IEnumerable<string> sourceUris,
             WorkingDirectory workingDirectory);
     }

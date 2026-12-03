@@ -52,7 +52,7 @@ namespace Etherna.VideoImporter.Services
                 videoMetadata as YouTubeVideoMetadata ?? throw new ArgumentException($"Metadata must be of type {nameof(YouTubeVideoMetadata)}", nameof(videoMetadata)),
                 projectDirectory);
 
-        public async Task<VideoMetadataBase[]> GetVideosMetadataAsync(
+        public async Task<SourceListing> GetVideosMetadataAsync(
             IEnumerable<string> sourceUris,
             WorkingDirectory workingDirectory)
         {
@@ -63,44 +63,52 @@ namespace Etherna.VideoImporter.Services
             if (sourceUrls.Length == 0)
                 throw new ArgumentException("Empty YouTube urls", nameof(sourceUris));
 
-            List<YouTubeVideoMetadata> videosMetadata = new();
+            //the sources own their published videos also when they list none of them anymore
+            List<string> channelIds = [];
+            List<string> playlistIds = [];
+            List<YouTubeVideoMetadata> videosMetadata = [];
             foreach (var sourceUrl in sourceUrls)
             {
                 //channel
+                Channel? youtubeChannel = null;
                 if (ChannelHandle.TryParse(sourceUrl) != null)
-                    videosMetadata.AddRange(await GetVideosMetadataFromChannelAsync(
-                        await youtubeDownloader.YoutubeClient.Channels.GetByHandleAsync(sourceUrl),
-                        sourceUrl));
+                    youtubeChannel = await youtubeDownloader.YoutubeClient.Channels.GetByHandleAsync(sourceUrl);
                 else if (ChannelId.TryParse(sourceUrl) != null)
-                    videosMetadata.AddRange(await GetVideosMetadataFromChannelAsync(
-                        await youtubeDownloader.YoutubeClient.Channels.GetAsync(sourceUrl),
-                        sourceUrl));
+                    youtubeChannel = await youtubeDownloader.YoutubeClient.Channels.GetAsync(sourceUrl);
                 else if (ChannelSlug.TryParse(sourceUrl) != null)
-                    videosMetadata.AddRange(await GetVideosMetadataFromChannelAsync(
-                        await youtubeDownloader.YoutubeClient.Channels.GetBySlugAsync(sourceUrl),
-                        sourceUrl));
+                    youtubeChannel = await youtubeDownloader.YoutubeClient.Channels.GetBySlugAsync(sourceUrl);
                 else if (UserName.TryParse(sourceUrl) != null)
-                    videosMetadata.AddRange(await GetVideosMetadataFromChannelAsync(
-                        await youtubeDownloader.YoutubeClient.Channels.GetByUserAsync(sourceUrl),
-                        sourceUrl));
-                
+                    youtubeChannel = await youtubeDownloader.YoutubeClient.Channels.GetByUserAsync(sourceUrl);
+
+                if (youtubeChannel is not null)
+                {
+                    channelIds.Add(youtubeChannel.Id.Value);
+                    videosMetadata.AddRange(await GetVideosMetadataFromChannelAsync(youtubeChannel, sourceUrl));
+                }
+
                 //playlist
                 else if (PlaylistId.TryParse(sourceUrl) != null)
-                    videosMetadata.AddRange(await GetVideosMetadataFromPlaylistAsync(
-                        await youtubeDownloader.YoutubeClient.Playlists.GetAsync(sourceUrl),
-                        sourceUrl));
-                
+                {
+                    var youtubePlaylist = await youtubeDownloader.YoutubeClient.Playlists.GetAsync(sourceUrl);
+                    playlistIds.Add(youtubePlaylist.Id.Value);
+                    videosMetadata.AddRange(await GetVideosMetadataFromPlaylistAsync(youtubePlaylist, sourceUrl));
+                }
+
                 //single video
                 else if (VideoId.TryParse(sourceUrl) != null)
                     videosMetadata.Add(await GetVideoMetadataFromSingleVideoAsync(
                         sourceUrl));
-                
+
                 else
                     throw new ArgumentException($"Can't parse YouTube url {sourceUrl}");
             }
-            
+
             //remove duplicates by video id
-            return videosMetadata.DistinctBy(m => m.SourceId).Cast<VideoMetadataBase>().ToArray();
+            return new YouTubeSourceListing(
+                this,
+                videosMetadata.DistinctBy(m => m.SourceId),
+                channelIds,
+                playlistIds);
         }
         
         // Helpers.
@@ -115,7 +123,8 @@ namespace Etherna.VideoImporter.Services
             return youtubeVideos.Select(v => new YouTubeVideoMetadata(
                 youtubeDownloader,
                 v.Url,
-                null,
+                playlistId: null,
+                playlistName: null,
                 this));
         }
 
@@ -130,6 +139,7 @@ namespace Etherna.VideoImporter.Services
             return youtubeVideos.Select(v => new YouTubeVideoMetadata(
                 youtubeDownloader,
                 v.Url,
+                playlistId: youtubePlaylist.Id.Value,
                 playlistName: youtubePlaylist.Title,
                 this));
         }
@@ -142,7 +152,8 @@ namespace Etherna.VideoImporter.Services
             return Task.FromResult(new YouTubeVideoMetadata(
                 youtubeDownloader,
                 sourceUrl,
-                null,
+                playlistId: null,
+                playlistName: null,
                 this));
         }
     }
