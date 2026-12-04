@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
@@ -269,7 +270,7 @@ namespace Etherna.VideoImporter.Core.Services
                 {
                     var trimmedLine = line.TrimStart();
                     if (trimmedLine.StartsWith("frame=", StringComparison.InvariantCulture))
-                        ioService.Write(line + '\r');
+                        ioService.WriteProgress(trimmedLine);
                     else if (duration is null)
                     {
                         var durationMatch = DurationRegex().Match(trimmedLine);
@@ -285,10 +286,6 @@ namespace Etherna.VideoImporter.Core.Services
 
             // Waiting until end and stop console output.
             var result = await command.Task;
-
-            ioService.Write(new string(' ', ioService.BufferWidth));
-            ioService.SetCursorPosition(0, Math.Max(0, ioService.CursorTop - 1));
-            ioService.WriteLine(null, false);
 
             // Validate result.
             if (!result.Success)

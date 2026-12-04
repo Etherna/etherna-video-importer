@@ -13,6 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper;
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.VideoImporter.Commands;
 using Etherna.VideoImporter.Commands.Evi;
@@ -48,7 +49,7 @@ namespace Etherna.VideoImporter
                 Mock.Of<IYoutubeDownloader>());
 
         public static EviCommand Create(
-            CliHelper.Services.IIoService ioService,
+            IIoService ioService,
             IEthernaVideoImporter importer,
             JsonListVideoProvider? jsonListVideoProvider = null,
             YouTubeVideoProvider? youTubeVideoProvider = null)

@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Core.Models.Domain;
@@ -180,17 +181,14 @@ namespace Etherna.VideoImporter.Core.Utilities
                                 progressStatus,
                                 videoOnlyStream.Size.MegaBytes + audioOnlyStream.Size.MegaBytes,
                                 downloadStart)));
-                    ioService.WriteLine(null, false);
                     break;
                 }
                 catch (Exception e)
                 {
-                    ioService.WriteLine(null, false);
-                    ioService.PrintException(e);
+                    ioService.WriteException(e);
                     if (i + 1 < CommonConsts.DownloadMaxRetry)
                     {
-                        ioService.PrintTimeStamp();
-                        ioService.Write("Failed. Retry...\r");
+                        ioService.WriteProgress("Failed. Retry...");
                         await Task.Delay(CommonConsts.DownloadTimespanRetry);
                     }
                 }
@@ -221,9 +219,7 @@ namespace Etherna.VideoImporter.Core.Utilities
             if (eta is not null)
                 strBuilder.Append(CultureInfo.InvariantCulture, $" ETA: {eta:hh\\:mm\\:ss}");
 
-            strBuilder.Append('\r');
-
-            ioService.Write(strBuilder.ToString());
+            ioService.WriteProgress(strBuilder.ToString());
         }
     }
 }

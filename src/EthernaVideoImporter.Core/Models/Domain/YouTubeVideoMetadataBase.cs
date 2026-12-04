@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Core.Utilities;
 using System;
@@ -100,29 +101,29 @@ namespace Etherna.VideoImporter.Core.Models.Domain
                 catch (HttpRequestException ex)
                 {
                     ioService.WriteErrorLine($"Error retrieving video: {YoutubeUrl}. Try again later");
-                    ioService.PrintException(ex);
+                    ioService.WriteException(ex);
                 }
                 catch (TimeoutException ex)
                 {
                     ioService.WriteErrorLine($"Time out retrieving video: {YoutubeUrl}. Try again later");
-                    ioService.PrintException(ex);
+                    ioService.WriteException(ex);
                 }
                 catch (VideoUnavailableException ex)
                 {
                     // Skip because video has been obscured.
                     ioService.WriteErrorLine($"Unavailable video: {YoutubeUrl}. Skipped");
-                    ioService.PrintException(ex);
+                    ioService.WriteException(ex);
                     return false;
                 }
                 catch (VideoUnplayableException ex)
                 {
                     ioService.WriteErrorLine($"Unplayable video: {YoutubeUrl}");
-                    ioService.PrintException(ex);
+                    ioService.WriteException(ex);
                 }
                 catch (YoutubeExplodeException ex)
                 {
                     ioService.WriteErrorLine($"Can't read information from YouTube: {YoutubeUrl}");
-                    ioService.PrintException(ex);
+                    ioService.WriteException(ex);
                 }
 
                 if (i + 1 < FetchRetryMax)

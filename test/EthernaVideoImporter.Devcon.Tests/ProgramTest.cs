@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.SwarmSdk;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Options;
@@ -100,6 +101,23 @@ namespace Etherna.VideoImporter.Devcon
         }
 
         [Fact]
+        public void ConfigureServices_RegistersAnIoServiceStampingTheLinesOfTheLog()
+        {
+            // Setup.
+            var services = new ServiceCollection();
+            Program.ConfigureServices(services, [tempDirectory.DirPath]);
+            using var serviceProvider = services.BuildServiceProvider();
+
+            // Action.
+            serviceProvider.GetRequiredService<IIoService>().WriteLine("A line of the log");
+
+            // Assert.
+            Assert.Matches(
+                @"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] A line of the log$",
+                output.ToString().ReplaceLineEndings("\n").TrimEnd('\n'));
+        }
+
+        [Fact]
         public async Task Main_AcceptsEveryOption()
         {
             // Action.
@@ -175,7 +193,7 @@ namespace Etherna.VideoImporter.Devcon
         public async Task Main_PrintsTheHelpEmbeddedInTheReadme()
         {
             // Setup.
-            var readmeLines = await File.ReadAllLinesAsync(Path.Combine(FindRepositoryPath(), "README.md"));
+            var readmeLines = await File.ReadAllLinesAsync(Path.Combine(FindRepositoryPath(), "README.md"), TestContext.Current.CancellationToken);
             var readmeHelpLines = readmeLines
                 .SkipWhile(l => l != "**EthernaVideoImporter.Devcon's help**").Skip(1)
                 .SkipWhile(l => l != "```").Skip(1)
@@ -263,12 +281,18 @@ namespace Etherna.VideoImporter.Devcon
         }
 
         /// <summary>
-        /// Run the program in its own process, the only way to read the exit code it gives to the shell
+        /// Run the program in its own process, the only way to read the exit code it gives to the shell. The tests
+        /// run in an executable of their own: the program runs in the dotnet host of the runtime running them, which
+        /// sits in shared/Microsoft.NETCore.App/&lt;version&gt; under the root of its installation
         /// </summary>
         private static async Task<int> RunProgramProcessAsync(params string[] args)
         {
+            var dotnetHostPath = Path.GetFullPath(Path.Combine(
+                Path.GetDirectoryName(typeof(object).Assembly.Location)!, "..", "..", "..",
+                OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
+
             using var process = new Process();
-            process.StartInfo = new ProcessStartInfo(Environment.ProcessPath ?? "dotnet")
+            process.StartInfo = new ProcessStartInfo(dotnetHostPath)
             {
                 RedirectStandardError = true,
                 RedirectStandardOutput = true

@@ -12,6 +12,8 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Authentication.Native;
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
@@ -172,7 +174,7 @@ namespace Etherna.VideoImporter.Core.Services
             // Assert.
             Assert.Single(purchasedBatches);
             ioServiceMock.Verify(io => io.ReadKey(), Times.Exactly(2));
-            ioServiceMock.Verify(io => io.WriteLine("Invalid selection", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Invalid selection"), Times.Once);
         }
 
         [Fact]
@@ -336,7 +338,7 @@ namespace Etherna.VideoImporter.Core.Services
 
             // Assert.
             Assert.Equal(NewIndexId, video.EthernaIndexId);
-            ioServiceMock.Verify(io => io.WriteError("Error funding public download"), Times.Once);
+            ioServiceMock.Verify(io => io.WriteErrorLine("Error funding public download"), Times.Once);
         }
 
         [Theory]
@@ -436,7 +438,7 @@ namespace Etherna.VideoImporter.Core.Services
             Assert.Equal(2, attempts);
             await VerifyAllChunksUploadedAsync();
             Assert.Equal(NewIndexId, video.EthernaIndexId);
-            ioServiceMock.Verify(io => io.WriteErrorLine("Error uploading chunks", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteErrorLine("Error uploading chunks"), Times.Once);
         }
 
         [Fact]
@@ -463,7 +465,7 @@ namespace Etherna.VideoImporter.Core.Services
                     null,
                     It.IsAny<CancellationToken>()),
                 Times.Exactly(2));
-            ioServiceMock.Verify(io => io.WriteLine("Funded video pinning", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Funded video pinning"), Times.Once);
         }
 
         [Fact]
@@ -501,6 +503,52 @@ namespace Etherna.VideoImporter.Core.Services
             Assert.Empty(uploadedChunkBatches);
             Assert.Equal("0000000", video.EthernaIndexId);
             Assert.NotNull(video.EthernaPermalinkReference);
+            VerifyNotPublished();
+        }
+
+        [Theory]
+        [InlineData(nameof(IGatewayService.ChunksBulkUploadAsync))]
+        [InlineData(nameof(IGatewayService.CreatePinAsync))]
+        [InlineData(nameof(IGatewayService.FundResourceDownloadAsync))]
+        public async Task UploadVideoAsync_StopsWithoutRetryAtTheEndOfTheSession(string failingCall)
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var sessionEndedException = new EthernaSessionEndedException("The session is over, sign in again");
+            switch (failingCall)
+            {
+                case nameof(IGatewayService.ChunksBulkUploadAsync):
+                    gatewayServiceMock
+                        .Setup(g => g.ChunksBulkUploadAsync(
+                            It.IsAny<SwarmChunk[]>(),
+                            It.IsAny<PostageBatchId>(),
+                            It.IsAny<CancellationToken>()))
+                        .ThrowsAsync(sessionEndedException);
+                    break;
+                case nameof(IGatewayService.CreatePinAsync):
+                    gatewayServiceMock
+                        .Setup(g => g.CreatePinAsync(
+                            It.IsAny<SwarmReference>(),
+                            It.IsAny<RedundancyLevel?>(),
+                            It.IsAny<CancellationToken>()))
+                        .ThrowsAsync(sessionEndedException);
+                    break;
+                default:
+                    gatewayServiceMock
+                        .Setup(g => g.FundResourceDownloadAsync(It.IsAny<SwarmReference>(), It.IsAny<CancellationToken>()))
+                        .ThrowsAsync(sessionEndedException);
+                    break;
+            }
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            var exception = await Record.ExceptionAsync(
+                () => videoUploaderService.UploadVideoAsync(video, true, true, OwnerAddress, projectDirectory));
+
+            // Assert.
+            //no request of the user can succeed until a new sign in
+            Assert.Same(sessionEndedException, exception);
+            Assert.Single(gatewayServiceMock.Invocations, i => i.Method.Name == failingCall);
             VerifyNotPublished();
         }
 

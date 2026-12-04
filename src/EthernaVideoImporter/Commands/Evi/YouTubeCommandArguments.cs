@@ -13,23 +13,12 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Commands.Models;
-using System;
 
 namespace Etherna.VideoImporter.Commands.Evi
 {
     internal sealed class YouTubeCommandArguments : CommandArgumentsBase
     {
         // Arguments.
-        public CommandConvertedArgument<string> SourceUris { get; } = new("SOURCE_URI", "Url of a YouTube video, channel or playlist", ConvertSourceUri, isVariadic: true);
-
-        // Helpers.
-        /// <summary>
-        /// What follows the first source is a source too, never an option: without this check a misplaced option
-        /// would not be applied, and its name would be searched on YouTube
-        /// </summary>
-        private static string ConvertSourceUri(string value) =>
-            value.StartsWith('-')
-                ? throw new ArgumentException($"'{value}' is not a source uri: the options go before the sources.")
-                : value;
+        public CommandArgument<string> SourceUris { get; } = new("SOURCE_URI", "Url of a YouTube video, channel or playlist", isVariadic: true);
     }
 }

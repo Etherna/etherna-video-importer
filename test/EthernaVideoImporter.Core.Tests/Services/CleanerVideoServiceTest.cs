@@ -12,6 +12,8 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Authentication.Native;
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Users.Gateway.Services;
 using Etherna.Sdk.Users.Index.Clients;
@@ -113,7 +115,7 @@ namespace Etherna.VideoImporter.Core.Services
             VerifyRemovedFromIndex("failing", "removed");
             VerifyUnpinned(2); //the video that is still on the index keeps its pin
             ioServiceMock.Verify(
-                io => io.WriteErrorLine("Unable to remove video with index Id failing", true),
+                io => io.WriteErrorLine("Unable to remove video with index Id failing"),
                 Times.Once);
         }
 
@@ -157,6 +159,31 @@ namespace Etherna.VideoImporter.Core.Services
             // Assert.
             Assert.Equal(1, result);
             VerifyRemovedFromIndex("without-personal-data");
+        }
+
+        [Fact]
+        public async Task DeleteExogenousVideosAsync_StopsAtTheEndOfTheSession()
+        {
+            // Setup.
+            IndexedVideo[] indexedVideos =
+            [
+                BuildIndexedVideo("first", clientName: "another-client"),
+                BuildIndexedVideo("second", clientName: "another-client")
+            ];
+            var sessionEndedException = new EthernaSessionEndedException("The session is over, sign in again");
+            ethernaIndexClientMock
+                .Setup(c => c.OwnerRemoveVideoAsync("first", It.IsAny<CancellationToken>()))
+                .ThrowsAsync(sessionEndedException);
+            var cleanerVideoService = BuildCleanerVideoService();
+
+            // Action.
+            var exception = await Record.ExceptionAsync(
+                () => cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false));
+
+            // Assert.
+            //no other video can be removed until a new sign in
+            Assert.Same(sessionEndedException, exception);
+            VerifyRemovedFromIndex("first");
         }
 
         [Fact]
@@ -298,6 +325,30 @@ namespace Etherna.VideoImporter.Core.Services
         }
 
         [Fact]
+        public async Task DeleteVideosRemovedFromSourceAsync_StopsAtTheEndOfTheSession()
+        {
+            // Setup.
+            IndexedVideo[] indexedVideos =
+            [
+                BuildIndexedVideo("first", sourceId: "source-1"),
+                BuildIndexedVideo("second", sourceId: "source-2")
+            ];
+            var sessionEndedException = new EthernaSessionEndedException("The session is over, sign in again");
+            ethernaIndexClientMock
+                .Setup(c => c.OwnerRemoveVideoAsync("first", It.IsAny<CancellationToken>()))
+                .ThrowsAsync(sessionEndedException);
+            var cleanerVideoService = BuildCleanerVideoService();
+
+            // Action.
+            var exception = await Record.ExceptionAsync(
+                () => cleanerVideoService.DeleteVideosRemovedFromSourceAsync(BuildSourceListing(), indexedVideos, false));
+
+            // Assert.
+            Assert.Same(sessionEndedException, exception);
+            VerifyRemovedFromIndex("first");
+        }
+
+        [Fact]
         public async Task DeleteVideosRemovedFromSourceAsync_ThrowsWithNullArguments()
         {
             // Setup.
@@ -384,9 +435,32 @@ namespace Etherna.VideoImporter.Core.Services
             Assert.Equal(1, result);
             ioServiceMock.Verify(
                 io => io.WriteErrorLine(
-                    $"Unable to unpin resource with reference {TestData.BuildReference(1)} from gateway",
-                    true),
+                    $"Unable to unpin resource with reference {TestData.BuildReference(1)} from gateway"),
                 Times.Once);
+        }
+
+        [Fact]
+        public async Task Removal_StopsAtTheEndOfTheSessionWhileUnpinning()
+        {
+            // Setup.
+            IndexedVideo[] indexedVideos =
+            [
+                BuildIndexedVideo("first", clientName: "another-client", manifestReferenceSeed: 1),
+                BuildIndexedVideo("second", clientName: "another-client", manifestReferenceSeed: 2)
+            ];
+            var sessionEndedException = new EthernaSessionEndedException("The session is over, sign in again");
+            gatewayServiceMock
+                .Setup(g => g.DeletePinAsync(It.IsAny<SwarmReference>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(sessionEndedException);
+            var cleanerVideoService = BuildCleanerVideoService();
+
+            // Action.
+            var exception = await Record.ExceptionAsync(
+                () => cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, true));
+
+            // Assert.
+            Assert.Same(sessionEndedException, exception);
+            VerifyRemovedFromIndex("first");
         }
 
         [Fact]

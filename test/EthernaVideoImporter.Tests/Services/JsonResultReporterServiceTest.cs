@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Core;
@@ -56,7 +57,7 @@ namespace Etherna.VideoImporter.Services
             await resultReporterService.FlushResultOutputAsync();
 
             // Assert.
-            using var output = JsonDocument.Parse(await File.ReadAllTextAsync(outputFilePath));
+            using var output = JsonDocument.Parse(await File.ReadAllTextAsync(outputFilePath, TestContext.Current.CancellationToken));
             Assert.Equal(JsonValueKind.Array, output.RootElement.ValueKind);
             Assert.Equal(0, output.RootElement.GetArrayLength());
         }
@@ -79,7 +80,7 @@ namespace Etherna.VideoImporter.Services
             await resultReporterService.FlushResultOutputAsync();
 
             // Assert.
-            using var output = JsonDocument.Parse(await File.ReadAllTextAsync(outputFilePath));
+            using var output = JsonDocument.Parse(await File.ReadAllTextAsync(outputFilePath, TestContext.Current.CancellationToken));
             var results = output.RootElement.EnumerateArray().ToArray();
             Assert.Equal(2, results.Length);
 

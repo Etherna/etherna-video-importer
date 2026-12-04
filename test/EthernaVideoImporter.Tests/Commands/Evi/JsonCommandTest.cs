@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Services;
 using Moq;
@@ -21,7 +22,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
-using IIoService = Etherna.CliHelper.Services.IIoService;
 
 namespace Etherna.VideoImporter.Commands.Evi
 {
@@ -56,8 +56,8 @@ namespace Etherna.VideoImporter.Commands.Evi
 
             // Action.
             //an option of evi is accepted before its command and after it
-            await command.RunAsync([option, "json", "list.json"]);
-            await command.RunAsync(["json", option, "list.json"]);
+            await command.RunAsync([option, "json", "list.json"], TestContext.Current.CancellationToken);
+            await command.RunAsync(["json", option, "list.json"], TestContext.Current.CancellationToken);
 
             // Assert.
             importerMock.Verify(
@@ -103,7 +103,7 @@ namespace Etherna.VideoImporter.Commands.Evi
             var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object, videoProvider);
 
             // Action.
-            await command.RunAsync(["json", "path/to/list.json"]);
+            await command.RunAsync(["json", "path/to/list.json"], TestContext.Current.CancellationToken);
 
             // Assert.
             //nothing is asked by default, not even the pin
@@ -124,19 +124,16 @@ namespace Etherna.VideoImporter.Commands.Evi
             var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object, videoProvider);
 
             // Action.
-            await command.RunAsync(["json", "--help"]);
+            await command.RunAsync(["json", "--help"], TestContext.Current.CancellationToken);
 
             // Assert.
             //the format follows the argument of the list, before the options
-            ioServiceMock.Verify(
-                io => io.Write(It.Is<string?>(help =>
-                    help != null &&
-                    help.Contains("Usage:  evi json [OPTIONS] LIST_URI") &&
-                    help.Contains("\"Source\": \"https://www.youtube.com/watch?v=xxxxxxxxxxx\"") &&
-                    help.Contains("Title and Description are mandatory with a video file.") &&
-                    help.IndexOf("LIST_URI string", StringComparison.Ordinal) < help.IndexOf("Json list format:", StringComparison.Ordinal) &&
-                    help.IndexOf("Json list format:", StringComparison.Ordinal) < help.IndexOf("Options of evi:", StringComparison.Ordinal))),
-                Times.Once);
+            var help = ioServiceMock.GetWrittenText();
+            Assert.Contains("Usage:  evi json [OPTIONS] LIST_URI", help);
+            Assert.Contains("\"Source\": \"https://www.youtube.com/watch?v=xxxxxxxxxxx\"", help);
+            Assert.Contains("Title and Description are mandatory with a video file.", help);
+            Assert.True(help.IndexOf("LIST_URI string", StringComparison.Ordinal) < help.IndexOf("Json list format:", StringComparison.Ordinal));
+            Assert.True(help.IndexOf("Json list format:", StringComparison.Ordinal) < help.IndexOf("Options of evi:", StringComparison.Ordinal));
             importerMock.VerifyNoOtherCalls();
         }
 
@@ -148,7 +145,7 @@ namespace Etherna.VideoImporter.Commands.Evi
 
             // Assert.
             var exception = await Assert.ThrowsAsync<ArgumentException>(
-                () => command.RunAsync(["json", "first.json", "second.json"]));
+                () => command.RunAsync(["json", "first.json", "second.json"], TestContext.Current.CancellationToken));
             Assert.Equal("evi json: unexpected argument 'second.json'.", exception.Message);
             importerMock.VerifyNoOtherCalls();
         }

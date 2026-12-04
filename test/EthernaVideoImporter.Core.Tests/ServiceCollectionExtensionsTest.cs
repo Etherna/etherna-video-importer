@@ -13,6 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.Authentication.Native;
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Gateway.Clients;
@@ -70,7 +71,6 @@ namespace Etherna.VideoImporter.Core
         [InlineData(typeof(IGatewayService), typeof(GatewayService))]
         [InlineData(typeof(Hasher), typeof(Hasher))]
         [InlineData(typeof(IHlsService), typeof(HlsService))]
-        [InlineData(typeof(IIoService), typeof(ConsoleIoService))]
         [InlineData(typeof(IMigrationService), typeof(MigrationService))]
         [InlineData(typeof(IVideoManifestService), typeof(VideoManifestService))]
         [InlineData(typeof(IVideoUploaderService), typeof(VideoUploaderService))]
@@ -129,6 +129,7 @@ namespace Etherna.VideoImporter.Core
             services.AddSingleton(Mock.Of<IEthernaUserGatewayClient>());
             services.AddSingleton(Mock.Of<IEthernaUserIndexClient>());
             services.AddSingleton(Mock.Of<IHttpClientFactory>());
+            services.AddSingleton(Mock.Of<IIoService>());
             services.AddSingleton(Mock.Of<IResultReporterService>());
             services.AddSingleton(Mock.Of<ISwarmClient>());
             services.AddSingleton(Mock.Of<IVideoProvider>());

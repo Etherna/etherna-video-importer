@@ -14,7 +14,6 @@
 
 using Etherna.CliHelper.Commands.Models;
 using System;
-using System.Text;
 
 namespace Etherna.VideoImporter.Commands.Evi
 {
@@ -23,7 +22,6 @@ namespace Etherna.VideoImporter.Commands.Evi
         // Consts.
         private const string ListFormatHelp =
             """
-            Json list format:
               The list is a JSON file with the following structure:
 
               [
@@ -67,14 +65,15 @@ namespace Etherna.VideoImporter.Commands.Evi
 
         // Protected methods.
         /// <summary>
-        /// The help of the list goes on with its format
+        /// The help of the list goes on with its format, under a header of its own
         /// </summary>
-        protected override void AppendHelp(StringBuilder strBuilder)
+        protected override void AppendHelp(HelpBuilder help)
         {
-            ArgumentNullException.ThrowIfNull(strBuilder);
+            ArgumentNullException.ThrowIfNull(help);
 
-            base.AppendHelp(strBuilder);
-            strBuilder.AppendLine(ListFormatHelp);
+            base.AppendHelp(help);
+            help.AppendHeader("Json list format:").AppendLine();
+            help.AppendLine(ListFormatHelp);
         }
     }
 }

@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.SwarmSdk.Models;
@@ -486,9 +487,7 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             //a valid video comes first: the whole list is refused, no video of it is left out
             var listPath = Path.Combine(listDirectoryPath, "list.json");
-            await File.WriteAllTextAsync(
-                listPath,
-                $$"""[{ "Id": "valid-id", "Source": "https://youtu.be/{{YouTubeVideoId}}" }, {{videoJson}}]""");
+            await File.WriteAllTextAsync(listPath, $$"""[{ "Id": "valid-id", "Source": "https://youtu.be/{{YouTubeVideoId}}" }, {{videoJson}}]""", TestContext.Current.CancellationToken);
             var jsonVideoProvider = BuildJsonListVideoProvider();
 
             // Assert.
@@ -516,7 +515,7 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             var listPath = Path.Combine(listDirectoryPath, "list.json");
-            await File.WriteAllTextAsync(listPath, content);
+            await File.WriteAllTextAsync(listPath, content, TestContext.Current.CancellationToken);
             var jsonVideoProvider = BuildJsonListVideoProvider();
 
             // Assert.

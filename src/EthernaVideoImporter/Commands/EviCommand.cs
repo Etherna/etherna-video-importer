@@ -20,12 +20,11 @@ using System.Threading.Tasks;
 namespace Etherna.VideoImporter.Commands
 {
     [CommandDescription(
-        """
-        Tool to import videos on Etherna from different sources.
-
+        "Tool to import videos on Etherna from different sources",
+        Details = """
             Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.
             You can find source code at: https://github.com/Etherna/etherna-video-importer
-        """)]
+            """)]
     internal sealed class EviCommand : CommandWithOptionsBase<EviCommandOptions>
     {
         // Protected methods.
@@ -34,7 +33,7 @@ namespace Etherna.VideoImporter.Commands
             ArgumentNullException.ThrowIfNull(commandArgs);
 
             if (Options.IsDryRun.IsFound)
-                IoService.WriteLine("Dry Run");
+                IoService.WriteLine("Dry Run", false);
 
             await ExecuteSubCommandAsync(commandArgs, cancellationToken);
         }

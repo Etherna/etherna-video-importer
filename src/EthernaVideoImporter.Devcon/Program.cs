@@ -14,11 +14,11 @@
 
 using Etherna.CliHelper;
 using Etherna.CliHelper.Commands;
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Users;
 using Etherna.Sdk.Users.Index.Clients;
 using Etherna.SwarmSdk;
 using Etherna.VideoImporter.Core;
-using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Devcon.Commands;
 using Microsoft.Extensions.DependencyInjection;
 using System;
@@ -52,12 +52,12 @@ namespace Etherna.VideoImporter.Devcon
             catch (ArgumentException e)
             {
                 //a mistake in the args: its message is meant for the user
-                ioService.WriteErrorLine(e.Message, false);
+                ioService.WriteErrorLine(e.Message);
                 return FailureExitCode;
             }
             catch (Exception e)
             {
-                ioService.WriteErrorLine(e.ToString(), false);
+                ioService.WriteErrorLine(e.ToString());
                 return FailureExitCode;
             }
 #pragma warning restore CA1031
@@ -74,8 +74,10 @@ namespace Etherna.VideoImporter.Devcon
         /// <exception cref="ArgumentException">The args are not valid. The message is meant for the user</exception>
         internal static ParsedCommandLine ConfigureServices(IServiceCollection services, string[] args)
         {
-            //commands
-            var commands = services.AddCliHelper<ConsoleIoService>()
+            //commands, with the io service writing the log of the import: its lines start with the time stamp,
+            //unless a write refuses it
+            var commands = services.AddCliHelper<ConsoleIoService>(
+                    ioServiceOptions: new IoServiceOptions { IsTimeStampAdded = true })
                 .AddCommand<EvidCommand>();
 
             // Parse the args, before the services they configure are built.

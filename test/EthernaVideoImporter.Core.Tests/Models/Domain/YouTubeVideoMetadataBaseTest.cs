@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Core.Services;
 using Moq;
 using System;
@@ -82,7 +83,7 @@ namespace Etherna.VideoImporter.Core.Models.Domain
             Assert.False(metadata.IsDataFetched);
             Assert.Single(fakeYouTube.RequestedUris);
             ioServiceMock.Verify(
-                io => io.WriteErrorLine($"Unavailable video: https://www.youtube.com/watch?v={VideoId}. Skipped", true),
+                io => io.WriteErrorLine($"Unavailable video: https://www.youtube.com/watch?v={VideoId}. Skipped"),
                 Times.Once);
         }
 
@@ -110,7 +111,7 @@ namespace Etherna.VideoImporter.Core.Models.Domain
             Assert.Equal((4096, 2304), (metadata.Thumbnail.Resolution.Width, metadata.Thumbnail.Resolution.Height));
             Assert.Equal($"https://i.ytimg.com/vi/{VideoId}/custom.jpg", metadata.Thumbnail.Url);
 
-            ioServiceMock.Verify(io => io.WriteLine("Fetched YouTube metadata for My title", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Fetched YouTube metadata for My title"), Times.Once);
         }
 
         [Theory]

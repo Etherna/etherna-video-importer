@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
@@ -397,7 +398,7 @@ namespace Etherna.VideoImporter.Core.Services
             // Setup.
             var binaryName = isFFmpeg ? CommonConsts.FFmpegBinaryName : CommonConsts.FFprobeBinaryName;
             var binaryPath = tempDirectory.GetPath(binaryName);
-            await File.WriteAllTextAsync(binaryPath, "not a real binary");
+            await File.WriteAllTextAsync(binaryPath, "not a real binary", TestContext.Current.CancellationToken);
             var ffMpegService = BuildFFmpegService(tempDirectory.DirPath);
 
             // Action.

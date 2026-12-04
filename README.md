@@ -16,20 +16,18 @@ Etherna Video Importer requires at least [.NET 8 Runtime](https://dotnet.microso
 To run the importer you need to download [FFmpeg and FFprobe](https://ffmpeg.org/download.html) locally, and copy them into the default folder "\FFmpeg", or specify its location with arguments.
 
 ### How to use
-The options go before the sources, and before or after the command:
+The options go anywhere after `evi`: before or after the command, and among or after the sources too:
 
 ```
 evi --api-key <key> --ttl 180 youtube https://www.youtube.com/@my-channel
 evi json --dry path/to/list.json
+evi youtube https://www.youtube.com/@my-channel --remove-missing
 ```
 
 **EthernaVideoImporter's help**
 ```
 evi
-Tool to import videos on Etherna from different sources.
-
-    Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.
-    You can find source code at: https://github.com/Etherna/etherna-video-importer
+Tool to import videos on Etherna from different sources
 
 Usage:  evi [OPTIONS] COMMAND
 
@@ -63,6 +61,9 @@ Options:
 Option requirements:
   --yt-cookies, --yt-cookies-file are mutual exclusive.
   --ttl has min value 2.
+
+Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.
+You can find source code at: https://github.com/Etherna/etherna-video-importer
 
 Run 'evi -h' or 'evi --help' to print help.
 Run 'evi COMMAND -h' or 'evi COMMAND --help' for more information on a command.
@@ -148,10 +149,7 @@ Run 'evi json -h' or 'evi json --help' to print help.
 **EthernaVideoImporter.Devcon's help**
 ```
 evid
-Tool to import videos on Etherna from Devcon archive.
-
-    Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.
-    You can find source code at: https://github.com/Etherna/etherna-video-importer
+Tool to import videos on Etherna from Devcon archive
 
 Usage:  evid [OPTIONS] VIDEO_FOLDER
 
@@ -182,6 +180,9 @@ Options:
 Option requirements:
   --yt-cookies, --yt-cookies-file are mutual exclusive.
   --ttl has min value 2.
+
+Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.
+You can find source code at: https://github.com/Etherna/etherna-video-importer
 
 Run 'evid -h' or 'evid --help' to print help.
 ```

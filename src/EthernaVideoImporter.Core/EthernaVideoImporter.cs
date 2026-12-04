@@ -13,6 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.Authentication.Native;
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Index.Clients;
@@ -21,6 +22,7 @@ using Etherna.SwarmSdk;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Models;
 using Etherna.SwarmSdk.Stores;
+using Etherna.VideoImporter.Core.Extensions;
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Models.Domain.Directories;
 using Etherna.VideoImporter.Core.Models.ModelView;
@@ -29,9 +31,9 @@ using Etherna.VideoImporter.Core.Services;
 using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Video = Etherna.VideoImporter.Core.Models.Domain.Video;
@@ -79,11 +81,11 @@ namespace Etherna.VideoImporter.Core
             if (newVersionAvailable && !ignoreAppUpdates)
                 return;
             
-            await SignInUserAsync();
+            await SignInUserAsync(cancellationToken);
 
             // Get info from authenticated user.
-            var userEthAddress = await ethernaIndexClient.AuthenticatedUser.GetEtherAddressAsync();
-            var userName = await ethernaIndexClient.AuthenticatedUser.GetUsernameAsync();
+            var userEthAddress = await ethernaIndexClient.AuthenticatedUser.GetEtherAddressAsync(cancellationToken);
+            var userName = await ethernaIndexClient.AuthenticatedUser.GetUsernameAsync(cancellationToken);
 
             ioService.WriteLine($"User {userName} authenticated");
             
@@ -114,6 +116,7 @@ namespace Etherna.VideoImporter.Core
 
             var importSummaryModelView = new ImportSummaryModelView();
             var results = new List<VideoImportResultBase>();
+            EthernaSessionEndedException? sessionEndedException = null;
             foreach (var (sourceMetadata, i) in sourceListing.VideosMetadata.Select((m, i) => (m, i)))
             {
                 //a canceled run imports no other video
@@ -225,7 +228,10 @@ namespace Etherna.VideoImporter.Core
                     importResult = new VideoImportResultFailed(sourceMetadata, ex);
                     
                     ioService.WriteErrorLine($"Exception importing video {sourceMetadata.SourceId}");
-                    ioService.PrintException(ex);
+                    ioService.WriteException(ex);
+
+                    //with the session over no request of the user can succeed: the run imports no other video
+                    sessionEndedException = ex.FindSessionEnded();
                 }
                 finally
                 {
@@ -236,7 +242,7 @@ namespace Etherna.VideoImporter.Core
                     }
                     catch (Exception e)
                     {
-                        ioService.PrintException(e);
+                        ioService.WriteException(e);
                         ioService.WriteErrorLine(
                             $"Warning: unable to delete some files in \"{projectDirectory.DirPath}\".");
                     }
@@ -255,23 +261,41 @@ namespace Etherna.VideoImporter.Core
                 catch (Exception ex)
                 {
                     ioService.WriteErrorLine("Unable to report etherna import result");
-                    ioService.PrintException(ex);
+                    ioService.WriteException(ex);
+                }
+
+                if (sessionEndedException is not null)
+                {
+                    ioService.WriteErrorLine("The session is over: the import stops, sign in again to go on");
+                    break;
                 }
             }
 
             // Clean up user channel on etherna index.
-            //a canceled run removes nothing from the index
+            //a canceled run removes nothing from the index, and neither does a run whose session is over
             cancellationToken.ThrowIfCancellationRequested();
-            if (removeMissingVideosFromSource)
-                importSummaryModelView.TotDeletedRemovedFromSource = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                    sourceListing,
-                    userVideosOnIndex,
-                    unpinRemovedVideos);
+            if (sessionEndedException is null)
+            {
+                try
+                {
+                    if (removeMissingVideosFromSource)
+                        importSummaryModelView.TotDeletedRemovedFromSource = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                            sourceListing,
+                            userVideosOnIndex,
+                            unpinRemovedVideos);
 
-            if (removeUnrecognizedVideos)
-                importSummaryModelView.TotDeletedExogenous = await cleanerVideoService.DeleteExogenousVideosAsync(
-                    userVideosOnIndex,
-                    unpinRemovedVideos);
+                    if (removeUnrecognizedVideos)
+                        importSummaryModelView.TotDeletedExogenous = await cleanerVideoService.DeleteExogenousVideosAsync(
+                            userVideosOnIndex,
+                            unpinRemovedVideos);
+                }
+                catch (Exception ex) when (ex.FindSessionEnded() is { } sessionEnded)
+                {
+                    ioService.WriteErrorLine("The session is over: the removal stops, sign in again to go on");
+                    ioService.WriteException(ex);
+                    sessionEndedException = sessionEnded;
+                }
+            }
             
             // Flush result report.
             await resultReporterService.FlushResultOutputAsync();
@@ -279,7 +303,7 @@ namespace Etherna.VideoImporter.Core
             // Print summary.
             ioService.WriteSuccessLine(
                 $"""
-                 Import completed.
+                 {(sessionEndedException is null ? "Import completed." : "Import stopped.")}
                  
                  Total video processed: {results.Count}
                  Total video imported: {results.OfType<VideoImportResultSucceeded>().Count(r => r is { IsManifestUploaded: true, IsContentUploaded: true })}
@@ -289,6 +313,10 @@ namespace Etherna.VideoImporter.Core
                  Total video deleted for missing in source: {importSummaryModelView.TotDeletedRemovedFromSource}
                  Total video deleted because not from this tool: {importSummaryModelView.TotDeletedExogenous}
                  """);
+
+            //the run fails, with the end of the session as its reason
+            if (sessionEndedException is not null)
+                ExceptionDispatchInfo.Throw(sessionEndedException);
         }
 
         // Helpers.
@@ -312,7 +340,7 @@ namespace Etherna.VideoImporter.Core
             catch (Exception e)
             {
                 ioService.WriteErrorLine("Unable to verify last version on GitHub");
-                ioService.PrintException(e);
+                ioService.WriteException(e);
             }
 
             return false;
@@ -334,25 +362,20 @@ namespace Etherna.VideoImporter.Core
                  """, false);
         }
 
-        private async Task SignInUserAsync()
+        private async Task SignInUserAsync(CancellationToken cancellationToken)
         {
+            //a browser that can't be opened fails the "code" flow too, advising the API key
             try
             {
                 if (options.ApiKey is null) //"code" grant flow
-                    await ethernaSignInService.SignInAsync();
+                    await ethernaSignInService.SignInAsync(cancellationToken);
                 else //"password" grant flow
-                    await ethernaSignInService.SignInAsync(options.ApiKey);
+                    await ethernaSignInService.SignInAsync(options.ApiKey, cancellationToken);
             }
             catch (InvalidOperationException e)
             {
                 ioService.WriteErrorLine("Error during authentication");
-                ioService.PrintException(e);
-                throw;
-            }
-            catch (Win32Exception e)
-            {
-                ioService.WriteErrorLine("Error opening browser on local system. Try to authenticate with API key.");
-                ioService.PrintException(e);
+                ioService.WriteException(e);
                 throw;
             }
         }
@@ -369,6 +392,7 @@ namespace Etherna.VideoImporter.Core
                 return null;
             
             // Try to get last valid manifest.
+            //a manifest that can't be read falls back on the full import, but not when the session is over
             PublishedVideoManifest lastValidManifest;
             try
             {
@@ -376,7 +400,7 @@ namespace Etherna.VideoImporter.Core
                     alreadyIndexedVideo.LastValidManifestReference.Value,
                     chunkStore).ConfigureAwait(false);
             }
-            catch { return null; }
+            catch (Exception e) when (e.FindSessionEnded() is null) { return null; }
             if (lastValidManifest.Manifest is null)
                 return null;
             
@@ -406,7 +430,7 @@ namespace Etherna.VideoImporter.Core
                     IndexedSourceVideoId = alreadyIndexedVideo.PersonalData?.SourceVideoId
                 };
             }
-            catch { return null; }
+            catch (Exception e) when (e.FindSessionEnded() is null) { return null; }
 
             // Upload new manifest.
             await videoUploaderService.UploadVideoAsync(

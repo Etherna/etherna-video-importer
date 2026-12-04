@@ -14,12 +14,14 @@
 
 using Etherna.Authentication;
 using Etherna.Authentication.Native;
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Index.Clients;
 using Etherna.Sdk.Users.Index.Models;
 using Etherna.SwarmSdk;
+using Etherna.SwarmSdk.Exceptions;
 using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Models;
@@ -31,7 +33,6 @@ using Etherna.VideoImporter.Core.Services;
 using Moq;
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -92,8 +93,8 @@ namespace Etherna.VideoImporter.Core
                 .ReturnsAsync((new Version(0, 4, 0), "https://example.com/release"));
 
             var authenticatedUserMock = new Mock<IEthernaOpenIdConnectClient>();
-            authenticatedUserMock.Setup(u => u.GetEtherAddressAsync()).ReturnsAsync(UserEthAddress);
-            authenticatedUserMock.Setup(u => u.GetUsernameAsync()).ReturnsAsync("tester");
+            authenticatedUserMock.Setup(u => u.GetEtherAddressAsync(It.IsAny<CancellationToken>())).ReturnsAsync(UserEthAddress);
+            authenticatedUserMock.Setup(u => u.GetUsernameAsync(It.IsAny<CancellationToken>())).ReturnsAsync("tester");
             ethernaIndexClientMock.SetupGet(c => c.AuthenticatedUser).Returns(authenticatedUserMock.Object);
             ethernaIndexClientMock
                 .Setup(c => c.GetIndexParametersAsync(It.IsAny<CancellationToken>()))
@@ -226,6 +227,47 @@ namespace Etherna.VideoImporter.Core
             var summary = GetSummary();
             Assert.Contains("Total video deleted for missing in source: 0", summary);
             Assert.Contains("Total video deleted because not from this tool: 0", summary);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task RunAsync_DoesNotImportAgainAVideoWhoseManifestMigrationEndsTheSession(bool failsReadingTheManifest)
+        {
+            // Setup.
+            var sourceMetadata = BuildSourceMetadata("source-1", "New title");
+            SetupSourceVideos(sourceMetadata);
+            var indexedVideo = BuildIndexedVideo("source-1");
+            SetupIndexedVideos(indexedVideo);
+            migrationServiceMock
+                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
+                .Returns(OperationType.UpdateManifest);
+            await SetupMigrableManifestAsync();
+
+            //the chunk store reports the end of the session as the cause of the chunks it didn't read
+            var sessionEndedException = new EthernaSessionEndedException("The session is over, sign in again");
+            var readException = new SwarmChunksNotFoundException([], "chunks not found", sessionEndedException);
+            if (failsReadingTheManifest)
+                videoManifestServiceMock
+                    .Setup(s => s.GetPublishedVideoManifestAsync(ExistingManifestReference, It.IsAny<IReadOnlyChunkStore>()))
+                    .ThrowsAsync(readException);
+            else
+                migrationServiceMock
+                    .Setup(m => m.DownloadVideoEncodingFromManifestAsync(ExistingManifestReference, It.IsAny<VideoManifest>()))
+                    .ThrowsAsync(readException);
+            var importer = BuildImporter();
+
+            // Action.
+            var exception = await Record.ExceptionAsync(() => RunAsync(importer));
+
+            // Assert.
+            //the import of the whole video couldn't succeed either
+            Assert.Same(sessionEndedException, exception);
+            videoProviderMock.Verify(
+                p => p.BuildVideoFromMetadataAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()),
+                Times.Never);
+            Assert.Empty(uploadCalls);
+            Assert.IsType<VideoImportResultFailed>(Assert.Single(reportedResults));
         }
 
         [Fact]
@@ -460,7 +502,7 @@ namespace Etherna.VideoImporter.Core
             Assert.Equal("failing", failedResult.SourceMetadata.SourceId);
             var succeededResult = Assert.IsType<VideoImportResultSucceeded>(reportedResults[1]);
             Assert.Equal("working", succeededResult.SourceMetadata.SourceId);
-            ioServiceMock.Verify(io => io.WriteErrorLine("Exception importing video failing", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteErrorLine("Exception importing video failing"), Times.Once);
         }
 
         [Fact]
@@ -480,7 +522,7 @@ namespace Etherna.VideoImporter.Core
             // Assert.
             Assert.Equal(2, uploadCalls.Count);
             Assert.Equal("source-2", Assert.Single(reportedResults).SourceMetadata.SourceId);
-            ioServiceMock.Verify(io => io.WriteErrorLine("Unable to report etherna import result", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteErrorLine("Unable to report etherna import result"), Times.Once);
             Assert.Contains("Total video processed: 2", GetSummary());
         }
 
@@ -500,7 +542,7 @@ namespace Etherna.VideoImporter.Core
             await RunAsync(importer, ignoreAppUpdates: ignoreAppUpdates);
 
             // Assert.
-            ethernaSignInServiceMock.Verify(s => s.SignInAsync(), Times.Exactly(expectedSignIns));
+            ethernaSignInServiceMock.Verify(s => s.SignInAsync(It.IsAny<CancellationToken>()), Times.Exactly(expectedSignIns));
             Assert.Equal(expectedSignIns, uploadCalls.Count);
             ioServiceMock.Verify(
                 io => io.WriteLine(It.Is<string>(s => s.Contains("A new release is available: 0.4.1")), false),
@@ -523,7 +565,7 @@ namespace Etherna.VideoImporter.Core
             // Assert.
             Assert.Single(uploadCalls);
             ioServiceMock.Verify(
-                io => io.WriteErrorLine("Unable to verify last version on GitHub", true),
+                io => io.WriteErrorLine("Unable to verify last version on GitHub"),
                 Times.Once);
         }
 
@@ -678,33 +720,14 @@ namespace Etherna.VideoImporter.Core
             // Setup.
             SetupSourceVideos(BuildSourceMetadata("source-1"));
             ethernaSignInServiceMock
-                .Setup(s => s.SignInAsync())
+                .Setup(s => s.SignInAsync(It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new InvalidOperationException("Invalid credentials"));
             var importer = BuildImporter();
 
             // Assert.
             await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(importer));
-            ioServiceMock.Verify(io => io.WriteErrorLine("Error during authentication", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteErrorLine("Error during authentication"), Times.Once);
             Assert.Empty(uploadCalls);
-        }
-
-        [Fact]
-        public async Task RunAsync_PropagatesTheFailureOfOpeningTheBrowser()
-        {
-            // Setup.
-            SetupSourceVideos(BuildSourceMetadata("source-1"));
-            ethernaSignInServiceMock
-                .Setup(s => s.SignInAsync())
-                .ThrowsAsync(new Win32Exception("No browser"));
-            var importer = BuildImporter();
-
-            // Assert.
-            await Assert.ThrowsAsync<Win32Exception>(() => RunAsync(importer));
-            ioServiceMock.Verify(
-                io => io.WriteErrorLine(
-                    "Error opening browser on local system. Try to authenticate with API key.",
-                    true),
-                Times.Once);
         }
 
         [Fact]
@@ -802,13 +825,13 @@ namespace Etherna.VideoImporter.Core
             await RunAsync(importer);
 
             // Assert.
-            ethernaSignInServiceMock.Verify(s => s.SignInAsync(), apiKey is null ? Times.Once : Times.Never);
+            ethernaSignInServiceMock.Verify(s => s.SignInAsync(It.IsAny<CancellationToken>()), apiKey is null ? Times.Once : Times.Never);
             ethernaSignInServiceMock.Verify(
-                s => s.SignInAsync(It.IsAny<string>()),
+                s => s.SignInAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
                 apiKey is null ? Times.Never : Times.Once);
             if (apiKey is not null)
-                ethernaSignInServiceMock.Verify(s => s.SignInAsync(apiKey), Times.Once);
-            ioServiceMock.Verify(io => io.WriteLine("User tester authenticated", true), Times.Once);
+                ethernaSignInServiceMock.Verify(s => s.SignInAsync(apiKey, It.IsAny<CancellationToken>()), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("User tester authenticated"), Times.Once);
         }
 
         [Fact]
@@ -865,6 +888,71 @@ namespace Etherna.VideoImporter.Core
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.Equal(ExistingIndexId, result.IndexId);
             Assert.False(result.IsManifestUploaded);
+        }
+
+        [Fact]
+        public async Task RunAsync_StopsAtTheEndOfTheSession()
+        {
+            // Setup.
+            var firstMetadata = BuildSourceMetadata("source-1");
+            var secondMetadata = BuildSourceMetadata("source-2");
+            SetupSourceVideos(firstMetadata, secondMetadata);
+            var sessionEndedException = new EthernaSessionEndedException("The session is over, sign in again");
+            videoUploaderServiceMock
+                .Setup(u => u.UploadVideoAsync(
+                    It.Is<Video>(v => v.Metadata == firstMetadata),
+                    It.IsAny<bool>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<string>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<PostageBatchId?>()))
+                .ThrowsAsync(sessionEndedException);
+            var importer = BuildImporter();
+
+            // Action.
+            var exception = await Record.ExceptionAsync(() => RunAsync(
+                importer,
+                removeUnrecognizedVideos: true,
+                removeMissingVideosFromSource: true));
+
+            // Assert.
+            //no request of the user can succeed: the run stops, keeping the results of what it did
+            Assert.Same(sessionEndedException, exception);
+            var result = Assert.IsType<VideoImportResultFailed>(Assert.Single(reportedResults));
+            Assert.Same(firstMetadata, result.SourceMetadata);
+            videoProviderMock.Verify(
+                p => p.BuildVideoFromMetadataAsync(secondMetadata, It.IsAny<ProjectDirectory>()),
+                Times.Never);
+            cleanerVideoServiceMock.VerifyNoOtherCalls();
+            resultReporterServiceMock.Verify(r => r.FlushResultOutputAsync(), Times.Once);
+            Assert.StartsWith("Import stopped.", GetSummary(), StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task RunAsync_StopsTheRemovalsAtTheEndOfTheSession()
+        {
+            // Setup.
+            var sourceListing = SetupSourceVideos(BuildSourceMetadata("source-1"));
+            var indexedVideos = SetupIndexedVideos(BuildIndexedVideo("another-source-id"));
+            var sessionEndedException = new EthernaSessionEndedException("The session is over, sign in again");
+            cleanerVideoServiceMock
+                .Setup(c => c.DeleteVideosRemovedFromSourceAsync(sourceListing, indexedVideos, false))
+                .ThrowsAsync(sessionEndedException);
+            var importer = BuildImporter();
+
+            // Action.
+            var exception = await Record.ExceptionAsync(() => RunAsync(
+                importer,
+                removeUnrecognizedVideos: true,
+                removeMissingVideosFromSource: true));
+
+            // Assert.
+            Assert.Same(sessionEndedException, exception);
+            cleanerVideoServiceMock.Verify(
+                c => c.DeleteExogenousVideosAsync(It.IsAny<IEnumerable<IndexedVideo>>(), It.IsAny<bool>()),
+                Times.Never);
+            resultReporterServiceMock.Verify(r => r.FlushResultOutputAsync(), Times.Once);
+            Assert.StartsWith("Import stopped.", GetSummary(), StringComparison.Ordinal);
         }
 
         [Fact]
@@ -930,6 +1018,26 @@ namespace Etherna.VideoImporter.Core
             Assert.True(Directory.Exists(workingDirectoryPath));
         }
 
+        [Fact]
+        public async Task RunAsync_WritesTheNoticesAroundTheLogWithoutTheTimeStamp()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1", "My title"));
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            //the io service stamps the lines of the log by default, these lines refuse it
+            ioServiceMock.Verify(
+                io => io.WriteLine(It.Is<string>(s => s.Contains("Etherna Video Importer (v")), false),
+                Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("===============================", false), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Title: My title", false), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Processing video #1 of #1. Source Id: source-1"), Times.Once);
+        }
+
         // Helpers.
         private EthernaVideoImporter BuildImporter(string? apiKey = null) =>
             new(
@@ -989,8 +1097,11 @@ namespace Etherna.VideoImporter.Core
             ioServiceMock.Invocations
                 .Where(i => i.Method.Name == nameof(IIoService.WriteSuccessLine))
                 .Select(i => (string)i.Arguments[0]!)
-                .Single(s => s.StartsWith("Import completed.", StringComparison.Ordinal));
+                .Single(s => s.Contains("Total video processed:", StringComparison.Ordinal));
 
+        /// <summary>
+        /// Run the import, canceled by the token of the test unless the test gives one
+        /// </summary>
         private Task RunAsync(
             EthernaVideoImporter importer,
             bool removeUnrecognizedVideos = false,
@@ -1000,7 +1111,7 @@ namespace Etherna.VideoImporter.Core
             bool fundPinning = false,
             bool unpinRemovedVideos = false,
             bool ignoreAppUpdates = false,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken? cancellationToken = null) =>
             importer.RunAsync(
                 videoProviderMock.Object,
                 SourceUris,
@@ -1011,7 +1122,7 @@ namespace Etherna.VideoImporter.Core
                 fundPinning,
                 unpinRemovedVideos,
                 ignoreAppUpdates,
-                cancellationToken);
+                cancellationToken ?? TestContext.Current.CancellationToken);
 
         private IndexedVideo[] SetupIndexedVideos(params IndexedVideo[] indexedVideos)
         {

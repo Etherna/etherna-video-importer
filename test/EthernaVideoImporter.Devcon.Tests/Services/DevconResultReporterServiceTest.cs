@@ -77,7 +77,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             await BuildDevconResultReporterService().FlushResultOutputAsync();
 
             // Assert.
-            Assert.Equal(content, await File.ReadAllTextAsync(filePath));
+            Assert.Equal(content, await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -140,7 +140,7 @@ namespace Etherna.VideoImporter.Devcon.Services
                 VideoImportResultSucceeded.FullUploaded(sourceMetadata, "index-id", NewReference));
 
             // Assert.
-            using var file = JsonDocument.Parse(await File.ReadAllTextAsync(filePath));
+            using var file = JsonDocument.Parse(await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken));
             var root = file.RootElement;
             Assert.Equal(1234, root.GetProperty("duration").GetInt32());
             Assert.Equal(JsonValueKind.Null, root.GetProperty("slides").ValueKind);
@@ -202,7 +202,7 @@ namespace Etherna.VideoImporter.Devcon.Services
                 VideoImportResultSucceeded.FullUploaded(sourceMetadata, "index-id", NewReference));
 
             // Assert.
-            Assert.Equal(content, await File.ReadAllTextAsync(filePath));
+            Assert.Equal(content, await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -216,7 +216,7 @@ namespace Etherna.VideoImporter.Devcon.Services
                 new VideoImportResultFailed(sourceMetadata, new InvalidOperationException("import failed")));
 
             // Assert.
-            Assert.Equal(content, await File.ReadAllTextAsync(filePath));
+            Assert.Equal(content, await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -231,7 +231,7 @@ namespace Etherna.VideoImporter.Devcon.Services
                 VideoImportResultSucceeded.Skipped(sourceMetadata, "index-id", OldReference));
 
             // Assert.
-            Assert.Equal(content, await File.ReadAllTextAsync(filePath));
+            Assert.Equal(content, await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken));
         }
 
         // Helpers.

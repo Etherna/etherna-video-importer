@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Core.Models.Domain.Directories;
@@ -77,7 +78,7 @@ namespace Etherna.VideoImporter.Core.Services
             // Assert.
             Assert.Same(encodedSubtitles, result);
             Assert.True(encodedDirectory.SubtitlesDir.Exists());
-            ioServiceMock.Verify(io => io.WriteLine("Encoding subtitles [English, Italian]...", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Encoding subtitles [English, Italian]..."), Times.Once);
         }
 
         [Fact]
@@ -210,8 +211,7 @@ namespace Etherna.VideoImporter.Core.Services
             foreach (var variant in encodedVideo.Variants)
                 ioServiceMock.Verify(
                     io => io.WriteLine(
-                        $"Encoded video variant {variant.Width}x{variant.Height}, size: {variant.TotalByteSize} byte",
-                        true),
+                        $"Encoded video variant {variant.Width}x{variant.Height}, size: {variant.TotalByteSize} byte"),
                     Times.Once);
         }
 

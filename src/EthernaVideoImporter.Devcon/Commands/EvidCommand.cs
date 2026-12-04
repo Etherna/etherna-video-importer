@@ -22,12 +22,11 @@ using System.Threading.Tasks;
 namespace Etherna.VideoImporter.Devcon.Commands
 {
     [CommandDescription(
-        """
-        Tool to import videos on Etherna from Devcon archive.
-
+        "Tool to import videos on Etherna from Devcon archive",
+        Details = """
             Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.
             You can find source code at: https://github.com/Etherna/etherna-video-importer
-        """)]
+            """)]
     internal sealed class EvidCommand(
         IEthernaVideoImporter importer,
         DevconVideoProvider videoProvider)
@@ -39,7 +38,7 @@ namespace Etherna.VideoImporter.Devcon.Commands
             ArgumentNullException.ThrowIfNull(commandArgs);
 
             if (Options.IsDryRun.IsFound)
-                IoService.WriteLine("Dry Run");
+                IoService.WriteLine("Dry Run", false);
 
             await importer.RunAsync(
                 videoProvider,

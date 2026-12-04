@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Services;
@@ -21,7 +22,6 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
-using IIoService = Etherna.CliHelper.Services.IIoService;
 
 namespace Etherna.VideoImporter.Commands
 {
@@ -41,11 +41,8 @@ namespace Etherna.VideoImporter.Commands
             // Assert.
             Assert.Equal("evi", command.Name);
             Assert.True(command.IsRootCommand);
-            Assert.StartsWith(
-                "Tool to import videos on Etherna from different sources.",
-                command.Description,
-                StringComparison.Ordinal);
-            Assert.Contains("https://github.com/Etherna/etherna-video-importer", command.Description);
+            //the description is one line, the line of the program in its help
+            Assert.Equal("Tool to import videos on Etherna from different sources", command.Description);
         }
 
         [Theory]
@@ -58,10 +55,12 @@ namespace Etherna.VideoImporter.Commands
             var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object);
 
             // Action.
-            await command.RunAsync(args);
+            await command.RunAsync(args, TestContext.Current.CancellationToken);
 
             // Assert.
-            ioServiceMock.Verify(io => io.WriteLine("Dry Run"), Times.Exactly(expectedPrints));
+            //a notice before the log, without the time stamp of its lines
+            ioServiceMock.Verify(io => io.WriteLine("Dry Run", false), Times.Exactly(expectedPrints));
+            ioServiceMock.Verify(io => io.WriteLine("Dry Run"), Times.Never);
         }
 
         [Theory]
@@ -75,21 +74,20 @@ namespace Etherna.VideoImporter.Commands
             var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object);
 
             // Action.
-            await command.RunAsync(args);
+            await command.RunAsync(args, TestContext.Current.CancellationToken);
 
             // Assert.
-            ioServiceMock.Verify(
-                io => io.Write(It.Is<string?>(help =>
-                    help != null &&
-                    help.Contains("Usage:  evi [OPTIONS] COMMAND") &&
-                    help.Contains("  json       Import from json video list") &&
-                    help.Contains("  youtube    Import from multiple YouTube links.") &&
-                    help.Contains("  -k, --api-key string ") &&
-                    help.Contains("      --dry ") &&
-                    help.Contains("  -t, --ttl int32 ") &&
-                    help.Contains("--ttl has min value 2.") &&
-                    help.Contains("Run 'evi COMMAND -h' or 'evi COMMAND --help' for more information on a command."))),
-                Times.Once);
+            var help = ioServiceMock.GetWrittenText();
+            Assert.Contains("Usage:  evi [OPTIONS] COMMAND", help);
+            Assert.Contains("  json       Import from json video list", help);
+            Assert.Contains("  youtube    Import from multiple YouTube links.", help);
+            Assert.Contains("  -k, --api-key string ", help);
+            Assert.Contains("      --dry ", help);
+            Assert.Contains("  -t, --ttl int32 ", help);
+            Assert.Contains("--ttl has min value 2.", help);
+            Assert.Contains("Run 'evi COMMAND -h' or 'evi COMMAND --help' for more information on a command.", help);
+            Assert.Contains("Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.", help);
+            Assert.Contains("You can find source code at: https://github.com/Etherna/etherna-video-importer", help);
             importerMock.VerifyNoOtherCalls();
         }
 
@@ -104,7 +102,7 @@ namespace Etherna.VideoImporter.Commands
             var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object);
 
             // Action.
-            await command.RunAsync(args);
+            await command.RunAsync(args, TestContext.Current.CancellationToken);
 
             // Assert.
             importerMock.Verify(

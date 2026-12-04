@@ -54,7 +54,6 @@ namespace Etherna.VideoImporter.Core
             services.AddTransient<Hasher>();
             services.AddTransient<IHlsService, HlsService>();
             services.AddTransient<IMigrationService, MigrationService>();
-            services.AddTransient<IIoService, ConsoleIoService>();
             services.AddTransient<IVideoManifestService, VideoManifestService>();
             services.AddTransient<IVideoUploaderService, VideoUploaderService>();
 

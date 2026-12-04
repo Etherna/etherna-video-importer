@@ -13,8 +13,8 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper;
+using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Core;
-using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Core.Utilities;
 using Etherna.VideoImporter.Devcon.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,7 +25,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
-using IIoService = Etherna.CliHelper.Services.IIoService;
 
 namespace Etherna.VideoImporter.Devcon.Commands
 {
@@ -36,7 +35,7 @@ namespace Etherna.VideoImporter.Devcon.Commands
         private readonly Mock<IIoService> ioServiceMock = new();
         private readonly TempDirectory tempDirectory = new();
         private readonly DevconVideoProvider videoProvider = new(
-            Mock.Of<Core.Services.IIoService>(),
+            Mock.Of<IIoService>(),
             Mock.Of<IYoutubeDownloader>());
 
         // Dispose.
@@ -52,11 +51,8 @@ namespace Etherna.VideoImporter.Devcon.Commands
             // Assert.
             Assert.Equal("evid", command.Name);
             Assert.True(command.IsRootCommand);
-            Assert.StartsWith(
-                "Tool to import videos on Etherna from Devcon archive.",
-                command.Description,
-                StringComparison.Ordinal);
-            Assert.Contains("https://github.com/Etherna/etherna-video-importer", command.Description);
+            //the description is one line, the line of the program in its help
+            Assert.Equal("Tool to import videos on Etherna from Devcon archive", command.Description);
         }
 
         [Theory]
@@ -81,7 +77,7 @@ namespace Etherna.VideoImporter.Devcon.Commands
             var command = BuildCommand();
 
             // Action.
-            await command.RunAsync([option, tempDirectory.DirPath]);
+            await command.RunAsync([option, tempDirectory.DirPath], TestContext.Current.CancellationToken);
 
             // Assert.
             importerMock.Verify(
@@ -127,7 +123,7 @@ namespace Etherna.VideoImporter.Devcon.Commands
             var command = BuildCommand();
 
             // Action.
-            await command.RunAsync([tempDirectory.DirPath]);
+            await command.RunAsync([tempDirectory.DirPath], TestContext.Current.CancellationToken);
 
             // Assert.
             //nothing is asked by default, not even the pin
@@ -139,7 +135,7 @@ namespace Etherna.VideoImporter.Devcon.Commands
                     It.IsAny<CancellationToken>()),
                 Times.Once);
             importerMock.VerifyNoOtherCalls();
-            ioServiceMock.Verify(io => io.WriteLine("Dry Run"), Times.Never);
+            ioServiceMock.Verify(io => io.WriteLine("Dry Run", false), Times.Never);
         }
 
         [Fact]
@@ -149,10 +145,12 @@ namespace Etherna.VideoImporter.Devcon.Commands
             var command = BuildCommand();
 
             // Action.
-            await command.RunAsync(["--dry", tempDirectory.DirPath]);
+            await command.RunAsync(["--dry", tempDirectory.DirPath], TestContext.Current.CancellationToken);
 
             // Assert.
-            ioServiceMock.Verify(io => io.WriteLine("Dry Run"), Times.Once);
+            //a notice before the log, without the time stamp of its lines
+            ioServiceMock.Verify(io => io.WriteLine("Dry Run", false), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Dry Run"), Times.Never);
         }
 
         [Theory]
@@ -165,32 +163,17 @@ namespace Etherna.VideoImporter.Devcon.Commands
             var command = BuildCommand();
 
             // Action.
-            await command.RunAsync(args);
+            await command.RunAsync(args, TestContext.Current.CancellationToken);
 
             // Assert.
-            ioServiceMock.Verify(
-                io => io.Write(It.Is<string?>(help =>
-                    help != null &&
-                    help.Contains("Usage:  evid [OPTIONS] VIDEO_FOLDER") &&
-                    help.Contains("  VIDEO_FOLDER string ") &&
-                    help.Contains("  -k, --api-key string ") &&
-                    help.Contains("      --dry ") &&
-                    help.Contains("--ttl has min value 2."))),
-                Times.Once);
-            importerMock.VerifyNoOtherCalls();
-        }
-
-        [Fact]
-        public async Task RunAsync_ThrowsWithAnOptionAfterTheFolder()
-        {
-            // Setup.
-            var command = BuildCommand();
-
-            // Assert.
-            //the option would not be applied
-            var exception = await Assert.ThrowsAsync<ArgumentException>(
-                () => command.RunAsync([tempDirectory.DirPath, "--dry"]));
-            Assert.Equal("evid: unexpected argument '--dry'.", exception.Message);
+            var help = ioServiceMock.GetWrittenText();
+            Assert.Contains("Usage:  evid [OPTIONS] VIDEO_FOLDER", help);
+            Assert.Contains("  VIDEO_FOLDER string ", help);
+            Assert.Contains("  -k, --api-key string ", help);
+            Assert.Contains("      --dry ", help);
+            Assert.Contains("--ttl has min value 2.", help);
+            Assert.Contains("Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.", help);
+            Assert.Contains("You can find source code at: https://github.com/Etherna/etherna-video-importer", help);
             importerMock.VerifyNoOtherCalls();
         }
 
@@ -202,7 +185,7 @@ namespace Etherna.VideoImporter.Devcon.Commands
             var command = BuildCommand();
 
             // Assert.
-            var exception = await Assert.ThrowsAsync<ArgumentException>(() => command.RunAsync([missingFolderPath]));
+            var exception = await Assert.ThrowsAsync<ArgumentException>(() => command.RunAsync([missingFolderPath], TestContext.Current.CancellationToken));
             Assert.Equal($"evid: Not found Json directory path {missingFolderPath}", exception.Message);
             importerMock.VerifyNoOtherCalls();
         }

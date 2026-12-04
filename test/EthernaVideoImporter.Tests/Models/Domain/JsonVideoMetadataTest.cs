@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.SwarmSdk.Models;
@@ -80,7 +81,7 @@ namespace Etherna.VideoImporter.Models.Domain
             Assert.Equal(TimeSpan.FromSeconds(42), metadata.Duration);
             Assert.True(metadata.IsDataFetched);
             Assert.Same(videoEncoding, metadata.VideoEncoding);
-            ioServiceMock.Verify(io => io.WriteLine("Loaded metadata for My title", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Loaded metadata for My title"), Times.Once);
         }
 
         [Fact]

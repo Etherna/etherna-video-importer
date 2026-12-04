@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Gateway.Services;
@@ -21,6 +22,7 @@ using Etherna.SwarmSdk.Hashing.Postage;
 using Etherna.SwarmSdk.Models;
 using Etherna.SwarmSdk.Services;
 using Etherna.SwarmSdk.Stores;
+using Etherna.VideoImporter.Core.Extensions;
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Models.Domain.Directories;
 using Etherna.VideoImporter.Core.Options;
@@ -283,21 +285,21 @@ namespace Etherna.VideoImporter.Core.Services
                         
                         totalUploaded += chunkBatchFiles.Length;
                     }
-                    ioService.WriteLine(null, false);
                 }
                 catch (Exception e) when (
-                    e is HttpRequestException
+                    (e is HttpRequestException
                         or InvalidOperationException
                         or WebSocketException
                         or OperationCanceledException
-                        or TimeoutException)
+                        or TimeoutException) &&
+                    e.FindSessionEnded() is null) //no retry can succeed when the session is over
                 {
                     ioService.WriteErrorLine($"Error uploading chunks");
-                    ioService.PrintException(e);
+                    ioService.WriteException(e);
 
                     if (retry + 1 < BeeMaxRetry)
                     {
-                        Console.WriteLine("Retry...");
+                        ioService.WriteLine("Retry...");
                         await Task.Delay(UploadRetryTimeSpan);
                     }
                 }
@@ -315,14 +317,14 @@ namespace Etherna.VideoImporter.Core.Services
                         
                         break;
                     }
-                    catch (Exception e)
+                    catch (Exception e) when (e.FindSessionEnded() is null)
                     {
-                        ioService.WriteError("Error funding video pinning");
-                        ioService.PrintException(e);
+                        ioService.WriteErrorLine("Error funding video pinning");
+                        ioService.WriteException(e);
             
                         if (i + 1 < BeeMaxRetry)
                         {
-                            Console.WriteLine("Retry...");
+                            ioService.WriteLine("Retry...");
                             await Task.Delay(UploadRetryTimeSpan);
                         }
                     }
@@ -337,10 +339,10 @@ namespace Etherna.VideoImporter.Core.Services
                     await gatewayService.FundResourceDownloadAsync(videoManifestReference.Hash);
                     ioService.WriteLine("Funded public download");
                 }
-                catch (Exception e)
+                catch (Exception e) when (e.FindSessionEnded() is null)
                 {
-                    ioService.WriteError("Error funding public download");
-                    ioService.PrintException(e);
+                    ioService.WriteErrorLine("Error funding public download");
+                    ioService.WriteException(e);
                 }
             }
             
@@ -409,18 +411,10 @@ namespace Etherna.VideoImporter.Core.Services
                 amount,
                 batchDepth,
                 label: null,
-                onWaitingBatchCreation: () =>
-                {
-                    ioService.PrintTimeStamp();
-                    ioService.Write("Waiting for batch created... (it may take a while)");
-                },
-                onBatchCreated: _ => ioService.WriteLine(". Done", false),
-                onWaitingBatchUsable: () =>
-                {
-                    ioService.PrintTimeStamp();
-                    ioService.Write("Waiting for batch being usable... (it may take a while)");
-                },
-                onBatchUsable: () => ioService.WriteLine(". Done", false));
+                onWaitingBatchCreation: () => ioService.Write("Waiting for batch created... (it may take a while)"),
+                onBatchCreated: _ => ioService.WriteLine(". Done"),
+                onWaitingBatchUsable: () => ioService.Write("Waiting for batch being usable... (it may take a while)"),
+                onBatchUsable: () => ioService.WriteLine(". Done"));
             ioService.WriteLine($"Postage batch: {batchId}");
             return batchId;
         }
@@ -446,9 +440,7 @@ namespace Etherna.VideoImporter.Core.Services
             if (eta is not null)
                 strBuilder.Append(CultureInfo.InvariantCulture, $" ETA: {eta:hh\\:mm\\:ss}");
 
-            strBuilder.Append('\r');
-
-            ioService.Write(strBuilder.ToString());
+            ioService.WriteProgress(strBuilder.ToString());
         }
     }
 }

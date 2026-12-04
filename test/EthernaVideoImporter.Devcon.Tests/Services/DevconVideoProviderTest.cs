@@ -12,11 +12,11 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Models.Domain.Directories;
-using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Core.Utilities;
 using Etherna.VideoImporter.Devcon.Models.Domain;
 using Moq;
@@ -139,8 +139,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             Assert.Contains(result, m => m.SourceId == "working.json");
             ioServiceMock.Verify(
                 io => io.WriteErrorLine(
-                    $"Error parsing metadata from file \"{Path.Combine(sourceFolderPath, "broken.json")}\"",
-                    true),
+                    $"Error parsing metadata from file \"{Path.Combine(sourceFolderPath, "broken.json")}\""),
                 Times.Once);
         }
 
@@ -177,7 +176,7 @@ namespace Etherna.VideoImporter.Devcon.Services
             Assert.Null(rootTalk.SwarmHash);
             Assert.Equal("Root talk", rootTalk.Title);
 
-            ioServiceMock.Verify(io => io.WriteLine("Found 2 videos", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Found 2 videos"), Times.Once);
         }
 
         [Fact]

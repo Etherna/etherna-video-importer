@@ -12,11 +12,11 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Models.Domain.Directories;
-using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Core.Utilities;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Options;
@@ -116,7 +116,7 @@ namespace Etherna.VideoImporter.Services
                 Assert.Null(metadata.PlaylistId);
                 Assert.Null(metadata.PlaylistName);
             });
-            ioServiceMock.Verify(io => io.WriteLine($"Found 2 videos on {channelUrl} channel", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine($"Found 2 videos on {channelUrl} channel"), Times.Once);
         }
 
         [Theory]
@@ -144,7 +144,7 @@ namespace Etherna.VideoImporter.Services
                 Assert.Equal("PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf", metadata.PlaylistId);
                 Assert.Equal("My playlist", metadata.PlaylistName);
             });
-            ioServiceMock.Verify(io => io.WriteLine($"Found 3 videos on {playlistUrl} playlist", true), Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine($"Found 3 videos on {playlistUrl} playlist"), Times.Once);
         }
 
         [Fact]

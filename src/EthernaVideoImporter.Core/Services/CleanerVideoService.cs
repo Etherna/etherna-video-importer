@@ -12,11 +12,13 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Users.Gateway.Services;
 using Etherna.Sdk.Users.Index.Clients;
 using Etherna.Sdk.Users.Index.Models;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Models;
+using Etherna.VideoImporter.Core.Extensions;
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Options;
 using Microsoft.Extensions.Options;
@@ -57,10 +59,10 @@ namespace Etherna.VideoImporter.Core.Services
                     await RemoveFromIndexAsync(video, unpinRemovedVideos);
                     deindexedVideos++;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex.FindSessionEnded() is null) //no other video can be removed when the session is over
                 {
                     ioService.WriteErrorLine($"Impossible to remove from index video {video.Id}");
-                    ioService.PrintException(ex);
+                    ioService.WriteException(ex);
                 }
             }
 
@@ -95,10 +97,10 @@ namespace Etherna.VideoImporter.Core.Services
                     await RemoveFromIndexAsync(sourceRemovedVideo, unpinRemovedVideos);
                     deindexedVideos++;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex.FindSessionEnded() is null) //no other video can be removed when the session is over
                 {
                     ioService.WriteErrorLine($"Impossible to remove from index video {sourceRemovedVideo.Id}");
-                    ioService.PrintException(ex);
+                    ioService.WriteException(ex);
                 }
             }
 
@@ -120,10 +122,10 @@ namespace Etherna.VideoImporter.Core.Services
 
                 ioService.WriteSuccessLine($"Video with index Id {indexedVideo.Id} removed");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex.FindSessionEnded() is null)
             {
                 ioService.WriteErrorLine($"Unable to remove video with index Id {indexedVideo.Id}");
-                ioService.PrintException(ex);
+                ioService.WriteException(ex);
             }
 
             // Unpin manifest.
@@ -140,10 +142,10 @@ namespace Etherna.VideoImporter.Core.Services
                 await gatewayService.DeletePinAsync(reference);
                 ioService.WriteSuccessLine($"Resource with reference {reference} unpinned from gateway");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex.FindSessionEnded() is null)
             {
                 ioService.WriteErrorLine($"Unable to unpin resource with reference {reference} from gateway");
-                ioService.PrintException(ex);
+                ioService.WriteException(ex);
             }
         }
     }

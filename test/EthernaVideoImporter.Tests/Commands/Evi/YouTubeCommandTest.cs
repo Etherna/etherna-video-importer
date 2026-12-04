@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Services;
 using Moq;
@@ -21,7 +22,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
-using IIoService = Etherna.CliHelper.Services.IIoService;
 
 namespace Etherna.VideoImporter.Commands.Evi
 {
@@ -36,6 +36,30 @@ namespace Etherna.VideoImporter.Commands.Evi
         private readonly YouTubeVideoProvider videoProvider = EviCommandFactory.BuildYouTubeVideoProvider();
 
         // Tests.
+        [Fact]
+        public async Task RunAsync_AppliesAnOptionAmongTheSources()
+        {
+            // Setup.
+            var command = EviCommandFactory.Create(
+                ioServiceMock.Object, importerMock.Object, youTubeVideoProvider: videoProvider);
+
+            // Action.
+            await command.RunAsync(
+                ["youtube", VideoUrl, "-m", "https://www.youtube.com/@etherna"],
+                TestContext.Current.CancellationToken);
+
+            // Assert.
+            //an option is never taken as a source
+            importerMock.Verify(
+                i => i.RunAsync(
+                    videoProvider,
+                    It.Is<IEnumerable<string>>(uris => uris.SequenceEqual(new[] { VideoUrl, "https://www.youtube.com/@etherna" })),
+                    false, true, false, false, false, false, false,
+                    It.IsAny<CancellationToken>()),
+                Times.Once);
+            importerMock.VerifyNoOtherCalls();
+        }
+
         [Fact]
         public async Task RunAsync_GivesTheCancellationTokenOfTheRunToTheImporter()
         {
@@ -66,7 +90,7 @@ namespace Etherna.VideoImporter.Commands.Evi
                 ioServiceMock.Object, importerMock.Object, youTubeVideoProvider: videoProvider);
 
             // Action.
-            await command.RunAsync(["youtube", "--force", VideoUrl, "https://www.youtube.com/@etherna"]);
+            await command.RunAsync(["youtube", "--force", VideoUrl, "https://www.youtube.com/@etherna"], TestContext.Current.CancellationToken);
 
             // Assert.
             importerMock.Verify(
@@ -76,25 +100,6 @@ namespace Etherna.VideoImporter.Commands.Evi
                     false, false, true, false, false, false, false,
                     It.IsAny<CancellationToken>()),
                 Times.Once);
-            importerMock.VerifyNoOtherCalls();
-        }
-
-        [Theory]
-        [InlineData("--dry")]
-        [InlineData("-m")]
-        public async Task RunAsync_ThrowsWithAnOptionAfterTheFirstSource(string option)
-        {
-            // Setup.
-            var command = EviCommandFactory.Create(
-                ioServiceMock.Object, importerMock.Object, youTubeVideoProvider: videoProvider);
-
-            // Assert.
-            //what follows the first source would be taken as a source: the option would not be applied
-            var exception = await Assert.ThrowsAsync<ArgumentException>(
-                () => command.RunAsync(["youtube", VideoUrl, option]));
-            Assert.Equal(
-                $"evi youtube: '{option}' is not a source uri: the options go before the sources.",
-                exception.Message);
             importerMock.VerifyNoOtherCalls();
         }
     }

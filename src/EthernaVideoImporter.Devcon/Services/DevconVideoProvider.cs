@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Models.Domain.Directories;
@@ -73,7 +74,7 @@ namespace Etherna.VideoImporter.Devcon.Services
                 catch (Exception ex)
                 {
                     ioService.WriteErrorLine($"Error parsing metadata from file \"{jsonFilePath}\"");
-                    ioService.PrintException(ex);
+                    ioService.WriteException(ex);
 
                     continue;
                 }

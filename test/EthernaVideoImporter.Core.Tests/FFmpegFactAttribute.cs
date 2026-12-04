@@ -13,6 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using System;
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace Etherna.VideoImporter.Core
@@ -23,7 +24,10 @@ namespace Etherna.VideoImporter.Core
     [AttributeUsage(AttributeTargets.Method)]
     public sealed class FFmpegFactAttribute : FactAttribute
     {
-        public FFmpegFactAttribute()
+        public FFmpegFactAttribute(
+            [CallerFilePath] string? sourceFilePath = null,
+            [CallerLineNumber] int sourceLineNumber = -1)
+            : base(sourceFilePath, sourceLineNumber)
         {
             if (!FFmpegLocator.IsAvailable)
                 Skip = FFmpegLocator.UnavailableMessage;
