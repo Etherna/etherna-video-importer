@@ -54,7 +54,7 @@ namespace Etherna.VideoImporter.Commands
         public CommandOption RemoveMissingVideosFromSource { get; } = new("-m", "--remove-missing", "Remove indexed videos generated with this tool but missing from source");
         public CommandOption RemoveUnrecognizedVideos { get; } = new(null, "--remove-unrecognized", "Remove indexed videos not generated with this tool");
         public CommandOption DefundRemovedVideosPin { get; } = new("-u", "--unpin", "Try to unpin contents removed from index");
-        public CommandEnumOption<FFmpegBitrateReduction> BitrateReduction { get; } = new(null, "--bitrate-reduction", $"Reduce bitrate from HLS standard. [None, Low, Normal, High, Extreme, Insane]. Default: {FFmpegServiceOptions.DefaultBitrateReduction}", FFmpegServiceOptions.DefaultBitrateReduction);
+        public CommandEnumOption<FFmpegBitrateReduction> BitrateReduction { get; } = new(null, "--bitrate-reduction", $"Reduce bitrate from HLS standard. Default: {FFmpegServiceOptions.DefaultBitrateReduction}", FFmpegServiceOptions.DefaultBitrateReduction);
         public CommandEnumOption<FFmpegH264Preset> FFmpegPreset { get; } = new(null, "--ffmpeg-preset", $"Preset option with ffmpeg (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: {FFmpegServiceOptions.DefaultFFmpegPreset}", FFmpegServiceOptions.DefaultFFmpegPreset);
 
         //gateway

@@ -21,12 +21,12 @@ namespace Etherna.VideoImporter.Core
     internal static class IoServiceMockExtensions
     {
         /// <summary>
-        /// Get the text written on a mocked io service with its Write methods, in the order it was written. A help
-        /// is written in parts, its headers and names in their colors
+        /// Get the data written on a mocked io service, apart from its log, in the order they were written. A help
+        /// is data, written in parts, its headers and names in their colors
         /// </summary>
-        public static string GetWrittenText(this Mock ioServiceMock) =>
+        public static string GetWrittenData(this Mock ioServiceMock) =>
             string.Concat(ioServiceMock.Invocations
-                .Where(i => i.Method.Name == nameof(IIoService.Write))
+                .Where(i => i.Method.Name == nameof(IIoService.WriteData))
                 .Select(i => (string?)i.Arguments[0]));
     }
 }

@@ -128,7 +128,7 @@ namespace Etherna.VideoImporter.Commands.Evi
 
             // Assert.
             //the format follows the argument of the list, before the options
-            var help = ioServiceMock.GetWrittenText();
+            var help = ioServiceMock.GetWrittenData();
             Assert.Contains("Usage:  evi json [OPTIONS] LIST_URI", help);
             Assert.Contains("\"Source\": \"https://www.youtube.com/watch?v=xxxxxxxxxxx\"", help);
             Assert.Contains("Title and Description are mandatory with a video file.", help);

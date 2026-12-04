@@ -22,7 +22,7 @@
 
   <ItemGroup>
     <PackageReference Include="Blurhash.SkiaSharp" Version="2.0.0" />
-    <PackageReference Include="Etherna.CliHelper" Version="0.2.0-alpha.73" />
+    <PackageReference Include="Etherna.CliHelper" Version="0.2.0-alpha.78" />
     <PackageReference Include="Etherna.Sdk.Users.Gateway" Version="0.4.0-alpha.288" />
     <PackageReference Include="Etherna.Sdk.Users.Index" Version="0.4.0-alpha.288" />
     <PackageReference Include="Etherna.YoutubeDownloader.Converter" Version="6.6.4" />

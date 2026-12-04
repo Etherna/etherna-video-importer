@@ -77,7 +77,7 @@ namespace Etherna.VideoImporter.Commands
             await command.RunAsync(args, TestContext.Current.CancellationToken);
 
             // Assert.
-            var help = ioServiceMock.GetWrittenText();
+            var help = ioServiceMock.GetWrittenData();
             Assert.Contains("Usage:  evi [OPTIONS] COMMAND", help);
             Assert.Contains("  json       Import from json video list", help);
             Assert.Contains("  youtube    Import from multiple YouTube links.", help);

@@ -228,11 +228,11 @@ namespace Etherna.VideoImporter.Devcon
         [Theory]
         [InlineData("evid: '--dri' is not a valid option.", "--dri")]
         [InlineData("evid: -k requires 1 args: string.", "-k")]
-        [InlineData("evid: 'one-year' is not a valid int32 for --ttl.", "--ttl", "one-year")]
+        [InlineData("evid: 'one-year' is not valid for --ttl int32.", "--ttl", "one-year")]
         [InlineData("evid: Invalid cookie without-value", "--yt-cookies", "first=1; without-value")]
         [InlineData("evid: Not found the YouTube cookies file /missing/cookies.txt", "--yt-cookies-file", "/missing/cookies.txt")]
-        [InlineData("evid: 'huge' is not a valid ffmpegbitratereduction for --bitrate-reduction.", "--bitrate-reduction", "huge")]
-        [InlineData("evid: 'fastest' is not a valid ffmpegh264preset for --ffmpeg-preset.", "--ffmpeg-preset", "fastest")]
+        [InlineData("evid: 'huge' is not valid for --bitrate-reduction ffmpegbitratereduction.", "--bitrate-reduction", "huge")]
+        [InlineData("evid: 'fastest' is not valid for --ffmpeg-preset ffmpegh264preset.", "--ffmpeg-preset", "fastest")]
         [InlineData("evid: 'not a url' is not an absolute http or https url for --gateway-url.", "--gateway-url", "not a url")]
         public async Task Main_ReturnsAnErrorCodeWhenTheArgsAreNotValid(string expectedError, params string[] args)
         {

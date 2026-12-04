@@ -166,7 +166,7 @@ namespace Etherna.VideoImporter.Devcon.Commands
             await command.RunAsync(args, TestContext.Current.CancellationToken);
 
             // Assert.
-            var help = ioServiceMock.GetWrittenText();
+            var help = ioServiceMock.GetWrittenData();
             Assert.Contains("Usage:  evid [OPTIONS] VIDEO_FOLDER", help);
             Assert.Contains("  VIDEO_FOLDER string ", help);
             Assert.Contains("  -k, --api-key string ", help);

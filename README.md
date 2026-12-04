@@ -53,8 +53,10 @@ Options:
   -m, --remove-missing                              Remove indexed videos generated with this tool but missing from source
       --remove-unrecognized                         Remove indexed videos not generated with this tool
   -u, --unpin                                       Try to unpin contents removed from index
-      --bitrate-reduction ffmpegbitratereduction    Reduce bitrate from HLS standard. [None, Low, Normal, High, Extreme, Insane]. Default: Normal
+      --bitrate-reduction ffmpegbitratereduction    Reduce bitrate from HLS standard. Default: Normal
+                                                    ffmpegbitratereduction: none, low, normal, high, extreme, insane
       --ffmpeg-preset ffmpegh264preset              Preset option with ffmpeg (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: Medium
+                                                    ffmpegh264preset: ultrafast, superfast, veryfast, faster, fast, medium, slow, slower, veryslow, placebo
       --bee-node                                    Use bee node as gateway
       --gateway-url string                          Connect gateway with custom URL
 
@@ -134,8 +136,10 @@ Options of evi:
   -m, --remove-missing                              Remove indexed videos generated with this tool but missing from source
       --remove-unrecognized                         Remove indexed videos not generated with this tool
   -u, --unpin                                       Try to unpin contents removed from index
-      --bitrate-reduction ffmpegbitratereduction    Reduce bitrate from HLS standard. [None, Low, Normal, High, Extreme, Insane]. Default: Normal
+      --bitrate-reduction ffmpegbitratereduction    Reduce bitrate from HLS standard. Default: Normal
+                                                    ffmpegbitratereduction: none, low, normal, high, extreme, insane
       --ffmpeg-preset ffmpegh264preset              Preset option with ffmpeg (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: Medium
+                                                    ffmpegh264preset: ultrafast, superfast, veryfast, faster, fast, medium, slow, slower, veryslow, placebo
       --bee-node                                    Use bee node as gateway
       --gateway-url string                          Connect gateway with custom URL
 
@@ -172,8 +176,10 @@ Options:
   -m, --remove-missing                              Remove indexed videos generated with this tool but missing from source
       --remove-unrecognized                         Remove indexed videos not generated with this tool
   -u, --unpin                                       Try to unpin contents removed from index
-      --bitrate-reduction ffmpegbitratereduction    Reduce bitrate from HLS standard. [None, Low, Normal, High, Extreme, Insane]. Default: Normal
+      --bitrate-reduction ffmpegbitratereduction    Reduce bitrate from HLS standard. Default: Normal
+                                                    ffmpegbitratereduction: none, low, normal, high, extreme, insane
       --ffmpeg-preset ffmpegh264preset              Preset option with ffmpeg (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: Medium
+                                                    ffmpegh264preset: ultrafast, superfast, veryfast, faster, fast, medium, slow, slower, veryslow, placebo
       --bee-node                                    Use bee node as gateway
       --gateway-url string                          Connect gateway with custom URL
 
