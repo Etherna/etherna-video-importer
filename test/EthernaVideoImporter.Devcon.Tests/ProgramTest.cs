@@ -101,7 +101,7 @@ namespace Etherna.VideoImporter.Devcon
         }
 
         [Fact]
-        public void ConfigureServices_RegistersAnIoServiceStampingTheLinesOfTheLog()
+        public void ConfigureServices_RegistersAnIoServiceWritingTheStampedLogOnTheStandardError()
         {
             // Setup.
             var services = new ServiceCollection();
@@ -112,9 +112,11 @@ namespace Etherna.VideoImporter.Devcon
             serviceProvider.GetRequiredService<IIoService>().WriteLine("A line of the log");
 
             // Assert.
+            //the standard output is left to the data of the program, like the help and the results
             Assert.Matches(
                 @"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] A line of the log$",
-                output.ToString().ReplaceLineEndings("\n").TrimEnd('\n'));
+                error.ToString().ReplaceLineEndings("\n").TrimEnd('\n'));
+            Assert.Equal("", output.ToString());
         }
 
         [Fact]
@@ -159,7 +161,7 @@ namespace Etherna.VideoImporter.Devcon
             var exitCode = await RunProgramProcessAsync("--not-an-option");
 
             // Assert.
-            Assert.Equal(1, exitCode);
+            Assert.Equal(2, exitCode); //the run doesn't complete
         }
 
         [Fact]
@@ -215,7 +217,7 @@ namespace Etherna.VideoImporter.Devcon
             var exitCode = await Program.Main(["--ttl", "1"]);
 
             // Assert.
-            Assert.Equal(1, exitCode);
+            Assert.Equal(2, exitCode); //the run doesn't complete
             Assert.Equal(
                 """
                 evid: invalid options:
@@ -241,7 +243,7 @@ namespace Etherna.VideoImporter.Devcon
 
             // Assert.
             //only the message of the mistake is written, on the standard error
-            Assert.Equal(1, exitCode);
+            Assert.Equal(2, exitCode); //the run doesn't complete
             Assert.Equal("", output.ToString());
             Assert.Equal(expectedError, error.ToString().Trim());
         }
@@ -256,7 +258,7 @@ namespace Etherna.VideoImporter.Devcon
             var exitCode = await Program.Main([missingFolderPath, "one-argument-too-many"]);
 
             // Assert.
-            Assert.Equal(1, exitCode);
+            Assert.Equal(2, exitCode); //the run doesn't complete
             Assert.Equal($"evid: Not found Json directory path {missingFolderPath}", error.ToString().Trim());
             Assert.Equal("", output.ToString());
         }

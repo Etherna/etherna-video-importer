@@ -134,8 +134,27 @@ namespace Etherna.VideoImporter
             Assert.Equal(TimeSpan.FromDays(30), uploaderOptions.TtlPostageStamp);
         }
 
+        [Theory]
+        [InlineData("-w", "-", "youtube", VideoUrl)]
+        [InlineData("youtube", VideoUrl, "--write-file", "-")]
+        public void ConfigureServices_TakesADashAsTheStandardOutputOfTheResults(params string[] args)
+        {
+            // Setup.
+            var services = new ServiceCollection();
+
+            // Action.
+            Program.ConfigureServices(services, args);
+
+            // Assert.
+            //a dash alone is an arg, not an option
+            using var serviceProvider = services.BuildServiceProvider();
+            Assert.Equal(
+                JsonResultReporterOptions.StandardOutputPath,
+                GetOptions<JsonResultReporterOptions>(serviceProvider).OutputFilePath);
+        }
+
         [Fact]
-        public void ConfigureServices_RegistersAnIoServiceStampingTheLinesOfTheLog()
+        public void ConfigureServices_RegistersAnIoServiceWritingTheStampedLogOnTheStandardError()
         {
             // Setup.
             var services = new ServiceCollection();
@@ -146,9 +165,11 @@ namespace Etherna.VideoImporter
             serviceProvider.GetRequiredService<IIoService>().WriteLine("A line of the log");
 
             // Assert.
+            //the standard output is left to the data of the program, like the help and the results
             Assert.Matches(
                 @"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] A line of the log$",
-                output.ToString().ReplaceLineEndings("\n").TrimEnd('\n'));
+                error.ToString().ReplaceLineEndings("\n").TrimEnd('\n'));
+            Assert.Equal("", output.ToString());
         }
 
         [Fact]
@@ -221,7 +242,7 @@ namespace Etherna.VideoImporter
             var exitCode = await RunProgramProcessAsync("youtube", "--not-an-option");
 
             // Assert.
-            Assert.Equal(1, exitCode);
+            Assert.Equal(2, exitCode); //the run doesn't complete
         }
 
         [Fact]
@@ -288,7 +309,7 @@ namespace Etherna.VideoImporter
 
             // Assert.
             //a mistyped option is never taken as a source, with the run going on without it
-            Assert.Equal(1, exitCode);
+            Assert.Equal(2, exitCode); //the run doesn't complete
             Assert.Equal(expectedError, error.ToString().Trim());
             Assert.Equal("", output.ToString());
         }
@@ -303,7 +324,7 @@ namespace Etherna.VideoImporter
 
             // Assert.
             //the args are parsed once, also the options given after the command
-            Assert.Equal(1, exitCode);
+            Assert.Equal(2, exitCode); //the run doesn't complete
             Assert.Equal(
                 $"""
                 {expectedCommandPath}: invalid options:
@@ -330,7 +351,7 @@ namespace Etherna.VideoImporter
 
             // Assert.
             //only the message of the mistake is written, on the standard error
-            Assert.Equal(1, exitCode);
+            Assert.Equal(2, exitCode); //the run doesn't complete
             Assert.Equal("", output.ToString());
             Assert.Equal(expectedError, error.ToString().Trim());
         }

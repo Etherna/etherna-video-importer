@@ -70,8 +70,11 @@ namespace Etherna.VideoImporter.Core
         private readonly Mock<IEthernaUserIndexClient> ethernaIndexClientMock = new();
         private readonly Mock<IEthernaSignInService> ethernaSignInServiceMock = new();
         private readonly Hasher hasher = new();
+        private readonly ImportOutcome importOutcome = new();
         private readonly Mock<IIoService> ioServiceMock = new();
         private readonly Mock<IMigrationService> migrationServiceMock = new();
+        private readonly List<string> reportCalls = [];
+        private readonly List<VideoRemovalResult> reportedRemovals = [];
         private readonly List<VideoImportResultBase> reportedResults = [];
         private readonly Mock<IResultReporterService> resultReporterServiceMock = new();
         private readonly TempDirectory tempDirectory = new();
@@ -105,7 +108,23 @@ namespace Etherna.VideoImporter.Core
                 .Setup(r => r.ReportResultAsync(It.IsAny<VideoImportResultBase>()))
                 .Returns((VideoImportResultBase result) =>
                 {
+                    reportCalls.Add(result.SourceMetadata.SourceId);
                     reportedResults.Add(result);
+                    return Task.CompletedTask;
+                });
+            resultReporterServiceMock
+                .Setup(r => r.ReportResultAsync(It.IsAny<VideoRemovalResult>()))
+                .Returns((VideoRemovalResult result) =>
+                {
+                    reportCalls.Add(result.IndexId);
+                    reportedRemovals.Add(result);
+                    return Task.CompletedTask;
+                });
+            resultReporterServiceMock
+                .Setup(r => r.StartReportAsync())
+                .Returns(() =>
+                {
+                    reportCalls.Add("start");
                     return Task.CompletedTask;
                 });
 
@@ -157,11 +176,11 @@ namespace Etherna.VideoImporter.Core
             var sourceListing = SetupSourceVideos(BuildSourceMetadata("source-1"));
             var indexedVideos = SetupIndexedVideos(BuildIndexedVideo("another-source-id"));
             cleanerVideoServiceMock
-                .Setup(c => c.DeleteVideosRemovedFromSourceAsync(sourceListing, indexedVideos, true))
-                .ReturnsAsync(3);
+                .Setup(c => c.DeleteVideosRemovedFromSourceAsync(sourceListing, indexedVideos, true, TestContext.Current.CancellationToken))
+                .Returns(BuildRemovalResults(VideoRemovalReason.Missing, "missing-1", "missing-2"));
             cleanerVideoServiceMock
-                .Setup(c => c.DeleteExogenousVideosAsync(indexedVideos, true))
-                .ReturnsAsync(5);
+                .Setup(c => c.DeleteExogenousVideosAsync(indexedVideos, true, TestContext.Current.CancellationToken))
+                .Returns(BuildRemovalResults(VideoRemovalReason.Unrecognized, "unrecognized-1"));
             var importer = BuildImporter();
 
             // Action.
@@ -173,13 +192,59 @@ namespace Etherna.VideoImporter.Core
 
             // Assert.
             cleanerVideoServiceMock.Verify(
-                c => c.DeleteVideosRemovedFromSourceAsync(sourceListing, indexedVideos, true),
+                c => c.DeleteVideosRemovedFromSourceAsync(sourceListing, indexedVideos, true, TestContext.Current.CancellationToken),
                 Times.Once);
-            cleanerVideoServiceMock.Verify(c => c.DeleteExogenousVideosAsync(indexedVideos, true), Times.Once);
+            cleanerVideoServiceMock.Verify(c => c.DeleteExogenousVideosAsync(indexedVideos, true, TestContext.Current.CancellationToken), Times.Once);
+
+            //each removal is reported when it completes, after the imports
+            Assert.Equal(["start", "source-1", "missing-1", "missing-2", "unrecognized-1"], reportCalls);
+            Assert.False(importOutcome.HasFailedResults);
 
             var summary = GetSummary();
-            Assert.Contains("Total video deleted for missing in source: 3", summary);
-            Assert.Contains("Total video deleted because not from this tool: 5", summary);
+            Assert.Contains("Total video deleted for missing in source: 2", summary);
+            Assert.Contains("Total video deleted because not from this tool: 1", summary);
+        }
+
+        [Fact]
+        public async Task RunAsync_CountsOnlyTheVideosRemovedFromTheIndex()
+        {
+            // Setup.
+            var sourceListing = SetupSourceVideos(BuildSourceMetadata("source-1"));
+            var indexedVideos = SetupIndexedVideos(BuildIndexedVideo("another-source-id"));
+            var failedRemoval = VideoRemovalResult.Failed(
+                VideoRemovalReason.Missing,
+                TestData.BuildIndexedVideo("still-indexed"),
+                new InvalidOperationException("index unavailable"));
+            cleanerVideoServiceMock
+                .Setup(c => c.DeleteVideosRemovedFromSourceAsync(sourceListing, indexedVideos, false, TestContext.Current.CancellationToken))
+                .Returns(new[]
+                {
+                    failedRemoval,
+                    VideoRemovalResult.Removed(VideoRemovalReason.Missing, TestData.BuildIndexedVideo("removed"))
+                }.ToAsyncEnumerable());
+            cleanerVideoServiceMock
+                .Setup(c => c.DeleteExogenousVideosAsync(indexedVideos, false, TestContext.Current.CancellationToken))
+                .Returns(new[]
+                {
+                    VideoRemovalResult.Failed(
+                        VideoRemovalReason.Unrecognized,
+                        TestData.BuildIndexedVideo("still-indexed-too"),
+                        new InvalidOperationException("index unavailable"))
+                }.ToAsyncEnumerable());
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer, removeUnrecognizedVideos: true, removeMissingVideosFromSource: true);
+
+            // Assert.
+            //the failed removals are reported, and fail the results of the run
+            Assert.Same(failedRemoval, reportedRemovals[0]);
+            Assert.Equal(3, reportedRemovals.Count);
+            Assert.True(importOutcome.HasFailedResults);
+
+            var summary = GetSummary();
+            Assert.Contains("Total video deleted for missing in source: 1", summary);
+            Assert.Contains("Total video deleted because not from this tool: 0", summary);
         }
 
         [Fact]
@@ -437,7 +502,7 @@ namespace Etherna.VideoImporter.Core
         }
 
         [Fact]
-        public async Task RunAsync_FlushesTheResultsAndPrintsTheSummary()
+        public async Task RunAsync_ReportsEveryResultAndPrintsTheSummary()
         {
             // Setup.
             var updatedMetadata = BuildSourceMetadata("updated");
@@ -464,8 +529,10 @@ namespace Etherna.VideoImporter.Core
             await RunAsync(importer);
 
             // Assert.
+            //the report starts before the first result, which is reported when its video completes
+            Assert.Equal(["start", "new-1", "new-2", "updated", "skipped", "failing"], reportCalls);
             Assert.Equal(5, reportedResults.Count);
-            resultReporterServiceMock.Verify(r => r.FlushResultOutputAsync(), Times.Once);
+            resultReporterServiceMock.Verify(r => r.StartReportAsync(), Times.Once);
 
             var summary = GetSummary();
             Assert.Contains("Total video processed: 5", summary);
@@ -503,6 +570,11 @@ namespace Etherna.VideoImporter.Core
             var succeededResult = Assert.IsType<VideoImportResultSucceeded>(reportedResults[1]);
             Assert.Equal("working", succeededResult.SourceMetadata.SourceId);
             ioServiceMock.Verify(io => io.WriteErrorLine("Exception importing video failing"), Times.Once);
+
+            //the run completes, with a failed result
+            Assert.True(importOutcome.HasFailedResults);
+            Assert.False(importOutcome.IsReportIncomplete);
+            Assert.False(importOutcome.IsStopped);
         }
 
         [Fact]
@@ -524,6 +596,34 @@ namespace Etherna.VideoImporter.Core
             Assert.Equal("source-2", Assert.Single(reportedResults).SourceMetadata.SourceId);
             ioServiceMock.Verify(io => io.WriteErrorLine("Unable to report etherna import result"), Times.Once);
             Assert.Contains("Total video processed: 2", GetSummary());
+
+            //the results of the run are incomplete
+            Assert.True(importOutcome.IsReportIncomplete);
+            Assert.False(importOutcome.HasFailedResults);
+        }
+
+        [Fact]
+        public async Task RunAsync_GoesOnWhenARemovalResultCanNotBeReported()
+        {
+            // Setup.
+            var sourceListing = SetupSourceVideos(BuildSourceMetadata("source-1"));
+            var indexedVideos = SetupIndexedVideos(BuildIndexedVideo("another-source-id"));
+            cleanerVideoServiceMock
+                .Setup(c => c.DeleteVideosRemovedFromSourceAsync(sourceListing, indexedVideos, false, TestContext.Current.CancellationToken))
+                .Returns(BuildRemovalResults(VideoRemovalReason.Missing, "missing-1", "missing-2"));
+            resultReporterServiceMock
+                .Setup(r => r.ReportResultAsync(It.Is<VideoRemovalResult>(result => result.IndexId == "missing-1")))
+                .ThrowsAsync(new IOException("disk full"));
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer, removeMissingVideosFromSource: true);
+
+            // Assert.
+            Assert.Equal("missing-2", Assert.Single(reportedRemovals).IndexId);
+            ioServiceMock.Verify(io => io.WriteErrorLine("Unable to report etherna removal result"), Times.Once);
+            Assert.Contains("Total video deleted for missing in source: 2", GetSummary());
+            Assert.True(importOutcome.IsReportIncomplete);
         }
 
         [Theory]
@@ -547,6 +647,10 @@ namespace Etherna.VideoImporter.Core
             ioServiceMock.Verify(
                 io => io.WriteLine(It.Is<string>(s => s.Contains("A new release is available: 0.4.1")), false),
                 Times.Once);
+
+            //a run stopping for the new version imports nothing, with the report started, and so emptied
+            Assert.Equal(!ignoreAppUpdates, importOutcome.IsStopped);
+            resultReporterServiceMock.Verify(r => r.StartReportAsync(), Times.Once);
         }
 
         [Fact]
@@ -634,6 +738,9 @@ namespace Etherna.VideoImporter.Core
 
             migrationServiceMock.VerifyNoOtherCalls();
             ethernaIndexClientMock.Verify(c => c.GetAllVideosByOwnerAsync(UserEthAddress, null), Times.Once);
+
+            //a run where everything succeeds records nothing
+            Assert.Equal(ImportOutcome.SuccessExitCode, importOutcome.ExitCode);
         }
 
         [Fact]
@@ -783,6 +890,26 @@ namespace Etherna.VideoImporter.Core
         }
 
         [Fact]
+        public async Task RunAsync_FailsBeforeTheSignInWhenTheReportCanNotStart()
+        {
+            // Setup.
+            //like a file of the results in a folder that doesn't exist
+            SetupSourceVideos(BuildSourceMetadata("source-1"));
+            var exception = new DirectoryNotFoundException("missing folder");
+            resultReporterServiceMock.Setup(r => r.StartReportAsync()).ThrowsAsync(exception);
+            var importer = BuildImporter();
+
+            // Action.
+            var runException = await Record.ExceptionAsync(() => RunAsync(importer));
+
+            // Assert.
+            Assert.Same(exception, runException);
+            ethernaSignInServiceMock.VerifyNoOtherCalls();
+            appVersionServiceMock.Verify(s => s.GetLastVersionAsync(), Times.Never);
+            Assert.Empty(uploadCalls);
+        }
+
+        [Fact]
         public async Task RunAsync_RemovesNothingFromTheIndexWhenCanceled()
         {
             // Setup.
@@ -924,7 +1051,6 @@ namespace Etherna.VideoImporter.Core
                 p => p.BuildVideoFromMetadataAsync(secondMetadata, It.IsAny<ProjectDirectory>()),
                 Times.Never);
             cleanerVideoServiceMock.VerifyNoOtherCalls();
-            resultReporterServiceMock.Verify(r => r.FlushResultOutputAsync(), Times.Once);
             Assert.StartsWith("Import stopped.", GetSummary(), StringComparison.Ordinal);
         }
 
@@ -935,9 +1061,13 @@ namespace Etherna.VideoImporter.Core
             var sourceListing = SetupSourceVideos(BuildSourceMetadata("source-1"));
             var indexedVideos = SetupIndexedVideos(BuildIndexedVideo("another-source-id"));
             var sessionEndedException = new EthernaSessionEndedException("The session is over, sign in again");
+            var failedRemoval = VideoRemovalResult.Failed(
+                VideoRemovalReason.Missing,
+                TestData.BuildIndexedVideo("missing-1"),
+                sessionEndedException);
             cleanerVideoServiceMock
-                .Setup(c => c.DeleteVideosRemovedFromSourceAsync(sourceListing, indexedVideos, false))
-                .ThrowsAsync(sessionEndedException);
+                .Setup(c => c.DeleteVideosRemovedFromSourceAsync(sourceListing, indexedVideos, false, TestContext.Current.CancellationToken))
+                .Returns(ThrowAfterAsync(sessionEndedException, failedRemoval));
             var importer = BuildImporter();
 
             // Action.
@@ -947,11 +1077,15 @@ namespace Etherna.VideoImporter.Core
                 removeMissingVideosFromSource: true));
 
             // Assert.
+            //the removal the session ended is reported, then the run stops
             Assert.Same(sessionEndedException, exception);
+            Assert.Same(failedRemoval, Assert.Single(reportedRemovals));
             cleanerVideoServiceMock.Verify(
-                c => c.DeleteExogenousVideosAsync(It.IsAny<IEnumerable<IndexedVideo>>(), It.IsAny<bool>()),
+                c => c.DeleteExogenousVideosAsync(It.IsAny<IEnumerable<IndexedVideo>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Never);
-            resultReporterServiceMock.Verify(r => r.FlushResultOutputAsync(), Times.Once);
+            ioServiceMock.Verify(
+                io => io.WriteErrorLine("The session is over: the removal stops, sign in again to go on"),
+                Times.Once);
             Assert.StartsWith("Import stopped.", GetSummary(), StringComparison.Ordinal);
         }
 
@@ -1047,6 +1181,7 @@ namespace Etherna.VideoImporter.Core
                 ethernaIndexClientMock.Object,
                 ethernaSignInServiceMock.Object,
                 hasher,
+                importOutcome,
                 ioServiceMock.Object,
                 migrationServiceMock.Object,
                 Microsoft.Extensions.Options.Options.Create(new EthernaVideoImporterOptions
@@ -1073,6 +1208,13 @@ namespace Etherna.VideoImporter.Core
                 "description",
                 ExistingManifestReference,
                 ExistingBatchId);
+
+        private static IAsyncEnumerable<VideoRemovalResult> BuildRemovalResults(
+            VideoRemovalReason reason,
+            params string[] removedIndexIds) =>
+            removedIndexIds
+                .Select(id => VideoRemovalResult.Removed(reason, TestData.BuildIndexedVideo(id)))
+                .ToAsyncEnumerable();
 
         private TestVideoMetadata BuildSourceMetadata(
             string sourceId,
@@ -1123,6 +1265,20 @@ namespace Etherna.VideoImporter.Core
                 unpinRemovedVideos,
                 ignoreAppUpdates,
                 cancellationToken ?? TestContext.Current.CancellationToken);
+
+        /// <summary>
+        /// Give the results, then throw, as the removals do at the end of the session
+        /// </summary>
+        private static async IAsyncEnumerable<VideoRemovalResult> ThrowAfterAsync(
+            Exception exception,
+            params VideoRemovalResult[] results)
+        {
+            foreach (var result in results)
+                yield return result;
+
+            await Task.CompletedTask;
+            throw exception;
+        }
 
         private IndexedVideo[] SetupIndexedVideos(params IndexedVideo[] indexedVideos)
         {

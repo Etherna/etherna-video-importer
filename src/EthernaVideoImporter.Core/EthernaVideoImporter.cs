@@ -47,6 +47,7 @@ namespace Etherna.VideoImporter.Core
         IEthernaUserIndexClient ethernaIndexClient,
         IEthernaSignInService ethernaSignInService,
         Hasher hasher,
+        ImportOutcome importOutcome,
         IIoService ioService,
         IMigrationService migrationService,
         IOptions<EthernaVideoImporterOptions> options,
@@ -76,10 +77,17 @@ namespace Etherna.VideoImporter.Core
 
             // Startup operations.
             PrintStartupHeader();
-            
+
+            //the output of the results is ready before anything can fail: a wrong path fails the run at once
+            await resultReporterService.StartReportAsync();
+
             var newVersionAvailable = await CheckNewAppVersionsAsync();
             if (newVersionAvailable && !ignoreAppUpdates)
+            {
+                //the run stops, importing nothing
+                importOutcome.IsStopped = true;
                 return;
+            }
             
             await SignInUserAsync(cancellationToken);
 
@@ -249,20 +257,16 @@ namespace Etherna.VideoImporter.Core
                 }
                 
                 // Report import result.
+                /*
+                 * Report etherna references even if video is already present on index.
+                 * This handle cases where references are missing for some previous execution error.
+                 */
                 results.Add(importResult);
-                try
-                {
-                    /*
-                     * Report etherna references even if video is already present on index.
-                     * This handle cases where references are missing for some previous execution error.
-                     */
-                    await resultReporterService.ReportResultAsync(importResult);
-                }
-                catch (Exception ex)
-                {
-                    ioService.WriteErrorLine("Unable to report etherna import result");
-                    ioService.WriteException(ex);
-                }
+                if (importResult is VideoImportResultFailed)
+                    importOutcome.HasFailedResults = true;
+                await TryReportResultAsync(
+                    () => resultReporterService.ReportResultAsync(importResult),
+                    "Unable to report etherna import result");
 
                 if (sessionEndedException is not null)
                 {
@@ -278,16 +282,29 @@ namespace Etherna.VideoImporter.Core
             {
                 try
                 {
+                    //only the videos actually removed from the index are counted
                     if (removeMissingVideosFromSource)
-                        importSummaryModelView.TotDeletedRemovedFromSource = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                            sourceListing,
-                            userVideosOnIndex,
-                            unpinRemovedVideos);
+                        await foreach (var removalResult in cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                                           sourceListing,
+                                           userVideosOnIndex,
+                                           unpinRemovedVideos,
+                                           cancellationToken))
+                        {
+                            if (removalResult.IsRemoved)
+                                importSummaryModelView.TotDeletedRemovedFromSource++;
+                            await ReportRemovalResultAsync(removalResult);
+                        }
 
                     if (removeUnrecognizedVideos)
-                        importSummaryModelView.TotDeletedExogenous = await cleanerVideoService.DeleteExogenousVideosAsync(
-                            userVideosOnIndex,
-                            unpinRemovedVideos);
+                        await foreach (var removalResult in cleanerVideoService.DeleteExogenousVideosAsync(
+                                           userVideosOnIndex,
+                                           unpinRemovedVideos,
+                                           cancellationToken))
+                        {
+                            if (removalResult.IsRemoved)
+                                importSummaryModelView.TotDeletedExogenous++;
+                            await ReportRemovalResultAsync(removalResult);
+                        }
                 }
                 catch (Exception ex) when (ex.FindSessionEnded() is { } sessionEnded)
                 {
@@ -296,9 +313,6 @@ namespace Etherna.VideoImporter.Core
                     sessionEndedException = sessionEnded;
                 }
             }
-            
-            // Flush result report.
-            await resultReporterService.FlushResultOutputAsync();
 
             // Print summary.
             ioService.WriteSuccessLine(
@@ -352,6 +366,15 @@ namespace Etherna.VideoImporter.Core
                 throw new InvalidOperationException("Can't fetch source metadata");
         }
         
+        private async Task ReportRemovalResultAsync(VideoRemovalResult removalResult)
+        {
+            if (!removalResult.IsRemoved)
+                importOutcome.HasFailedResults = true;
+            await TryReportResultAsync(
+                () => resultReporterService.ReportResultAsync(removalResult),
+                "Unable to report etherna removal result");
+        }
+
         private void PrintStartupHeader()
         {
             ioService.WriteLine(
@@ -377,6 +400,23 @@ namespace Etherna.VideoImporter.Core
                 ioService.WriteErrorLine("Error during authentication");
                 ioService.WriteException(e);
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// Report a result, going on with the run when it can't: the run completes, with its results incomplete
+        /// </summary>
+        private async Task TryReportResultAsync(Func<Task> reportResult, string errorMessage)
+        {
+            try
+            {
+                await reportResult();
+            }
+            catch (Exception ex)
+            {
+                ioService.WriteErrorLine(errorMessage);
+                ioService.WriteException(ex);
+                importOutcome.IsReportIncomplete = true;
             }
         }
 

@@ -22,6 +22,7 @@ using Etherna.Sdk.Users.Index.Clients;
 using Etherna.SwarmSdk;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Services;
+using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Models.FFmpeg;
 using Etherna.VideoImporter.Core.Options;
 using Etherna.VideoImporter.Core.Services;
@@ -90,6 +91,7 @@ namespace Etherna.VideoImporter.Core
 
         [Theory]
         [InlineData(typeof(IFFmpegService), typeof(FFmpegService))]
+        [InlineData(typeof(ImportOutcome), typeof(ImportOutcome))] //the importer records it, the program reads it
         [InlineData(typeof(IUFileProvider), typeof(UFileProvider))]
         public void AddCoreServices_RegistersTheSingletonServices(Type serviceType, Type implementationType)
         {

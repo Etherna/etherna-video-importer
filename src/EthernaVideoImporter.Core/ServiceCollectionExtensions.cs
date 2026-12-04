@@ -19,6 +19,7 @@ using Etherna.Sdk.Users.Gateway.Services;
 using Etherna.SwarmSdk;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Services;
+using Etherna.VideoImporter.Core.Models.Domain;
 using Etherna.VideoImporter.Core.Options;
 using Etherna.VideoImporter.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -59,6 +60,7 @@ namespace Etherna.VideoImporter.Core
 
             // Add singleton services.
             services.AddSingleton<IFFmpegService, FFmpegService>();
+            services.AddSingleton<ImportOutcome>(); //read by the program, after the run, for its exit code
             services.AddSingleton<IUFileProvider>(sp =>
             {
                 var beeClient = sp.GetRequiredService<ISwarmClient>();

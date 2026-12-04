@@ -22,12 +22,14 @@ using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Models.Domain;
 using Moq;
 using System;
+using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Xunit;
 
 namespace Etherna.VideoImporter.Models.ResultDtos
 {
-    public sealed class VideoImportResultDtoTest : IDisposable
+    public sealed class VideoResultDtoTest : IDisposable
     {
         // Consts.
         private const string VideoId = "dQw4w9WgXcQ";
@@ -48,7 +50,8 @@ namespace Etherna.VideoImporter.Models.ResultDtos
         public void Constructor_ThrowsWithANullResult()
         {
             // Assert.
-            Assert.Throws<ArgumentNullException>(() => new VideoImportResultDto(null!));
+            Assert.Throws<ArgumentNullException>(() => new VideoResultDto((VideoImportResultBase)null!));
+            Assert.Throws<ArgumentNullException>(() => new VideoResultDto((VideoRemovalResult)null!));
         }
 
         [Fact]
@@ -58,7 +61,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             var result = new VideoImportResultFailed(new TestVideoMetadata(Mock.Of<IVideoProvider>(), "my-id"));
 
             // Assert.
-            Assert.Throws<InvalidOperationException>(() => new VideoImportResultDto(result));
+            Assert.Throws<InvalidOperationException>(() => new VideoResultDto(result));
         }
 
         [Fact]
@@ -69,7 +72,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             var result = new VideoImportResultFailed(metadata, new InvalidOperationException("import failed"));
 
             // Action.
-            var resultDto = new VideoImportResultDto(result);
+            var resultDto = new VideoResultDto(result);
 
             // Assert.
             Assert.Equal(result.CompletedDateTime, resultDto.CompletedDateTimeUtc);
@@ -78,8 +81,23 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             Assert.Null(resultDto.IndexId);
             Assert.Null(resultDto.NormalIndexLink);
             Assert.Null(resultDto.NormalPermalink);
-            Assert.False(resultDto.Succeeded);
+            Assert.Equal("failed", resultDto.Outcome);
             Assert.Null(resultDto.SwarmReference);
+        }
+
+        [Fact]
+        public async Task FailedResult_HasTheMessageOfItsException()
+        {
+            // Setup.
+            var metadata = await BuildFetchedYouTubeVideoMetadataAsync();
+
+            // Action.
+            var resultDto = new VideoResultDto(
+                new VideoImportResultFailed(metadata, new InvalidOperationException("import failed")));
+
+            // Assert.
+            Assert.Equal("import failed", resultDto.Error);
+            Assert.Null(resultDto.Removal);
         }
 
         [Fact]
@@ -96,10 +114,12 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             var result = new VideoImportResultFailed(metadata, new InvalidOperationException("Can't fetch source metadata"));
 
             // Action.
-            var resultDto = new VideoImportResultDto(result);
+            var resultDto = new VideoResultDto(result);
 
             // Assert.
-            Assert.False(resultDto.Succeeded);
+            Assert.Equal("failed", resultDto.Outcome);
+            Assert.Equal("Can't fetch source metadata", resultDto.Error);
+            Assert.NotNull(resultDto.SourceMetadata);
             Assert.Null(resultDto.SourceMetadata.Duration);
             Assert.Equal(VideoId, resultDto.SourceMetadata.SourceId);
             Assert.Null(resultDto.SourceMetadata.Title);
@@ -114,14 +134,14 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             var result = VideoImportResultSucceeded.Skipped(metadata, "index-id", TestData.BuildReference(1));
 
             // Action.
-            var resultDto = new VideoImportResultDto(result);
+            var resultDto = new VideoResultDto(result);
 
             // Assert.
             var sourceMetadataDto = Assert.IsType<JsonSourceMetadataDto>(resultDto.SourceMetadata);
             Assert.Null(sourceMetadataDto.Duration);
             Assert.Equal("my-id", sourceMetadataDto.SourceId);
             Assert.Equal("My title", sourceMetadataDto.Title);
-            Assert.True(resultDto.Succeeded);
+            Assert.Equal("skipped", resultDto.Outcome);
         }
 
         [Fact]
@@ -140,7 +160,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>());
 
             // Action.
-            var resultDto = new VideoImportResultDto(new VideoImportResultFailed(metadata));
+            var resultDto = new VideoResultDto(new VideoImportResultFailed(metadata));
 
             // Assert.
             var sourceMetadataDto = Assert.IsType<JsonSourceMetadataDto>(resultDto.SourceMetadata);
@@ -158,7 +178,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             var result = VideoImportResultSucceeded.FullUploaded(metadata, "index-id", reference);
 
             // Action.
-            var resultDto = new VideoImportResultDto(result);
+            var resultDto = new VideoResultDto(result);
 
             // Assert.
             Assert.Equal(result.CompletedDateTime, resultDto.CompletedDateTimeUtc);
@@ -167,8 +187,104 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             Assert.Equal("index-id", resultDto.IndexId);
             Assert.Equal("https://etherna.io/watch/index-id", resultDto.NormalIndexLink);
             Assert.Equal($"https://etherna.io/watch/{reference}", resultDto.NormalPermalink);
-            Assert.True(resultDto.Succeeded);
+            Assert.Null(resultDto.Error);
+            Assert.Null(resultDto.Removal);
             Assert.Equal(reference.ToString(), resultDto.SwarmReference);
+        }
+
+        [Theory]
+        [InlineData("imported")]
+        [InlineData("updated")]
+        [InlineData("skipped")]
+        public async Task SucceededResult_HasTheOutcomeOfTheUpload(string expectedOutcome)
+        {
+            // Setup.
+            //a video uploaded again, forced or with a changed content, is imported in full
+            var metadata = await BuildFetchedYouTubeVideoMetadataAsync();
+            var reference = TestData.BuildReference(1);
+            var result = expectedOutcome switch
+            {
+                "imported" => VideoImportResultSucceeded.FullUploaded(metadata, "index-id", reference),
+                "updated" => VideoImportResultSucceeded.ManifestUpdated(metadata, "index-id", reference),
+                _ => VideoImportResultSucceeded.Skipped(metadata, "index-id", reference)
+            };
+
+            // Action.
+            var resultDto = new VideoResultDto(result);
+
+            // Assert.
+            Assert.Equal(expectedOutcome, resultDto.Outcome);
+        }
+
+        [Theory]
+        [InlineData(VideoRemovalReason.Missing, "missing")]
+        [InlineData(VideoRemovalReason.Unrecognized, "unrecognized")]
+        public void RemovalResult_HasItsOptionAndNoSource(VideoRemovalReason reason, string expectedRemoval)
+        {
+            // Setup.
+            var reference = TestData.BuildReference(1);
+            var result = VideoRemovalResult.Removed(
+                reason,
+                TestData.BuildIndexedVideo("index-id", lastValidManifestReference: reference));
+
+            // Action.
+            var resultDto = new VideoResultDto(result);
+
+            // Assert.
+            Assert.Equal(result.CompletedDateTime, resultDto.CompletedDateTimeUtc);
+            Assert.Null(resultDto.Error);
+            Assert.Equal("index-id", resultDto.IndexId);
+            Assert.Equal("https://etherna.io/watch/index-id", resultDto.NormalIndexLink);
+            Assert.Equal("removed", resultDto.Outcome);
+            Assert.Equal(expectedRemoval, resultDto.Removal);
+            Assert.Null(resultDto.SourceMetadata);
+            Assert.Equal(reference.ToString(), resultDto.SwarmReference); //its last valid manifest
+        }
+
+        [Fact]
+        public void RemovalResult_IsFailedWithTheMessageOfTheIndex()
+        {
+            // Setup.
+            //a video without a valid manifest has no reference
+            var result = VideoRemovalResult.Failed(
+                VideoRemovalReason.Unrecognized,
+                TestData.BuildIndexedVideo("index-id"),
+                new InvalidOperationException("index unavailable"));
+
+            // Action.
+            var resultDto = new VideoResultDto(result);
+
+            // Assert.
+            Assert.Equal("index unavailable", resultDto.Error);
+            Assert.Equal("failed", resultDto.Outcome);
+            Assert.Equal("unrecognized", resultDto.Removal);
+            Assert.Null(resultDto.EmbeddedPermalink);
+            Assert.Null(resultDto.SwarmReference);
+        }
+
+        [Fact]
+        public void Serialize_WritesEveryKeyOnOneLineInTheOrderOfTheReadme()
+        {
+            // Setup.
+            var resultDto = new VideoResultDto(VideoRemovalResult.Removed(
+                VideoRemovalReason.Missing,
+                TestData.BuildIndexedVideo("index-id")));
+
+            // Action.
+            var json = JsonSerializer.Serialize(resultDto);
+
+            // Assert.
+            //the null keys are written too, so every line has the same keys
+            Assert.DoesNotContain('\n', json);
+            using var document = JsonDocument.Parse(json);
+            Assert.Equal(
+                [
+                    "Outcome", "Removal", "CompletedDateTimeUtc", "SourceMetadata", "IndexId", "SwarmReference",
+                    "NormalIndexLink", "EmbeddedIndexLink", "NormalPermalink", "EmbeddedPermalink", "Error"
+                ],
+                document.RootElement.EnumerateObject().Select(p => p.Name));
+            Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("SourceMetadata").ValueKind);
+            Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("Error").ValueKind);
         }
 
         [Fact]
@@ -186,7 +302,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
                 Mock.Of<IVideoProvider>());
 
             // Action.
-            var resultDto = new VideoImportResultDto(new VideoImportResultFailed(metadata));
+            var resultDto = new VideoResultDto(new VideoImportResultFailed(metadata));
 
             // Assert.
             //the video is reported with the id of the list, and with the data that were fetched from YouTube
@@ -204,7 +320,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             var metadata = await BuildFetchedYouTubeVideoMetadataAsync("My playlist");
 
             // Action.
-            var resultDto = new VideoImportResultDto(new VideoImportResultFailed(metadata));
+            var resultDto = new VideoResultDto(new VideoImportResultFailed(metadata));
 
             // Assert.
             var sourceMetadataDto = Assert.IsType<YouTubeSourceMetadataDto>(resultDto.SourceMetadata);

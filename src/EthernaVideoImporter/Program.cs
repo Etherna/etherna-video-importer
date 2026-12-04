@@ -20,6 +20,7 @@ using Etherna.Sdk.Users.Index.Clients;
 using Etherna.SwarmSdk;
 using Etherna.VideoImporter.Commands;
 using Etherna.VideoImporter.Core;
+using Etherna.VideoImporter.Core.Models.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Threading.Tasks;
@@ -29,9 +30,7 @@ namespace Etherna.VideoImporter
     internal sealed class Program
     {
         // Consts.
-        private const int FailureExitCode = 1;
         private const string HttpClientName = "ethernaAuthnHttpClient";
-        private const int SuccessExitCode = 0;
 
         // Methods.
         public static async Task<int> Main(string[] args)
@@ -47,18 +46,21 @@ namespace Etherna.VideoImporter
 
                 // Start evi command.
                 await serviceProvider.GetRequiredService<ICommandManager>().ExecuteAsync(commandLine);
-                return SuccessExitCode;
+
+                //the outcome of the import, recorded by the run: a help leaves it untouched
+                return serviceProvider.GetRequiredService<ImportOutcome>().ExitCode;
             }
             catch (ArgumentException e)
             {
                 //a mistake in the args: its message is meant for the user
                 ioService.WriteErrorLine(e.Message);
-                return FailureExitCode;
+                return ImportOutcome.FailureExitCode;
             }
             catch (Exception e)
             {
+                //the run didn't complete
                 ioService.WriteErrorLine(e.ToString());
-                return FailureExitCode;
+                return ImportOutcome.FailureExitCode;
             }
 #pragma warning restore CA1031
         }
@@ -74,10 +76,11 @@ namespace Etherna.VideoImporter
         /// <exception cref="ArgumentException">The args are not valid. The message is meant for the user</exception>
         internal static ParsedCommandLine ConfigureServices(IServiceCollection services, string[] args)
         {
-            //commands, with the io service writing the log of the import: its lines start with the time stamp,
-            //unless a write refuses it
+            //commands, with the io service writing the log of the import on the standard error, leaving the standard
+            //output to the data, like the help and the results: its lines start with the time stamp, unless a write
+            //refuses it
             var commands = services.AddCliHelper<ConsoleIoService>(
-                    ioServiceOptions: new IoServiceOptions { IsTimeStampAdded = true })
+                    ioServiceOptions: new IoServiceOptions { IsLogOnStandardError = true, IsTimeStampAdded = true })
                 .AddCommand<EviCommand>(subCommands => subCommands
                     .AddCommand<Commands.Evi.JsonCommand>()
                     .AddCommand<Commands.Evi.YouTubeCommand>());
