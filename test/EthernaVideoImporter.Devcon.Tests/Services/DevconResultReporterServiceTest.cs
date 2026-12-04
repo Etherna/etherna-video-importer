@@ -68,13 +68,31 @@ namespace Etherna.VideoImporter.Devcon.Services
         }
 
         [Fact]
-        public async Task FlushResultOutputAsync_WritesNothing()
+        public async Task ReportResultAsync_WritesNothingForARemoval()
+        {
+            // Setup.
+            //the file of a video missing from the archive is gone, a video not of the archive has none
+            var content = WriteFile(
+                $$"""{ "title": "Talk", "sources_youtubeId": "dQw4w9WgXcQ", "sources_swarmHash": "{{OldReference}}" }""");
+
+            // Action.
+            await BuildDevconResultReporterService().ReportResultAsync(VideoRemovalResult.Removed(
+                VideoRemovalReason.Missing,
+                TestData.BuildIndexedVideo("index-id", lastValidManifestReference: OldReference)));
+
+            // Assert.
+            Assert.Equal(content, await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken));
+            Assert.Single(Directory.GetFiles(Path.GetDirectoryName(filePath)!));
+        }
+
+        [Fact]
+        public async Task StartReportAsync_WritesNothing()
         {
             // Setup.
             var content = WriteFile("""{ "title": "Talk", "sources_youtubeId": "dQw4w9WgXcQ", "duration": 1234 }""");
 
             // Action.
-            await BuildDevconResultReporterService().FlushResultOutputAsync();
+            await BuildDevconResultReporterService().StartReportAsync();
 
             // Assert.
             Assert.Equal(content, await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken));

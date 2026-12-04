@@ -41,8 +41,6 @@ namespace Etherna.VideoImporter.Devcon.Services
         }
 
         // Methods.
-        public Task FlushResultOutputAsync() => Task.CompletedTask;
-
         public async Task ReportResultAsync(VideoImportResultBase importResult)
         {
             if (options.IsDryRun)
@@ -106,5 +104,11 @@ namespace Etherna.VideoImporter.Devcon.Services
             jsonString = Encoding.UTF8.GetString(outputStream.ToArray());
             await File.WriteAllTextAsync(filePath, jsonString);
         }
+
+        //a video removed from the index keeps its reference in its file: the file of a missing video is gone
+        public Task ReportResultAsync(VideoRemovalResult removalResult) => Task.CompletedTask;
+
+        //the results are written in the files of the videos, one by one
+        public Task StartReportAsync() => Task.CompletedTask;
     }
 }

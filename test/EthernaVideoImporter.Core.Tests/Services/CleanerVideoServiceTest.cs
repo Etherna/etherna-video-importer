@@ -54,44 +54,31 @@ namespace Etherna.VideoImporter.Core.Services
 
         // Tests.
         [Fact]
-        public async Task DeleteExogenousVideosAsync_CountsOnlyTheVideosRemovedFromTheIndex()
+        public async Task DeleteExogenousVideosAsync_GivesTheResultOfEachVideoRemovedFromTheIndex()
         {
             // Setup.
             IndexedVideo[] indexedVideos =
             [
-                BuildIndexedVideo("removed", clientName: "another-client"),
+                BuildIndexedVideo("removed", clientName: "another-client", manifestReferenceSeed: 1),
                 BuildIndexedVideo("kept", clientName: CommonConsts.ImporterIdentifier),
                 BuildIndexedVideo("removed-too", clientName: "another-client")
             ];
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            var result = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false);
+            var results = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
-            Assert.Equal(2, result);
+            Assert.Equal(["removed", "removed-too"], results.Select(r => r.IndexId));
+            Assert.All(results, r =>
+            {
+                Assert.True(r.IsRemoved);
+                Assert.Null(r.Exception);
+                Assert.Equal(VideoRemovalReason.Unrecognized, r.Reason);
+            });
+            Assert.Equal([TestData.BuildReference(1), null], results.Select(r => r.Reference));
             VerifyRemovedFromIndex("removed", "removed-too");
-        }
-
-        [Fact]
-        public async Task DeleteExogenousVideosAsync_DoesNotCountAVideoTheIndexFailsToRemove()
-        {
-            // Setup.
-            IndexedVideo[] indexedVideos =
-            [
-                BuildIndexedVideo("failing", clientName: "another-client"),
-                BuildIndexedVideo("removed", clientName: "another-client")
-            ];
-            ethernaIndexClientMock
-                .Setup(c => c.OwnerRemoveVideoAsync("failing", It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new HttpRequestException("index unavailable"));
-            var cleanerVideoService = BuildCleanerVideoService();
-
-            // Action.
-            var result = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false);
-
-            // Assert.
-            Assert.Equal(1, result);
         }
 
         [Fact]
@@ -109,7 +96,8 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, true);
+            await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, true, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
             VerifyRemovedFromIndex("failing", "removed");
@@ -132,10 +120,11 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            var result = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false);
+            var results = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
-            Assert.Equal(0, result);
+            Assert.Empty(results);
             VerifyRemovedFromIndex();
         }
 
@@ -154,11 +143,43 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            var result = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false);
+            var results = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
-            Assert.Equal(1, result);
+            var result = Assert.Single(results);
+            Assert.Equal("without-personal-data", result.IndexId);
+            Assert.True(result.IsRemoved);
             VerifyRemovedFromIndex("without-personal-data");
+        }
+
+        [Fact]
+        public async Task DeleteExogenousVideosAsync_ReportsAsFailedAVideoTheIndexFailsToRemove()
+        {
+            // Setup.
+            IndexedVideo[] indexedVideos =
+            [
+                BuildIndexedVideo("failing", clientName: "another-client"),
+                BuildIndexedVideo("removed", clientName: "another-client")
+            ];
+            var exception = new HttpRequestException("index unavailable");
+            ethernaIndexClientMock
+                .Setup(c => c.OwnerRemoveVideoAsync("failing", It.IsAny<CancellationToken>()))
+                .ThrowsAsync(exception);
+            var cleanerVideoService = BuildCleanerVideoService();
+
+            // Action.
+            var results = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
+
+            // Assert.
+            //the video is still on the index
+            Assert.Equal(2, results.Length);
+            Assert.Equal("failing", results[0].IndexId);
+            Assert.False(results[0].IsRemoved);
+            Assert.Same(exception, results[0].Exception);
+            Assert.Equal("removed", results[1].IndexId);
+            Assert.True(results[1].IsRemoved);
         }
 
         [Fact]
@@ -177,24 +198,61 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            var exception = await Record.ExceptionAsync(
-                () => cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false));
+            var (results, exception) = await EnumerateAsync(
+                cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false, TestContext.Current.CancellationToken));
 
             // Assert.
-            //no other video can be removed until a new sign in
+            //no other video can be removed until a new sign in: the video being removed fails, then the removals
+            //stop, with the end of the session left to the run to write
             Assert.Same(sessionEndedException, exception);
+            var result = Assert.Single(results);
+            Assert.Equal("first", result.IndexId);
+            Assert.False(result.IsRemoved);
+            Assert.Same(sessionEndedException, result.Exception);
             VerifyRemovedFromIndex("first");
+            ioServiceMock.Verify(io => io.WriteErrorLine(It.IsAny<string>()), Times.Never);
+            ioServiceMock.Verify(io => io.WriteException(It.IsAny<Exception>()), Times.Never);
         }
 
         [Fact]
-        public async Task DeleteExogenousVideosAsync_ThrowsWithNullVideos()
+        public void DeleteExogenousVideosAsync_ThrowsWithNullVideos()
         {
             // Setup.
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Assert.
-            await Assert.ThrowsAsync<ArgumentNullException>(
-                () => cleanerVideoService.DeleteExogenousVideosAsync(null!, false));
+            //the arguments are verified when the removals are asked, not when they are enumerated
+            Assert.Throws<ArgumentNullException>(
+                () => cleanerVideoService.DeleteExogenousVideosAsync(null!, false, TestContext.Current.CancellationToken));
+        }
+
+        [Fact]
+        public async Task DeleteVideosRemovedFromSourceAsync_GivesTheResultOfEachVideoRemovedFromTheIndex()
+        {
+            // Setup.
+            IndexedVideo[] indexedVideos =
+            [
+                BuildIndexedVideo("first", sourceId: "source-1", manifestReferenceSeed: 1),
+                BuildIndexedVideo("second", sourceId: "source-2")
+            ];
+            var cleanerVideoService = BuildCleanerVideoService();
+
+            // Action.
+            var results = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                    BuildSourceListing(),
+                    indexedVideos,
+                    false, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
+
+            // Assert.
+            Assert.Equal(["first", "second"], results.Select(r => r.IndexId));
+            Assert.All(results, r =>
+            {
+                Assert.True(r.IsRemoved);
+                Assert.Equal(VideoRemovalReason.Missing, r.Reason);
+            });
+            Assert.Equal([TestData.BuildReference(1), null], results.Select(r => r.Reference));
+            VerifyRemovedFromIndex("first", "second");
         }
 
         [Fact]
@@ -210,13 +268,14 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            var result = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                BuildSourceListing(BuildSourceMetadata("source-1")),
-                indexedVideos,
-                false);
+            var results = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                    BuildSourceListing(BuildSourceMetadata("source-1")),
+                    indexedVideos,
+                    false, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
-            Assert.Equal(0, result);
+            Assert.Empty(results);
             VerifyRemovedFromIndex();
         }
 
@@ -237,13 +296,14 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            var result = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                BuildSourceListing(sourceMetadata),
-                indexedVideos,
-                false);
+            var results = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                    BuildSourceListing(sourceMetadata),
+                    indexedVideos,
+                    false, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
-            Assert.Equal(1, result);
+            Assert.Equal("missing", Assert.Single(results).IndexId);
             VerifyRemovedFromIndex("missing");
         }
 
@@ -260,38 +320,17 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            var result = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                BuildSourceListing(
-                    BuildSourceMetadata("source-1"),
-                    BuildSourceMetadata("source-2", "old-source-2")),
-                indexedVideos,
-                false);
+            var results = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                    BuildSourceListing(
+                        BuildSourceMetadata("source-1"),
+                        BuildSourceMetadata("source-2", "old-source-2")),
+                    indexedVideos,
+                    false, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
-            Assert.Equal(1, result);
+            Assert.Equal("missing", Assert.Single(results).IndexId);
             VerifyRemovedFromIndex("missing");
-        }
-
-        [Fact]
-        public async Task DeleteVideosRemovedFromSourceAsync_RemovesEveryVideoWhenTheSourceIsEmpty()
-        {
-            // Setup.
-            IndexedVideo[] indexedVideos =
-            [
-                BuildIndexedVideo("first", sourceId: "source-1"),
-                BuildIndexedVideo("second", sourceId: "source-2")
-            ];
-            var cleanerVideoService = BuildCleanerVideoService();
-
-            // Action.
-            var result = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                BuildSourceListing(),
-                indexedVideos,
-                false);
-
-            // Assert.
-            Assert.Equal(2, result);
-            VerifyRemovedFromIndex("first", "second");
         }
 
         [Fact]
@@ -314,13 +353,14 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            var result = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                sourceListingMock.Object,
-                indexedVideos,
-                false);
+            var results = await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                    sourceListingMock.Object,
+                    indexedVideos,
+                    false, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
-            Assert.Equal(1, result);
+            Assert.Equal("owned", Assert.Single(results).IndexId);
             VerifyRemovedFromIndex("owned");
         }
 
@@ -340,25 +380,28 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            var exception = await Record.ExceptionAsync(
-                () => cleanerVideoService.DeleteVideosRemovedFromSourceAsync(BuildSourceListing(), indexedVideos, false));
+            var (results, exception) = await EnumerateAsync(
+                cleanerVideoService.DeleteVideosRemovedFromSourceAsync(BuildSourceListing(), indexedVideos, false, TestContext.Current.CancellationToken));
 
             // Assert.
             Assert.Same(sessionEndedException, exception);
+            var result = Assert.Single(results);
+            Assert.Equal("first", result.IndexId);
+            Assert.False(result.IsRemoved);
             VerifyRemovedFromIndex("first");
         }
 
         [Fact]
-        public async Task DeleteVideosRemovedFromSourceAsync_ThrowsWithNullArguments()
+        public void DeleteVideosRemovedFromSourceAsync_ThrowsWithNullArguments()
         {
             // Setup.
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Assert.
-            await Assert.ThrowsAsync<ArgumentNullException>(
-                () => cleanerVideoService.DeleteVideosRemovedFromSourceAsync(BuildSourceListing(), null!, false));
-            await Assert.ThrowsAsync<ArgumentNullException>(
-                () => cleanerVideoService.DeleteVideosRemovedFromSourceAsync(null!, [], false));
+            Assert.Throws<ArgumentNullException>(
+                () => cleanerVideoService.DeleteVideosRemovedFromSourceAsync(BuildSourceListing(), null!, false, TestContext.Current.CancellationToken));
+            Assert.Throws<ArgumentNullException>(
+                () => cleanerVideoService.DeleteVideosRemovedFromSourceAsync(null!, [], false, TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -372,11 +415,100 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService(isDryRun: true);
 
             // Action.
-            var result = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false);
+            var results = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
-            Assert.Equal(1, result);
+            //the video is removed for the run, as its log says
+            Assert.True(Assert.Single(results).IsRemoved);
             VerifyRemovedFromIndex();
+        }
+
+        [Fact]
+        public async Task Removal_GivesNoResultForARemovalTheRunCancels()
+        {
+            // Setup.
+            IndexedVideo[] indexedVideos =
+            [
+                BuildIndexedVideo("canceled", clientName: "another-client")
+            ];
+            using var cancellationTokenSource = new CancellationTokenSource();
+            ethernaIndexClientMock
+                .Setup(c => c.OwnerRemoveVideoAsync("canceled", It.IsAny<CancellationToken>()))
+                .Returns(async (string _, CancellationToken cancellationToken) =>
+                {
+                    await cancellationTokenSource.CancelAsync();
+                    cancellationToken.ThrowIfCancellationRequested();
+                });
+            var cleanerVideoService = BuildCleanerVideoService();
+
+            // Action.
+            var (results, exception) = await EnumerateAsync(
+                cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false, cancellationTokenSource.Token));
+
+            // Assert.
+            //the cancellation goes up as it is, not as a failed removal
+            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
+            Assert.Empty(results);
+            ioServiceMock.Verify(io => io.WriteErrorLine(It.IsAny<string>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task Removal_GivesTheCancellationTokenToTheIndexAndTheGateway()
+        {
+            // Setup.
+            IndexedVideo[] indexedVideos =
+            [
+                BuildIndexedVideo("exogenous", clientName: "another-client", manifestReferenceSeed: 1)
+            ];
+            using var cancellationTokenSource = new CancellationTokenSource();
+            var cleanerVideoService = BuildCleanerVideoService();
+
+            // Action.
+            //enumerated with no token of its own: a second one would be linked to the one given to the method
+            var (results, exception) = await EnumerateAsync(
+                cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, true, cancellationTokenSource.Token));
+
+            // Assert.
+            Assert.Null(exception);
+            Assert.Single(results);
+            ethernaIndexClientMock.Verify(
+                c => c.OwnerRemoveVideoAsync("exogenous", cancellationTokenSource.Token),
+                Times.Once);
+            gatewayServiceMock.Verify(
+                g => g.DeletePinAsync(TestData.BuildReference(1), cancellationTokenSource.Token),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task Removal_RemovesNoOtherVideoWhenCanceled()
+        {
+            // Setup.
+            IndexedVideo[] indexedVideos =
+            [
+                BuildIndexedVideo("first", sourceId: "source-1"),
+                BuildIndexedVideo("second", sourceId: "source-2")
+            ];
+            using var cancellationTokenSource = new CancellationTokenSource();
+            ethernaIndexClientMock
+                .Setup(c => c.OwnerRemoveVideoAsync("first", It.IsAny<CancellationToken>()))
+                .Returns(() => cancellationTokenSource.CancelAsync());
+            var cleanerVideoService = BuildCleanerVideoService();
+
+            // Action.
+            //canceled during the first removal, which completes
+            var (results, exception) = await EnumerateAsync(cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                BuildSourceListing(),
+                indexedVideos,
+                false,
+                cancellationTokenSource.Token));
+
+            // Assert.
+            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
+            var result = Assert.Single(results);
+            Assert.Equal("first", result.IndexId);
+            Assert.True(result.IsRemoved);
+            VerifyRemovedFromIndex("first");
         }
 
         [Fact]
@@ -390,7 +522,8 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false);
+            await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, false, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
             VerifyRemovedFromIndex("exogenous");
@@ -408,7 +541,8 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, true);
+            await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, true, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
             VerifyRemovedFromIndex("exogenous");
@@ -416,7 +550,7 @@ namespace Etherna.VideoImporter.Core.Services
         }
 
         [Fact]
-        public async Task Removal_StillCountsAVideoTheGatewayFailsToUnpin()
+        public async Task Removal_IsRemovedAlsoWhenTheGatewayFailsToUnpin()
         {
             // Setup.
             IndexedVideo[] indexedVideos =
@@ -429,10 +563,12 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            var result = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, true);
+            var results = await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, true, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
-            Assert.Equal(1, result);
+            //the video is out of the index, the failed unpin stays in the log
+            Assert.True(Assert.Single(results).IsRemoved);
             ioServiceMock.Verify(
                 io => io.WriteErrorLine(
                     $"Unable to unpin resource with reference {TestData.BuildReference(1)} from gateway"),
@@ -455,11 +591,15 @@ namespace Etherna.VideoImporter.Core.Services
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            var exception = await Record.ExceptionAsync(
-                () => cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, true));
+            var (results, exception) = await EnumerateAsync(
+                cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, true, TestContext.Current.CancellationToken));
 
             // Assert.
+            //the video is out of the index before the session ends
             Assert.Same(sessionEndedException, exception);
+            var result = Assert.Single(results);
+            Assert.Equal("first", result.IndexId);
+            Assert.True(result.IsRemoved);
             VerifyRemovedFromIndex("first");
         }
 
@@ -475,9 +615,10 @@ namespace Etherna.VideoImporter.Core.Services
 
             // Action.
             await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
-                BuildSourceListing(),
-                indexedVideos,
-                true);
+                    BuildSourceListing(),
+                    indexedVideos,
+                    true, TestContext.Current.CancellationToken)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
             VerifyRemovedFromIndex("missing");
@@ -485,6 +626,21 @@ namespace Etherna.VideoImporter.Core.Services
         }
 
         // Helpers.
+        /// <summary>
+        /// Enumerate the results until the enumeration ends, or throws
+        /// </summary>
+        private static async Task<(List<VideoRemovalResult> Results, Exception? Exception)> EnumerateAsync(
+            IAsyncEnumerable<VideoRemovalResult> removalResults)
+        {
+            List<VideoRemovalResult> results = [];
+            var exception = await Record.ExceptionAsync(async () =>
+            {
+                await foreach (var result in removalResults)
+                    results.Add(result);
+            });
+            return (results, exception);
+        }
+
         private CleanerVideoService BuildCleanerVideoService(bool isDryRun = false) =>
             new(
                 ethernaIndexClientMock.Object,

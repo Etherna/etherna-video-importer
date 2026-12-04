@@ -37,7 +37,7 @@ namespace Etherna.VideoImporter.Commands
         public CommandOption<string> CustomFFmpegFolderPath { get; } = new("-f", "--ffmpeg-path", "Path to FFmpeg folder (default: search to <app_dir>/FFmpeg or global install)");
         public CommandOption IgnoreUpdate { get; } = new("-i", "--ignore-update", "Ignore new version of EthernaVideoImporter");
         public CommandOption AutoPurchaseBatches { get; } = new("-a", "--auto-purchase", "Accept automatically purchase of all batches");
-        public CommandOption<string> OutputFilePath { get; } = new("-w", "--write-file", "Write published videos result to a JSON file");
+        public CommandOption<string> OutputFilePath { get; } = new("-w", "--write-file", "Write the result of each video as a JSON line to a file, or to the standard output with '-'");
         public CommandOption IsDryRun { get; } = new(null, "--dry", "Run in dry mode. Any action on swarm gateway or index is performed read-only");
         public CommandOption<string> CustomWorkingDirectory { get; } = new(null, "--working-dir", "Use custom working directory");
 
