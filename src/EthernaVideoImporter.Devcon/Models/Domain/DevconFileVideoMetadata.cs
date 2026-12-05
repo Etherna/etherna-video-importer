@@ -39,8 +39,8 @@ namespace Etherna.VideoImporter.Devcon.Models.Domain
                 throw new ArgumentException("Value cannot be null or whitespace.", nameof(devconFileRelativePath));
             
             // Generate Id and old Ids.
-            SourceId = devconFileRelativePath.Replace('\\', '/'); //use unix-like path
-            SourceOldIds = new[] { devconFileRelativePath.Replace('/', '\\') }; //migrate from windows-like path
+            SourceId = ToSourceId(devconFileRelativePath);
+            SourceOldIds = ToSourceOldIds(devconFileRelativePath);
 
             DevconFilePath = devconFilePath;
             DevconFileRelativePath = devconFileRelativePath;
@@ -53,5 +53,19 @@ namespace Etherna.VideoImporter.Devcon.Models.Domain
         public override string SourceId { get; }
         public override IEnumerable<string> SourceOldIds { get; }
         public SwarmHash? SwarmHash { get; }
+
+        // Static methods.
+        /// <summary>
+        /// The id of the video of a file, from the path of the file relative to the archive. The same file has the
+        /// same ids, whatever the system that listed it, and whether it can be read or not
+        /// </summary>
+        public static string ToSourceId(string devconFileRelativePath) =>
+            devconFileRelativePath.Replace('\\', '/'); //use unix-like path
+
+        /// <summary>
+        /// The old ids of the video of a file, from the path of the file relative to the archive
+        /// </summary>
+        public static IEnumerable<string> ToSourceOldIds(string devconFileRelativePath) =>
+            [devconFileRelativePath.Replace('/', '\\')]; //migrate from windows-like path
     }
 }

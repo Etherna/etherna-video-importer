@@ -55,45 +55,48 @@ namespace Etherna.VideoImporter.Devcon.Services
 
             ioService.WriteLine($"Found {jsonFilesPaths.Length} videos");
 
-            var videosMetadata = new List<(DevconFileDto jsonDto, string jsonPath, string jsonRelativePath)>();
+            var videosMetadata = new List<VideoMetadataBase>();
             foreach (var (jsonFilePath, i) in jsonFilesPaths.Select((f, i) => (f, i)))
             {
                 var jsonFileRelativePath = Path.GetRelativePath(devconSourceFolderPath, jsonFilePath);
 
                 ioService.WriteLine($"File #{i + 1} of {jsonFilesPaths.Length}: {jsonFileRelativePath}");
 
-                DevconFileDto videoDataInfoDto;
                 try
                 {
                     var content = await File.ReadAllTextAsync(jsonFilePath);
-                    videoDataInfoDto = JsonSerializer.Deserialize<DevconFileDto>(content) ??
-                                       throw new InvalidDataException("Invalid Json metadata");
+                    var videoDataInfoDto = JsonSerializer.Deserialize<DevconFileDto>(content) ??
+                                           throw new InvalidDataException("Invalid Json metadata");
 
                     ioService.WriteLine($"\tParsed video with title: {videoDataInfoDto.Title}");
+
+                    //a talk without a YouTube video is not a video of the source
+                    if (string.IsNullOrEmpty(videoDataInfoDto.YoutubeId))
+                        continue;
+
+                    videosMetadata.Add(new DevconFileVideoMetadata(
+                        videoDataInfoDto.Title,
+                        videoDataInfoDto.Description,
+                        jsonFilePath,
+                        jsonFileRelativePath,
+                        youtubeDownloader,
+                        videoDataInfoDto.YoutubeId,
+                        string.IsNullOrWhiteSpace(videoDataInfoDto.SwarmHash) ?
+                            (SwarmHash?)null :
+                            new SwarmHash(videoDataInfoDto.SwarmHash),
+                        this));
                 }
                 catch (Exception ex)
                 {
                     ioService.WriteErrorLine($"Error parsing metadata from file \"{jsonFilePath}\"");
                     ioService.WriteException(ex);
 
-                    continue;
+                    //the file is still in the archive: its video stays in the source, and fails its import
+                    videosMetadata.Add(new DevconUnreadableFileVideoMetadata(jsonFileRelativePath, ex, this));
                 }
-                
-                videosMetadata.Add((videoDataInfoDto, jsonFilePath, jsonFileRelativePath));
             }
 
-            return new SourceListing(this, videosMetadata.Where(p => !string.IsNullOrEmpty(p.jsonDto.YoutubeId))
-                .Select(p => new DevconFileVideoMetadata(
-                    p.jsonDto.Title,
-                    p.jsonDto.Description,
-                    p.jsonPath,
-                    p.jsonRelativePath,
-                    youtubeDownloader,
-                    p.jsonDto.YoutubeId,
-                    string.IsNullOrWhiteSpace(p.jsonDto.SwarmHash) ?
-                        (SwarmHash?)null :
-                        new SwarmHash(p.jsonDto.SwarmHash),
-                    this)));
+            return new SourceListing(this, videosMetadata);
         }
     }
 }
