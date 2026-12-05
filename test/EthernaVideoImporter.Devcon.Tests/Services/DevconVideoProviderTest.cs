@@ -88,11 +88,13 @@ namespace Etherna.VideoImporter.Devcon.Services
                 () => devconVideoProvider.BuildVideoFromMetadataAsync(metadata, workingDirectory.NewProjectDirectory()));
         }
 
-        [Fact]
-        public async Task GetVideosMetadataAsync_KeepsInTheSourceTheFilesThatFailToParse()
+        [Theory]
+        [InlineData("""{ "title": "Broken", <<<<<<< HEAD""")]
+        [InlineData("""{ "title": "Broken", "description": "Description", "sources_youtubeId": "dQw4w9WgXcQ", "sources_swarmHash": "not-a-hash" }""")]
+        public async Task GetVideosMetadataAsync_KeepsInTheSourceTheFilesThatFailToParse(string brokenFileContent)
         {
             // Setup.
-            WriteFile("broken.json", "{ \"title\": \"Broken\", <<<<<<< HEAD");
+            WriteFile("broken.json", brokenFileContent);
             WriteFile("working.json", BuildFileContent("Working", "dQw4w9WgXcQ"));
 
             // Action.
