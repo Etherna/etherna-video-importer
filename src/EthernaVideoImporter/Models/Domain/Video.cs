@@ -55,6 +55,11 @@ namespace Etherna.VideoImporter.Models.Domain
         public string? EthernaIndexId { get; set; }
         public SwarmReference? EthernaPermalinkReference { get; set; }
         /// <summary>
+        /// The date the video was created the first time, when a manifest is already published for it:
+        /// the creation date of that manifest, which the new one keeps
+        /// </summary>
+        public DateTimeOffset? FirstCreatedAt { get; set; }
+        /// <summary>
         /// The source video id in the personal data of the video already on the index, when the video is on it
         /// </summary>
         public string? IndexedSourceVideoId { get; set; }
