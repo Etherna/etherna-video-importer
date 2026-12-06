@@ -6,9 +6,8 @@ Tool to import videos on Etherna from different sources.
 ## Instructions
 Download and extract binaries from [release page](https://github.com/Etherna/etherna-video-importer/releases).
 
-Currently, exists two versions:
-* `EthernaVideoImporter` for a generic use
-* `EthernaVideoImporter.Devcon` to import specifically Devcon Archive's videos
+The videos of the Devcon Archive, imported before by `evid`, are imported by `devcon-import.sh` in this repository,
+a script over `evi json`.
 
 Etherna Video Importer requires at least [.NET 8 Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) and [ASP.NET Core 8 Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) installed on local machine to run, or it needs the `selfcontained` version of package, that already contains framework dependencies.
 
@@ -150,51 +149,8 @@ Option requirements:
 Run 'evi json -h' or 'evi json --help' to print help.
 ```
 
-**EthernaVideoImporter.Devcon's help**
-```
-evid
-Tool to import videos on Etherna from Devcon archive
-
-Usage:  evid [OPTIONS] VIDEO_FOLDER
-
-Arguments:
-  VIDEO_FOLDER string    Path to the folder of the Devcon archive, with the json files of its videos
-
-Options:
-  -k, --api-key string                              Api Key (optional)
-  -f, --ffmpeg-path string                          Path to FFmpeg folder (default: search to <app_dir>/FFmpeg or global install)
-  -i, --ignore-update                               Ignore new version of EthernaVideoImporter
-  -a, --auto-purchase                               Accept automatically purchase of all batches
-      --dry                                         Run in dry mode. Any action on swarm gateway or index is performed read-only
-      --yt-cookies string                           List of cookies to use with YouTube requests, divided by ';'
-      --yt-cookies-file string                      File path with list of cookies to use with YouTube requests, divided by ';'
-      --working-dir string                          Use custom working directory
-  -t, --ttl int32                                   TTL (days) Postage Stamp (default: 365 days)
-  -o, --offer                                       Offer video downloads to everyone
-      --pin                                         Pin videos
-      --force                                       Force upload video if they already have been uploaded
-  -m, --remove-missing                              Remove indexed videos generated with this tool but missing from source
-      --remove-unrecognized                         Remove indexed videos not generated with this tool
-  -u, --unpin                                       Try to unpin contents removed from index
-      --bitrate-reduction ffmpegbitratereduction    Reduce bitrate from HLS standard. Default: Normal
-                                                    ffmpegbitratereduction: none, low, normal, high, extreme, insane
-      --ffmpeg-preset ffmpegh264preset              Preset option with ffmpeg (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: Medium
-                                                    ffmpegh264preset: ultrafast, superfast, veryfast, faster, fast, medium, slow, slower, veryslow, placebo
-      --bee-node                                    Use bee node as gateway
-      --gateway-url string                          Connect gateway with custom URL
-
-Option requirements:
-  --yt-cookies, --yt-cookies-file are mutual exclusive.
-  --ttl has min value 2.
-
-Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.
-You can find source code at: https://github.com/Etherna/etherna-video-importer
-
-Run 'evid -h' or 'evid --help' to print help.
-```
-
 ### Log, results and exit codes
-`evi` and `evid` write their log on the standard error, and leave the standard output to the data: the help,
+`evi` writes its log on the standard error, and leaves the standard output to the data: the help,
 and the results of `evi -w -`. The log of a run is kept in a file with `2>`:
 
 ```
@@ -229,8 +185,6 @@ Every line has the same keys, in the same order, null when they don't apply:
   failing before its metadata are read has neither. It is null for a removal.
 * `IndexId`, `SwarmReference` and the links are the video on Etherna, also for a skipped video. For a removed
   video, `SwarmReference` is its last valid manifest.
-
-`evid` writes the Swarm reference of each imported video in its file of the Devcon archive.
 
 The exit code tells a script whether it can rely on the results:
 

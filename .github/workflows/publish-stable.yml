@@ -140,23 +140,8 @@ jobs:
             tar czvf "${release_name}.tar.gz" "$release_name"
           fi
 
-      - name: Build EthernaVideoImporter.Devcon project
-        shell: bash
-        run: |
-          tag=$(git describe --tags --abbrev=0)
-          release_name="devcon-archive-video-importer-$tag-${{ matrix.kind }}"
-          # Build everything
-          dotnet publish src/EthernaVideoImporter.Devcon/EthernaVideoImporter.Devcon.csproj --runtime "${{ matrix.target }}" "${{ matrix.frameworktype }}" -c Release -o "$release_name"
-          # Pack files
-          if [ "${{ matrix.kind }}" == windows* ]; then
-            7z a -tzip "${release_name}.zip" "./${release_name}/*"
-          else
-            tar czvf "${release_name}.tar.gz" "$release_name"
-          fi
-
       - name: Publish
         uses: softprops/action-gh-release@v3
         with:
           files: |
             etherna-video-importer-*
-            devcon-archive-video-importer-*
