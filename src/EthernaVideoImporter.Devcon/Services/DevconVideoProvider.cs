@@ -98,5 +98,7 @@ namespace Etherna.VideoImporter.Devcon.Services
 
             return new SourceListing(this, videosMetadata);
         }
+
+        public bool HasSourceName(string sourceProviderName) => sourceProviderName == SourceName;
     }
 }

@@ -35,5 +35,11 @@ namespace Etherna.VideoImporter.Core.Services
         Task<SourceListing> GetVideosMetadataAsync(
             IEnumerable<string> sourceUris,
             WorkingDirectory workingDirectory);
+
+        /// <summary>
+        /// True when a published video with this source name is of the provider, to be recognized and owned by its
+        /// sources. A source name is needed only to tell apart the providers with a logic of their own
+        /// </summary>
+        bool HasSourceName(string sourceProviderName);
     }
 }

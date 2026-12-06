@@ -130,6 +130,9 @@ namespace Etherna.VideoImporter.Core
 
             videoProviderMock.SetupGet(p => p.SourceName).Returns(SourceName);
             videoProviderMock
+                .Setup(p => p.HasSourceName(It.IsAny<string>()))
+                .Returns((string sourceProviderName) => sourceProviderName == SourceName);
+            videoProviderMock
                 .Setup(p => p.BuildVideoFromMetadataAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()))
                 .Returns(async (VideoMetadataBase metadata, ProjectDirectory _) => await BuildVideoAsync(metadata));
 

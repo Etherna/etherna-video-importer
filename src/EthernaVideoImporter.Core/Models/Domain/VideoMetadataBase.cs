@@ -78,14 +78,14 @@ namespace Etherna.VideoImporter.Core.Models.Domain
 
         /// <summary>
         /// True when the personal data are of a manifest of this source video. By default they are when they have
-        /// the name of its provider, and the hash of one of its ids
+        /// a source name of its provider, and the hash of one of its ids
         /// </summary>
         public virtual bool IsSourceOf(VideoManifestPersonalData personalData, Hasher hasher)
         {
             ArgumentNullException.ThrowIfNull(hasher);
             ArgumentNullException.ThrowIfNull(personalData);
 
-            return personalData.SourceProviderName == SourceName &&
+            return videoProvider.HasSourceName(personalData.SourceProviderName) &&
                    AllSourceIds.Any(id => hasher.ComputeHash(id).ToHex() == personalData.SourceVideoId);
         }
 

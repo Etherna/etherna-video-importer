@@ -34,6 +34,9 @@ namespace Etherna.VideoImporter.Core.Models.Domain
         public VideoMetadataBaseTest()
         {
             videoProviderMock.SetupGet(p => p.SourceName).Returns("test-source");
+            videoProviderMock
+                .Setup(p => p.HasSourceName(It.IsAny<string>()))
+                .Returns((string sourceProviderName) => sourceProviderName == "test-source");
         }
 
         // Tests.
