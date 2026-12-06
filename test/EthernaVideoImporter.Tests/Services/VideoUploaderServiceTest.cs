@@ -222,6 +222,7 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var video = await BuildHlsVideoAsync(withSubtitles: true);
             var videoUploaderService = BuildVideoUploaderService();
+            var startDateTime = GetCurrentManifestDateTime();
 
             // Action.
             await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
@@ -232,6 +233,10 @@ namespace Etherna.VideoImporter.Services
                 new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
             var manifest = publishedManifest.Manifest;
             Assert.NotNull(manifest);
+
+            //a new video is created now, and never updated
+            Assert.InRange(manifest.CreatedAt, startDateTime, GetCurrentManifestDateTime());
+            Assert.Null(manifest.UpdatedAt);
 
             Assert.Equal(video.AspectRatio, manifest.AspectRatio);
             Assert.Equal("My description", manifest.Description);
@@ -363,6 +368,33 @@ namespace Etherna.VideoImporter.Services
             gatewayServiceMock.Verify(
                 g => g.FundResourceDownloadAsync(manifestReference, It.IsAny<CancellationToken>()),
                 fundDownload ? Times.Once : Times.Never);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_KeepsTheFirstCreationDateOfTheVideo()
+        {
+            // Setup.
+            var firstCreatedAt = new DateTimeOffset(2023, 6, 15, 10, 30, 0, TimeSpan.Zero);
+            var video = await BuildHlsVideoAsync();
+            video.EthernaIndexId = "existing-index-id";
+            video.FirstCreatedAt = firstCreatedAt;
+            var videoUploaderService = BuildVideoUploaderService();
+            var startDateTime = GetCurrentManifestDateTime();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            //the new manifest is an update: created when the video was the first time, and updated now
+            var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                video.EthernaPermalinkReference!.Value,
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+            var manifest = publishedManifest.Manifest;
+            Assert.NotNull(manifest);
+
+            Assert.Equal(firstCreatedAt, manifest.CreatedAt);
+            Assert.NotNull(manifest.UpdatedAt);
+            Assert.InRange(manifest.UpdatedAt.Value, startDateTime, GetCurrentManifestDateTime());
         }
 
         [Fact]
@@ -775,6 +807,12 @@ namespace Etherna.VideoImporter.Services
             foreach (var subtitle in video.SubtitleFiles)
                 yield return subtitle;
         }
+
+        /// <summary>
+        /// Get the current date as a manifest writes it, with the precision of the second
+        /// </summary>
+        private static DateTimeOffset GetCurrentManifestDateTime() =>
+            DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
         private async Task VerifyAllChunksUploadedAsync()
         {

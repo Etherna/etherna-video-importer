@@ -47,6 +47,7 @@ namespace Etherna.VideoImporter
         // Consts.
         private static readonly PostageBatchId ExistingBatchId = PostageBatchId.FromString(new string('e', 64));
         private const string ExistingIndexId = "existing-index-id";
+        private static readonly DateTimeOffset ExistingManifestCreatedAt = new(2023, 6, 15, 10, 30, 0, TimeSpan.Zero);
         private static readonly SwarmReference ExistingManifestReference = TestData.BuildReference(1);
         private const string NewIndexId = "new-index-id";
         private const string SourceName = "test-source";
@@ -692,16 +693,19 @@ namespace Etherna.VideoImporter
             migrationServiceMock
                 .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
                 .Returns(requiredOperation);
+            SetupPublishedManifest();
             var importer = BuildImporter();
 
             // Action.
             await RunAsync(importer, forceVideoUpload: forceVideoUpload);
 
             // Assert.
-            //the new manifest starts from the source video id of the indexed one
+            //the new manifest starts from the source video id of the indexed one,
+            //and keeps the creation date of the published manifest
             var uploadCall = Assert.Single(uploadCalls);
             Assert.Null(uploadCall.BatchId);
             Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
+            Assert.Equal(ExistingManifestCreatedAt, uploadCall.Video.FirstCreatedAt);
             Assert.Equal(indexedVideo.PersonalData!.SourceVideoId, uploadCall.Video.IndexedSourceVideoId);
 
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
@@ -785,9 +789,11 @@ namespace Etherna.VideoImporter
             await RunAsync(importer);
 
             // Assert.
+            //the creation date is lost with the manifest: the index is not its source
             var uploadCall = Assert.Single(uploadCalls);
             Assert.Null(uploadCall.BatchId);
             Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
+            Assert.Null(uploadCall.Video.FirstCreatedAt);
 
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.True(result.IsContentUploaded);
@@ -983,7 +989,9 @@ namespace Etherna.VideoImporter
             await RunAsync(importer);
 
             // Assert.
+            //the published manifest stays, and is not read
             Assert.Empty(uploadCalls);
+            videoManifestServiceMock.VerifyNoOtherCalls();
             videoProviderMock.Verify(
                 p => p.BuildVideoFromMetadataAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()),
                 Times.Never);
@@ -1112,13 +1120,15 @@ namespace Etherna.VideoImporter
             await RunAsync(importer, fundDownload: true, fundPinning: true);
 
             // Assert.
-            //the files already on swarm are reused, with the postage batch of the indexed video
+            //the files already on swarm are reused, with the postage batch of the indexed video,
+            //and the new manifest keeps the creation date of the one it updates
             var uploadCall = Assert.Single(uploadCalls);
             Assert.Equal(ExistingBatchId, uploadCall.BatchId);
             Assert.True(uploadCall.FundDownload);
             Assert.True(uploadCall.FundPinning);
             Assert.Equal(UserEthAddress, uploadCall.OwnerEthAddress);
             Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
+            Assert.Equal(ExistingManifestCreatedAt, uploadCall.Video.FirstCreatedAt);
             Assert.Equal(indexedVideo.PersonalData!.SourceVideoId, uploadCall.Video.IndexedSourceVideoId);
             Assert.Same(sourceMetadata, uploadCall.Video.Metadata);
             Assert.Equal([thumbnail], uploadCall.Video.ThumbnailFiles);
@@ -1307,23 +1317,10 @@ namespace Etherna.VideoImporter
                 Path.Combine(directoryPath, "video"),
                 [(720, 1280)]);
 
-            var manifest = new VideoManifest(
+            var manifest = SetupPublishedManifest(new VideoManifestImage(
                 16f / 9,
-                new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
-                "description",
-                TimeSpan.FromSeconds(10),
-                "title",
-                TestData.OwnerAddress,
-                null,
-                [],
-                new VideoManifestImage(
-                    16f / 9,
-                    thumbnail.Blurhash,
-                    [new VideoManifestImageSource("thumb.jpg", ImageType.Jpeg, 64, TestData.BuildReference(10))]),
-                []);
-            videoManifestServiceMock
-                .Setup(s => s.GetPublishedVideoManifestAsync(ExistingManifestReference, It.IsAny<IReadOnlyChunkStore>()))
-                .ReturnsAsync(new PublishedVideoManifest(ExistingManifestReference, manifest, []));
+                thumbnail.Blurhash,
+                [new VideoManifestImageSource("thumb.jpg", ImageType.Jpeg, 64, TestData.BuildReference(10))]));
             migrationServiceMock
                 .Setup(m => m.DownloadThumbnailFile(ExistingManifestReference, It.IsAny<SwarmUri>()))
                 .ReturnsAsync(thumbnail);
@@ -1332,6 +1329,28 @@ namespace Etherna.VideoImporter
                 .ReturnsAsync(videoEncoding);
 
             return (thumbnail, videoEncoding);
+        }
+
+        /// <summary>
+        /// Publish the manifest of the indexed video, created on a date that is not the one the index gives it
+        /// </summary>
+        private VideoManifest SetupPublishedManifest(VideoManifestImage? thumbnail = null)
+        {
+            var manifest = new VideoManifest(
+                16f / 9,
+                ExistingManifestCreatedAt,
+                "description",
+                TimeSpan.FromSeconds(10),
+                "title",
+                TestData.OwnerAddress,
+                null,
+                [],
+                thumbnail,
+                []);
+            videoManifestServiceMock
+                .Setup(s => s.GetPublishedVideoManifestAsync(ExistingManifestReference, It.IsAny<IReadOnlyChunkStore>()))
+                .ReturnsAsync(new PublishedVideoManifest(ExistingManifestReference, manifest, []));
+            return manifest;
         }
 
         private SourceListing SetupSourceVideos(params VideoMetadataBase[] sourceVideosMetadata)

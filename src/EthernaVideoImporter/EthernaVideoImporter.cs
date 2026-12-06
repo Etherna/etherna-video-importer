@@ -159,6 +159,22 @@ namespace Etherna.VideoImporter
                         await FetchSourceMetadataAsync(sourceMetadata);
 
                     ioService.WriteLine($"Title: {sourceMetadata.Title}", false);
+
+                    // Read the manifest published for the video, when a new one replaces it.
+                    // The new manifest starts from it: the index is not the source of what a manifest says.
+                    //a manifest that can't be read is replaced as a whole, but not when the session is over
+                    PublishedVideoManifest? lastValidManifest = null;
+                    if (alreadyIndexedVideo?.LastValidManifestReference is not null &&
+                        requiredOperation != OperationType.Skip)
+                    {
+                        try
+                        {
+                            lastValidManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                                alreadyIndexedVideo.LastValidManifestReference.Value,
+                                chunkStore);
+                        }
+                        catch (Exception e) when (e.FindSessionEnded() is null) { }
+                    }
                     
                     // Try to minimize operations as much as possible.
                     if (alreadyIndexedVideo is not null && !forceVideoUpload)
@@ -181,6 +197,7 @@ namespace Etherna.VideoImporter
 
                                 var updatedPermalinkHash = await TryMigrateManifestAsync(
                                     alreadyIndexedVideo,
+                                    lastValidManifest,
                                     sourceMetadata,
                                     userEthAddress,
                                     fundDownload,
@@ -212,6 +229,7 @@ namespace Etherna.VideoImporter
                             sourceMetadata,
                             projectDirectory);
                         video.EthernaIndexId = alreadyIndexedVideo?.Id;
+                        video.FirstCreatedAt = lastValidManifest?.Manifest?.CreatedAt;
                         video.IndexedSourceVideoId = alreadyIndexedVideo?.PersonalData?.SourceVideoId;
 
                         // Upload video and all related data.
@@ -422,26 +440,15 @@ namespace Etherna.VideoImporter
 
         private async Task<SwarmReference?> TryMigrateManifestAsync(
             IndexedVideo alreadyIndexedVideo,
+            PublishedVideoManifest? lastValidManifest,
             VideoMetadataBase sourceMetadata,
             string userEthAddress,
             bool fundDownload,
             bool fundPinning,
             ProjectDirectory projectDirectory)
         {
-            if (!alreadyIndexedVideo.LastValidManifestReference.HasValue)
-                return null;
-            
-            // Try to get last valid manifest.
-            //a manifest that can't be read falls back on the full import, but not when the session is over
-            PublishedVideoManifest lastValidManifest;
-            try
-            {
-                lastValidManifest = await videoManifestService.GetPublishedVideoManifestAsync(
-                    alreadyIndexedVideo.LastValidManifestReference.Value,
-                    chunkStore).ConfigureAwait(false);
-            }
-            catch (Exception e) when (e.FindSessionEnded() is null) { return null; }
-            if (lastValidManifest.Manifest is null)
+            //a manifest that can't be read falls back on the full import
+            if (lastValidManifest?.Manifest is null)
                 return null;
             
             // Get file references.
@@ -467,6 +474,7 @@ namespace Etherna.VideoImporter
                     videoEncoding)
                 {
                     EthernaIndexId = alreadyIndexedVideo.Id,
+                    FirstCreatedAt = lastValidManifest.Manifest.CreatedAt,
                     IndexedSourceVideoId = alreadyIndexedVideo.PersonalData?.SourceVideoId
                 };
             }

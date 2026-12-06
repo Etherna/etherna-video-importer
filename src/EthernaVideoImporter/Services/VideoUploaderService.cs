@@ -216,9 +216,11 @@ namespace Etherna.VideoImporter.Services
                     s.SwarmReference ?? throw new InvalidOperationException("Swarm hash can't be null here")));
             
             //video manifest
+            //a manifest updating a published one keeps the first creation date of the video
+            var manifestDateTime = DateTimeOffset.Now;
             var videoManifest = new VideoManifest(
                 video.AspectRatio,
-                DateTimeOffset.Now,
+                video.FirstCreatedAt ?? manifestDateTime,
                 video.Metadata.Description,
                 video.Metadata.Duration,
                 video.Metadata.Title,
@@ -226,7 +228,8 @@ namespace Etherna.VideoImporter.Services
                 personalData.Serialize(),
                 manifestVideoSources,
                 manifestThumbnail,
-                manifestSubtitleSources);
+                manifestSubtitleSources,
+                video.FirstCreatedAt is null ? null : manifestDateTime);
 
             var videoManifestReference = await videoManifestService.CreateVideoManifestChunksAsync(
                 videoManifest,
