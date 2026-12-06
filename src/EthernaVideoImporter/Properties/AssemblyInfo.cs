@@ -16,4 +16,5 @@ using System;
 using System.Runtime.CompilerServices;
 
 [assembly: CLSCompliant(false)]
+[assembly: InternalsVisibleTo("DynamicProxyGenAssembly2")] //Moq mocks the internal interfaces
 [assembly: InternalsVisibleTo("EthernaVideoImporter.Tests")]

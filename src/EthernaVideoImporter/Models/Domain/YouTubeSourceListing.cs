@@ -13,8 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.Sdk.Tools.Video.Models;
-using Etherna.VideoImporter.Core.Models.Domain;
-using Etherna.VideoImporter.Core.Services;
+using Etherna.VideoImporter.Services;
 using System.Collections.Generic;
 
 namespace Etherna.VideoImporter.Models.Domain

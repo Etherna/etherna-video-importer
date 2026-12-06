@@ -14,9 +14,8 @@
 
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.SwarmSdk.Hashing;
-using Etherna.VideoImporter.Core.Models.Domain;
-using Etherna.VideoImporter.Core.Services;
-using Etherna.VideoImporter.Core.Utilities;
+using Etherna.VideoImporter.Services;
+using Etherna.VideoImporter.Utilities;
 using System;
 
 namespace Etherna.VideoImporter.Models.Domain

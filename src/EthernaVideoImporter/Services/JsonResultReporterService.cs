@@ -13,8 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Services;
-using Etherna.VideoImporter.Core.Models.Domain;
-using Etherna.VideoImporter.Core.Services;
+using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.ResultDtos;
 using Etherna.VideoImporter.Options;
 using Microsoft.Extensions.Options;

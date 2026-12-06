@@ -19,8 +19,7 @@ using Etherna.Sdk.Users;
 using Etherna.Sdk.Users.Index.Clients;
 using Etherna.SwarmSdk;
 using Etherna.VideoImporter.Commands;
-using Etherna.VideoImporter.Core;
-using Etherna.VideoImporter.Core.Models.Domain;
+using Etherna.VideoImporter.Models.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Threading.Tasks;
@@ -114,7 +113,7 @@ namespace Etherna.VideoImporter
                     )
                 .AddEthernaIndexClient();
 
-            //the sdk registers a factory of index clients, the core services use the client of the etherna index
+            //the sdk registers a factory of index clients, the services of the import use the client of the etherna index
             services.AddSingleton(sp => sp.GetRequiredService<IEthernaUserIndexClientFactory>().Create(
 #if DEVENV
                 new Uri("https://localhost:44357/", UriKind.Absolute)

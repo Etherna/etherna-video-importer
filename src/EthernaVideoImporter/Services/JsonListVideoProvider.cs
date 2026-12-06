@@ -13,13 +13,11 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.Sdk.Tools.UniversalFiles;
-using Etherna.VideoImporter.Core.Models.Domain;
-using Etherna.VideoImporter.Core.Models.Domain.Directories;
-using Etherna.VideoImporter.Core.Services;
-using Etherna.VideoImporter.Core.Utilities;
 using Etherna.VideoImporter.Models.Domain;
+using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.SourceDtos;
 using Etherna.VideoImporter.Options;
+using Etherna.VideoImporter.Utilities;
 using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
@@ -28,7 +26,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using YoutubeExplode.Videos;
-using Video = Etherna.VideoImporter.Core.Models.Domain.Video;
+using Video = Etherna.VideoImporter.Models.Domain.Video;
 
 namespace Etherna.VideoImporter.Services
 {

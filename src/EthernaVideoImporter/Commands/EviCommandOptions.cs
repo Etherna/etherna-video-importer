@@ -14,9 +14,9 @@
 
 using Etherna.CliHelper.Commands.Models;
 using Etherna.CliHelper.Commands.Models.OptionRequirements;
-using Etherna.VideoImporter.Core.Models.FFmpeg;
-using Etherna.VideoImporter.Core.Options;
-using Etherna.VideoImporter.Core.Utilities;
+using Etherna.VideoImporter.Models.FFmpeg;
+using Etherna.VideoImporter.Options;
+using Etherna.VideoImporter.Utilities;
 using System;
 using System.Collections.Generic;
 

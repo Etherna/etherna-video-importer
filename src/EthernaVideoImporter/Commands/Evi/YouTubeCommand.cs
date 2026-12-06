@@ -13,7 +13,6 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Commands.Models;
-using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Services;
 using System;
 using System.Threading;

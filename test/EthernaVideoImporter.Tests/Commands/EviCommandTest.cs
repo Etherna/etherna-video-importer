@@ -13,8 +13,6 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Services;
-using Etherna.VideoImporter.Core;
-using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Services;
 using Moq;
 using System;

@@ -17,11 +17,9 @@ using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.VideoImporter.Commands;
 using Etherna.VideoImporter.Commands.Evi;
-using Etherna.VideoImporter.Core;
-using Etherna.VideoImporter.Core.Services;
-using Etherna.VideoImporter.Core.Utilities;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Services;
+using Etherna.VideoImporter.Utilities;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 

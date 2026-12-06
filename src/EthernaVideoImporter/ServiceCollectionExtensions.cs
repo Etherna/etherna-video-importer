@@ -12,14 +12,21 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Sdk.Tools.UniversalFiles;
+using Etherna.Sdk.Tools.UniversalFiles.Extensions;
+using Etherna.Sdk.Tools.Video.Services;
+using Etherna.Sdk.Users.Gateway.Services;
+using Etherna.SwarmSdk;
+using Etherna.SwarmSdk.Hashing;
+using Etherna.SwarmSdk.Services;
 using Etherna.VideoImporter.Commands;
-using Etherna.VideoImporter.Core;
-using Etherna.VideoImporter.Core.Services;
-using Etherna.VideoImporter.Core.Utilities;
+using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Services;
+using Etherna.VideoImporter.Utilities;
 using Microsoft.Extensions.DependencyInjection;
 using System;
+using System.Net.Http;
 using YoutubeExplode;
 
 namespace Etherna.VideoImporter
@@ -35,33 +42,56 @@ namespace Etherna.VideoImporter
         {
             ArgumentNullException.ThrowIfNull(options);
 
-            // Add core services.
-            services.AddCoreServices(
-                videoImporterOptions =>
-                {
-                    videoImporterOptions.ApiKey = options.ApiKey.Value;
-                    videoImporterOptions.CustomWorkingDirectory = options.CustomWorkingDirectory.Value;
-                },
-                cleanerOptions =>
-                {
-                    cleanerOptions.IsDryRun = options.IsDryRun.IsFound;
-                },
-                encoderOptions =>
-                {
-                    encoderOptions.IncludeAudioTrack = false; //temporary disabled until https://etherna.atlassian.net/browse/EVI-21
-                },
-                ffMpegOptions =>
-                {
-                    ffMpegOptions.BitrateReduction = options.BitrateReduction.Value;
-                    ffMpegOptions.CustomFFmpegFolderPath = options.CustomFFmpegFolderPath.Value;
-                    ffMpegOptions.Preset = options.FFmpegPreset.Value;
-                },
-                uploaderOptions =>
-                {
-                    uploaderOptions.AcceptPurchaseOfAllBatches = options.AutoPurchaseBatches.IsFound;
-                    uploaderOptions.IsDryRun = options.IsDryRun.IsFound;
-                    uploaderOptions.TtlPostageStamp = TimeSpan.FromDays(options.TtlPostageStamp.Value);
-                });
+            // Configure the options of the import.
+            services.Configure<CleanerVideoServiceOptions>(cleanerOptions =>
+            {
+                cleanerOptions.IsDryRun = options.IsDryRun.IsFound;
+            });
+            services.Configure<EncoderServiceOptions>(encoderOptions =>
+            {
+                encoderOptions.IncludeAudioTrack = false; //temporary disabled until https://etherna.atlassian.net/browse/EVI-21
+            });
+            services.Configure<EthernaVideoImporterOptions>(videoImporterOptions =>
+            {
+                videoImporterOptions.ApiKey = options.ApiKey.Value;
+                videoImporterOptions.CustomWorkingDirectory = options.CustomWorkingDirectory.Value;
+            });
+            services.Configure<FFmpegServiceOptions>(ffMpegOptions =>
+            {
+                ffMpegOptions.BitrateReduction = options.BitrateReduction.Value;
+                ffMpegOptions.CustomFFmpegFolderPath = options.CustomFFmpegFolderPath.Value;
+                ffMpegOptions.Preset = options.FFmpegPreset.Value;
+            });
+            services.Configure<VideoUploaderServiceOptions>(uploaderOptions =>
+            {
+                uploaderOptions.AcceptPurchaseOfAllBatches = options.AutoPurchaseBatches.IsFound;
+                uploaderOptions.IsDryRun = options.IsDryRun.IsFound;
+                uploaderOptions.TtlPostageStamp = TimeSpan.FromDays(options.TtlPostageStamp.Value);
+            });
+
+            // Add the services of the import.
+            services.AddTransient<IAppVersionService, AppVersionService>();
+            services.AddTransient<IChunkService, ChunkService>();
+            services.AddTransient<ICleanerVideoService, CleanerVideoService>();
+            services.AddTransient<IEncodingService, EncodingService>();
+            services.AddTransient<IEthernaVideoImporter, EthernaVideoImporter>();
+            services.AddTransient<IGatewayService, GatewayService>();
+            services.AddTransient<Hasher>();
+            services.AddTransient<IHlsService, HlsService>();
+            services.AddTransient<IMigrationService, MigrationService>();
+            services.AddTransient<IVideoManifestService, VideoManifestService>();
+            services.AddTransient<IVideoUploaderService, VideoUploaderService>();
+            services.AddSingleton<IFFmpegService, FFmpegService>();
+            services.AddSingleton<ImportOutcome>(); //read by the program, after the run, for its exit code
+            services.AddSingleton<IUFileProvider>(sp =>
+            {
+                var beeClient = sp.GetRequiredService<ISwarmClient>();
+                var httpClientFactory = sp.GetRequiredService<IHttpClientFactory>();
+
+                var provider = new UFileProvider(httpClientFactory);
+                provider.UseSwarmUFiles(beeClient);
+                return provider;
+            });
 
             // Add youtube services, also a json list can take its videos from it.
             services.AddTransient<IYoutubeClient>(_ => new YoutubeClient(
