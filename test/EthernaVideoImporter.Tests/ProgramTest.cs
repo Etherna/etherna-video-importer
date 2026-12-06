@@ -14,8 +14,6 @@
 
 using Etherna.CliHelper.Services;
 using Etherna.SwarmSdk;
-using Etherna.VideoImporter.Core;
-using Etherna.VideoImporter.Core.Options;
 using Etherna.VideoImporter.Options;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;

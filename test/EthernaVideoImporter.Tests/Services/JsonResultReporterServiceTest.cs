@@ -15,9 +15,6 @@
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.SwarmSdk.Models;
-using Etherna.VideoImporter.Core;
-using Etherna.VideoImporter.Core.Models.Domain;
-using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Options;
 using Moq;

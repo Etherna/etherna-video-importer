@@ -15,8 +15,7 @@
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
-using Etherna.VideoImporter.Core.Models.Domain;
-using Etherna.VideoImporter.Core.Services;
+using Etherna.VideoImporter.Services;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;

@@ -14,12 +14,10 @@
 
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.Video.Models;
-using Etherna.VideoImporter.Core;
-using Etherna.VideoImporter.Core.Models.Domain;
-using Etherna.VideoImporter.Core.Models.Domain.Directories;
-using Etherna.VideoImporter.Core.Utilities;
 using Etherna.VideoImporter.Models.Domain;
+using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Options;
+using Etherna.VideoImporter.Utilities;
 using Moq;
 using System;
 using System.Linq;

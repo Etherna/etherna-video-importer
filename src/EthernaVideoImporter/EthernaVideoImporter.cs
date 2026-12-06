@@ -1,0 +1,487 @@
+﻿// Copyright 2022-present Etherna SA
+// This file is part of Etherna Video Importer.
+// 
+// Etherna Video Importer is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License as published by the Free Software Foundation,
+// either version 3 of the License, or (at your option) any later version.
+// 
+// Etherna Video Importer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See the GNU Affero General Public License for more details.
+// 
+// You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
+// If not, see <https://www.gnu.org/licenses/>.
+
+using Etherna.Authentication.Native;
+using Etherna.CliHelper.Services;
+using Etherna.Sdk.Tools.Video.Models;
+using Etherna.Sdk.Tools.Video.Services;
+using Etherna.Sdk.Users.Index.Clients;
+using Etherna.Sdk.Users.Index.Models;
+using Etherna.SwarmSdk;
+using Etherna.SwarmSdk.Hashing;
+using Etherna.SwarmSdk.Models;
+using Etherna.SwarmSdk.Stores;
+using Etherna.VideoImporter.Extensions;
+using Etherna.VideoImporter.Models.Domain;
+using Etherna.VideoImporter.Models.Domain.Directories;
+using Etherna.VideoImporter.Models.ModelView;
+using Etherna.VideoImporter.Options;
+using Etherna.VideoImporter.Services;
+using Microsoft.Extensions.Options;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Video = Etherna.VideoImporter.Models.Domain.Video;
+
+namespace Etherna.VideoImporter
+{
+    internal class EthernaVideoImporter(
+        IAppVersionService appVersionService,
+        ISwarmClient beeClient,
+        ICleanerVideoService cleanerVideoService,
+        IEthernaUserIndexClient ethernaIndexClient,
+        IEthernaSignInService ethernaSignInService,
+        Hasher hasher,
+        ImportOutcome importOutcome,
+        IIoService ioService,
+        IMigrationService migrationService,
+        IOptions<EthernaVideoImporterOptions> options,
+        IResultReporterService resultReporterService,
+        IVideoManifestService videoManifestService,
+        IVideoUploaderService videoUploaderService)
+        : IEthernaVideoImporter
+    {
+        // Fields.
+        private readonly IReadOnlyChunkStore chunkStore = new SwarmClientChunkStore(beeClient);
+        private readonly EthernaVideoImporterOptions options = options.Value;
+
+        // Public methods.
+        public async Task RunAsync(
+            IVideoProvider videoProvider,
+            IEnumerable<string> sourceUris,
+            bool removeUnrecognizedVideos,
+            bool removeMissingVideosFromSource,
+            bool forceVideoUpload,
+            bool fundDownload,
+            bool fundPinning,
+            bool unpinRemovedVideos,
+            bool ignoreAppUpdates,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(videoProvider);
+
+            // Startup operations.
+            PrintStartupHeader();
+
+            //the output of the results is ready before anything can fail: a wrong path fails the run at once
+            await resultReporterService.StartReportAsync();
+
+            var newVersionAvailable = await CheckNewAppVersionsAsync();
+            if (newVersionAvailable && !ignoreAppUpdates)
+            {
+                //the run stops, importing nothing
+                importOutcome.IsStopped = true;
+                return;
+            }
+            
+            await SignInUserAsync(cancellationToken);
+
+            // Get info from authenticated user.
+            var userEthAddress = await ethernaIndexClient.AuthenticatedUser.GetEtherAddressAsync(cancellationToken);
+            var userName = await ethernaIndexClient.AuthenticatedUser.GetUsernameAsync(cancellationToken);
+
+            ioService.WriteLine($"User {userName} authenticated");
+            
+            // Create workspace.
+            var workingDirectory = new WorkingDirectory(
+                options.CustomWorkingDirectory ??
+                Path.Combine(Path.GetTempPath(), "etherna-importer"));
+            workingDirectory.CreateDirectory();
+
+            // Get videos info.
+            ioService.WriteLine($"Get videos metadata from {videoProvider.SourceName}");
+
+            var sourceListing = await videoProvider.GetVideosMetadataAsync(sourceUris, workingDirectory);
+            var totalSourceVideo = sourceListing.VideosMetadata.Count;
+
+            ioService.WriteLine($"Found {totalSourceVideo} valid distinct videos from source");
+
+            // Get information from etherna index.
+            ioService.WriteLine("Reading user videos from etherna index... (it may take a while)");
+
+            var userVideosOnIndex = await ethernaIndexClient.GetAllVideosByOwnerAsync(userEthAddress);
+            var ethernaIndexParameters = await ethernaIndexClient.GetIndexParametersAsync(cancellationToken);
+
+            ioService.WriteLine($"Found {userVideosOnIndex.Length} videos already published on etherna index");
+
+            // Import each video.
+            ioService.WriteLine("Start importing videos");
+
+            var importSummaryModelView = new ImportSummaryModelView();
+            var results = new List<VideoImportResultBase>();
+            EthernaSessionEndedException? sessionEndedException = null;
+            foreach (var (sourceMetadata, i) in sourceListing.VideosMetadata.Select((m, i) => (m, i)))
+            {
+                //a canceled run imports no other video
+                cancellationToken.ThrowIfCancellationRequested();
+
+                VideoImportResultBase? importResult = null;
+                var projectDirectory = workingDirectory.NewProjectDirectory();
+
+                try
+                {
+                    ioService.WriteLine("===============================", false);
+                    ioService.WriteLine($"Processing video #{i + 1} of #{totalSourceVideo}. Source Id: {sourceMetadata.SourceId}");
+
+                    // Search already uploaded video. Compare the personal data of its manifest with the source video.
+                    var alreadyIndexedVideo = userVideosOnIndex.FirstOrDefault(
+                        indexedVideo => indexedVideo.PersonalData is not null &&
+                                        sourceMetadata.IsSourceOf(indexedVideo.PersonalData, hasher));
+
+                    // Check minimal required operation, fetching from source only the data it needs.
+                    // Title and description are enough to find that an uploaded video hasn't changed.
+                    var requiredOperation = OperationType.ImportAll;
+                    if (alreadyIndexedVideo is not null && !forceVideoUpload)
+                    {
+                        if (!sourceMetadata.IsTextFetched)
+                            await FetchSourceMetadataAsync(sourceMetadata);
+
+                        requiredOperation = migrationService.DecideOperation(
+                            alreadyIndexedVideo,
+                            sourceMetadata);
+                    }
+                    if (requiredOperation != OperationType.Skip && !sourceMetadata.IsDataFetched)
+                        await FetchSourceMetadataAsync(sourceMetadata);
+
+                    ioService.WriteLine($"Title: {sourceMetadata.Title}", false);
+                    
+                    // Try to minimize operations as much as possible.
+                    if (alreadyIndexedVideo is not null && !forceVideoUpload)
+                    {
+                        ioService.WriteLine("Video already uploaded on etherna");
+
+                        switch (requiredOperation)
+                        {
+                            case OperationType.Skip:
+                                ioService.WriteLine($"Metadata hasn't changed, skip the import");
+
+                                importResult = VideoImportResultSucceeded.Skipped(
+                                    sourceMetadata,
+                                    alreadyIndexedVideo.Id,
+                                    alreadyIndexedVideo.LastValidManifestReference!.Value);
+                                break;
+                            
+                            case OperationType.UpdateManifest:
+                                ioService.WriteLine($"Metadata has changed, update the video manifest");
+
+                                var updatedPermalinkHash = await TryMigrateManifestAsync(
+                                    alreadyIndexedVideo,
+                                    sourceMetadata,
+                                    userEthAddress,
+                                    fundDownload,
+                                    fundPinning,
+                                    projectDirectory);
+
+                                if (updatedPermalinkHash != null)
+                                    importResult = VideoImportResultSucceeded.ManifestUpdated(
+                                        sourceMetadata,
+                                        alreadyIndexedVideo.Id,
+                                        updatedPermalinkHash.Value);
+                                break;
+                        }
+                    }
+                    
+                    //else, full upload the new video on etherna
+                    if(importResult is null)
+                    {
+                        // Validate metadata.
+                        if (sourceMetadata.Title.Length > ethernaIndexParameters.VideoTitleMaxLength)
+                            throw new InvalidOperationException(
+                                $"Error: Title too long, max length: {ethernaIndexParameters.VideoTitleMaxLength}");
+                        if (sourceMetadata.Description.Length > ethernaIndexParameters.VideoDescriptionMaxLength)
+                            throw new InvalidOperationException(
+                                $"Error: Description too long, max length: {ethernaIndexParameters.VideoDescriptionMaxLength}");
+
+                        // Get and encode video from source.
+                        var video = await videoProvider.BuildVideoFromMetadataAsync(
+                            sourceMetadata,
+                            projectDirectory);
+                        video.EthernaIndexId = alreadyIndexedVideo?.Id;
+                        video.IndexedSourceVideoId = alreadyIndexedVideo?.PersonalData?.SourceVideoId;
+
+                        // Upload video and all related data.
+                        await videoUploaderService.UploadVideoAsync(
+                            video,
+                            fundPinning,
+                            fundDownload,
+                            userEthAddress,
+                            projectDirectory);
+
+                        importResult = VideoImportResultSucceeded.FullUploaded(
+                            sourceMetadata,
+                            video.EthernaIndexId!,
+                            video.EthernaPermalinkReference!.Value);
+                    }
+
+                    // Import succeeded.
+                    ioService.WriteSuccessLine($"#{i + 1} Video imported successfully");
+                }
+                catch (Exception ex)
+                {
+                    importResult = new VideoImportResultFailed(sourceMetadata, ex);
+                    
+                    ioService.WriteErrorLine($"Exception importing video {sourceMetadata.SourceId}");
+                    ioService.WriteException(ex);
+
+                    //with the session over no request of the user can succeed: the run imports no other video
+                    sessionEndedException = ex.FindSessionEnded();
+                }
+                finally
+                {
+                    try
+                    {
+                        if (projectDirectory.Exists())
+                            projectDirectory.Delete();
+                    }
+                    catch (Exception e)
+                    {
+                        ioService.WriteException(e);
+                        ioService.WriteErrorLine(
+                            $"Warning: unable to delete some files in \"{projectDirectory.DirPath}\".");
+                    }
+                }
+                
+                // Report import result.
+                /*
+                 * Report etherna references even if video is already present on index.
+                 * This handle cases where references are missing for some previous execution error.
+                 */
+                results.Add(importResult);
+                if (importResult is VideoImportResultFailed)
+                    importOutcome.HasFailedResults = true;
+                await TryReportResultAsync(
+                    () => resultReporterService.ReportResultAsync(importResult),
+                    "Unable to report etherna import result");
+
+                if (sessionEndedException is not null)
+                {
+                    ioService.WriteErrorLine("The session is over: the import stops, sign in again to go on");
+                    break;
+                }
+            }
+
+            // Clean up user channel on etherna index.
+            //a canceled run removes nothing from the index, and neither does a run whose session is over
+            cancellationToken.ThrowIfCancellationRequested();
+            if (sessionEndedException is null)
+            {
+                try
+                {
+                    //only the videos actually removed from the index are counted
+                    if (removeMissingVideosFromSource)
+                        await foreach (var removalResult in cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                                           sourceListing,
+                                           userVideosOnIndex,
+                                           unpinRemovedVideos,
+                                           cancellationToken))
+                        {
+                            if (removalResult.IsRemoved)
+                                importSummaryModelView.TotDeletedRemovedFromSource++;
+                            await ReportRemovalResultAsync(removalResult);
+                        }
+
+                    if (removeUnrecognizedVideos)
+                        await foreach (var removalResult in cleanerVideoService.DeleteExogenousVideosAsync(
+                                           userVideosOnIndex,
+                                           unpinRemovedVideos,
+                                           cancellationToken))
+                        {
+                            if (removalResult.IsRemoved)
+                                importSummaryModelView.TotDeletedExogenous++;
+                            await ReportRemovalResultAsync(removalResult);
+                        }
+                }
+                catch (Exception ex) when (ex.FindSessionEnded() is { } sessionEnded)
+                {
+                    ioService.WriteErrorLine("The session is over: the removal stops, sign in again to go on");
+                    ioService.WriteException(ex);
+                    sessionEndedException = sessionEnded;
+                }
+            }
+
+            // Print summary.
+            ioService.WriteSuccessLine(
+                $"""
+                 {(sessionEndedException is null ? "Import completed." : "Import stopped.")}
+                 
+                 Total video processed: {results.Count}
+                 Total video imported: {results.OfType<VideoImportResultSucceeded>().Count(r => r is { IsManifestUploaded: true, IsContentUploaded: true })}
+                 Total video updated: {results.OfType<VideoImportResultSucceeded>().Count(r => r is { IsManifestUploaded: true, IsContentUploaded: false })}
+                 Total video skipped (already present): {results.OfType<VideoImportResultSucceeded>().Count(r => r is { IsManifestUploaded: false, IsContentUploaded: false })}
+                 Total video with errors: {results.OfType<VideoImportResultFailed>().Count()}
+                 Total video deleted for missing in source: {importSummaryModelView.TotDeletedRemovedFromSource}
+                 Total video deleted because not from this tool: {importSummaryModelView.TotDeletedExogenous}
+                 """);
+
+            //the run fails, with the end of the session as its reason
+            if (sessionEndedException is not null)
+                ExceptionDispatchInfo.Throw(sessionEndedException);
+        }
+
+        // Helpers.
+        private async Task<bool> CheckNewAppVersionsAsync()
+        {
+            try
+            {
+                var (lastVersion, lastVersionUrl) = await appVersionService.GetLastVersionAsync();
+                if (lastVersion > appVersionService.CurrentVersion)
+                {
+                    ioService.WriteLine(
+                        $"""
+                         A new release is available: {lastVersion}
+                         Upgrade now, or check out the release page at:
+                          {lastVersionUrl}
+                         """, false);
+
+                    return true;
+                }
+            }
+            catch (Exception e)
+            {
+                ioService.WriteErrorLine("Unable to verify last version on GitHub");
+                ioService.WriteException(e);
+            }
+
+            return false;
+        }
+
+        private async Task FetchSourceMetadataAsync(VideoMetadataBase sourceMetadata)
+        {
+            if (!await sourceMetadata.TryFetchMetadataAsync(ioService))
+                throw new InvalidOperationException("Can't fetch source metadata");
+        }
+        
+        private async Task ReportRemovalResultAsync(VideoRemovalResult removalResult)
+        {
+            if (!removalResult.IsRemoved)
+                importOutcome.HasFailedResults = true;
+            await TryReportResultAsync(
+                () => resultReporterService.ReportResultAsync(removalResult),
+                "Unable to report etherna removal result");
+        }
+
+        private void PrintStartupHeader()
+        {
+            ioService.WriteLine(
+                $"""
+
+                 Etherna Video Importer (v{appVersionService.CurrentVersion})
+
+                 """, false);
+        }
+
+        private async Task SignInUserAsync(CancellationToken cancellationToken)
+        {
+            //a browser that can't be opened fails the "code" flow too, advising the API key
+            try
+            {
+                if (options.ApiKey is null) //"code" grant flow
+                    await ethernaSignInService.SignInAsync(cancellationToken);
+                else //"password" grant flow
+                    await ethernaSignInService.SignInAsync(options.ApiKey, cancellationToken);
+            }
+            catch (InvalidOperationException e)
+            {
+                ioService.WriteErrorLine("Error during authentication");
+                ioService.WriteException(e);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Report a result, going on with the run when it can't: the run completes, with its results incomplete
+        /// </summary>
+        private async Task TryReportResultAsync(Func<Task> reportResult, string errorMessage)
+        {
+            try
+            {
+                await reportResult();
+            }
+            catch (Exception ex)
+            {
+                ioService.WriteErrorLine(errorMessage);
+                ioService.WriteException(ex);
+                importOutcome.IsReportIncomplete = true;
+            }
+        }
+
+        private async Task<SwarmReference?> TryMigrateManifestAsync(
+            IndexedVideo alreadyIndexedVideo,
+            VideoMetadataBase sourceMetadata,
+            string userEthAddress,
+            bool fundDownload,
+            bool fundPinning,
+            ProjectDirectory projectDirectory)
+        {
+            if (!alreadyIndexedVideo.LastValidManifestReference.HasValue)
+                return null;
+            
+            // Try to get last valid manifest.
+            //a manifest that can't be read falls back on the full import, but not when the session is over
+            PublishedVideoManifest lastValidManifest;
+            try
+            {
+                lastValidManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                    alreadyIndexedVideo.LastValidManifestReference.Value,
+                    chunkStore).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e.FindSessionEnded() is null) { return null; }
+            if (lastValidManifest.Manifest is null)
+                return null;
+            
+            // Get file references.
+            Video video;
+            try
+            {
+                // Download thumbnail.
+                List<ThumbnailFile> thumbnailFiles = [];
+                foreach (var thumbnailSource in lastValidManifest.Manifest.Thumbnail?.Sources ?? [])
+                    thumbnailFiles.Add(await migrationService.DownloadThumbnailFile(
+                        lastValidManifest.Reference,
+                        thumbnailSource.Uri));
+
+                // Download encoded video.
+                var videoEncoding = await migrationService.DownloadVideoEncodingFromManifestAsync(
+                    lastValidManifest.Reference,
+                    lastValidManifest.Manifest);
+                
+                video = new Video(
+                    sourceMetadata,
+                    [],
+                    thumbnailFiles.ToArray(),
+                    videoEncoding)
+                {
+                    EthernaIndexId = alreadyIndexedVideo.Id,
+                    IndexedSourceVideoId = alreadyIndexedVideo.PersonalData?.SourceVideoId
+                };
+            }
+            catch (Exception e) when (e.FindSessionEnded() is null) { return null; }
+
+            // Upload new manifest.
+            await videoUploaderService.UploadVideoAsync(
+                video,
+                fundPinning,
+                fundDownload,
+                userEthAddress,
+                projectDirectory,
+                alreadyIndexedVideo.BatchId);
+
+            return video.EthernaPermalinkReference;
+        }
+    }
+}

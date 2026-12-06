@@ -16,10 +16,8 @@ using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.SwarmSdk.Models;
-using Etherna.VideoImporter.Core;
-using Etherna.VideoImporter.Core.Models.Domain;
-using Etherna.VideoImporter.Core.Services;
 using Etherna.VideoImporter.Models.Domain;
+using Etherna.VideoImporter.Services;
 using Moq;
 using System;
 using System.Linq;
@@ -217,11 +215,12 @@ namespace Etherna.VideoImporter.Models.ResultDtos
         }
 
         [Theory]
-        [InlineData(VideoRemovalReason.Missing, "missing")]
-        [InlineData(VideoRemovalReason.Unrecognized, "unrecognized")]
-        public void RemovalResult_HasItsOptionAndNoSource(VideoRemovalReason reason, string expectedRemoval)
+        [InlineData(nameof(VideoRemovalReason.Missing), "missing")]
+        [InlineData(nameof(VideoRemovalReason.Unrecognized), "unrecognized")]
+        public void RemovalResult_HasItsOptionAndNoSource(string reasonName, string expectedRemoval)
         {
             // Setup.
+            var reason = Enum.Parse<VideoRemovalReason>(reasonName);
             var reference = TestData.BuildReference(1);
             var result = VideoRemovalResult.Removed(
                 reason,

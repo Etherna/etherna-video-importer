@@ -17,16 +17,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Test helpers shared with the tests of the core project. -->
-    <Compile Include="..\EthernaVideoImporter.Core.Tests\ConsoleCollection.cs" Link="Shared\ConsoleCollection.cs" />
-    <Compile Include="..\EthernaVideoImporter.Core.Tests\FakeYouTube.cs" Link="Shared\FakeYouTube.cs" />
-    <Compile Include="..\EthernaVideoImporter.Core.Tests\IoServiceMockExtensions.cs" Link="Shared\IoServiceMockExtensions.cs" />
-    <Compile Include="..\EthernaVideoImporter.Core.Tests\TempDirectory.cs" Link="Shared\TempDirectory.cs" />
-    <Compile Include="..\EthernaVideoImporter.Core.Tests\TestData.cs" Link="Shared\TestData.cs" />
-    <Compile Include="..\EthernaVideoImporter.Core.Tests\TestVideoMetadata.cs" Link="Shared\TestVideoMetadata.cs" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\..\src\EthernaVideoImporter\EthernaVideoImporter.csproj" />
   </ItemGroup>
 

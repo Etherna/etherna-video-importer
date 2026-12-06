@@ -18,13 +18,10 @@ using Etherna.Sdk.Tools.Video.Models;
 using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Models;
-using Etherna.VideoImporter.Core;
-using Etherna.VideoImporter.Core.Models.Domain;
-using Etherna.VideoImporter.Core.Models.Domain.Directories;
-using Etherna.VideoImporter.Core.Services;
-using Etherna.VideoImporter.Core.Utilities;
 using Etherna.VideoImporter.Models.Domain;
+using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Options;
+using Etherna.VideoImporter.Utilities;
 using Moq;
 using System;
 using System.Collections.Generic;
@@ -33,7 +30,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Xunit;
-using Video = Etherna.VideoImporter.Core.Models.Domain.Video;
+using Video = Etherna.VideoImporter.Models.Domain.Video;
 
 namespace Etherna.VideoImporter.Services
 {

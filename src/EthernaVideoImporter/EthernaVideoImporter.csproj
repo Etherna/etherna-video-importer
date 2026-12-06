@@ -36,19 +36,30 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Blurhash.SkiaSharp" Version="2.0.0" />
+    <PackageReference Include="Etherna.CliHelper" Version="0.2.0-alpha.78" />
+    <PackageReference Include="Etherna.Sdk.Users.Gateway" Version="0.4.0-alpha.288" />
+    <PackageReference Include="Etherna.Sdk.Users.Index" Version="0.4.0-alpha.288" />
+    <PackageReference Include="Etherna.YoutubeDownloader.Converter" Version="6.6.4" />
     <PackageReference Include="GitVersion.MsBuild" Version="7.0.1">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
+    <PackageReference Include="MedallionShell" Version="1.6.2" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\EthernaVideoImporter.Core\EthernaVideoImporter.Core.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <None Include="..\..\COPYING" />
-    <None Include="..\..\README.md" />
+    <None Include="..\..\COPYING">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Include="..\..\README.md">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="FFmpeg\Place_Here_FFmpeg.md">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
   
 </Project>
