@@ -15,6 +15,8 @@
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
+using Etherna.SwarmSdk.Extensions;
+using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Core;
 using Etherna.VideoImporter.Core.Models.Domain;
@@ -224,10 +226,13 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Theory]
-        [InlineData("json", true)]
-        [InlineData("youtube", false)]
-        public async Task GetVideosMetadataAsync_OwnsEveryPublishedVideoOfTheProvider(
+        [InlineData("json", "hash-of-a-removed-id", true)]
+        [InlineData("devcon", "hash-of-a-removed-id", true)]
+        [InlineData("youtube", "hash-of-a-removed-id", false)]
+        [InlineData("json", "", false)]
+        public async Task GetVideosMetadataAsync_OwnsThePublishedVideosWithAnIdAndASourceNameNotOfAnotherProvider(
             string sourceProviderName,
+            string sourceVideoId,
             bool expectedResult)
         {
             // Setup.
@@ -245,7 +250,7 @@ namespace Etherna.VideoImporter.Services
                     CommonConsts.ImporterIdentifier,
                     "0.4.0.0",
                     sourceProviderName,
-                    "hash-of-a-removed-id")));
+                    sourceVideoId)));
         }
 
         [Fact]
@@ -366,6 +371,37 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal("second-id", secondMetadata.SourceId);
             Assert.Null(secondMetadata.ThumbnailUri);
             Assert.Equal("9bZkp7q19f0", secondMetadata.YoutubeId);
+        }
+
+        [Theory]
+        [InlineData("json", true)]
+        [InlineData("devcon", true)]
+        [InlineData("youtube", false)]
+        public async Task GetVideosMetadataAsync_RecognizesThePublishedVideosWithASourceNameNotOfAnotherProvider(
+            string sourceProviderName,
+            bool expectedResult)
+        {
+            // Setup.
+            //a talk of the Devcon archive, published by the Devcon importer with the hash of the path of its file
+            var hasher = new Hasher();
+            var listPath = WriteList(new
+            {
+                Id = "devcon-1/talk.json",
+                OldIds = new[] { "devcon-1\\talk.json" },
+                Source = $"https://youtu.be/{YouTubeVideoId}"
+            });
+            var jsonVideoProvider = BuildJsonListVideoProvider();
+            var personalData = new VideoManifestPersonalData(
+                CommonConsts.ImporterIdentifier,
+                "0.3.11.0",
+                sourceProviderName,
+                hasher.ComputeHash("devcon-1\\talk.json").ToHex());
+
+            // Action.
+            var result = (await jsonVideoProvider.GetVideosMetadataAsync([listPath], workingDirectory)).VideosMetadata;
+
+            // Assert.
+            Assert.Equal(expectedResult, Assert.Single(result).IsSourceOf(personalData, hasher));
         }
 
         [Fact]

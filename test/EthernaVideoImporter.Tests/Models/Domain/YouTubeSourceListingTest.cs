@@ -35,6 +35,9 @@ namespace Etherna.VideoImporter.Models.Domain
         public YouTubeSourceListingTest()
         {
             videoProviderMock.SetupGet(p => p.SourceName).Returns("youtube");
+            videoProviderMock
+                .Setup(p => p.HasSourceName(It.IsAny<string>()))
+                .Returns((string sourceProviderName) => sourceProviderName == "youtube");
         }
 
         // Tests.

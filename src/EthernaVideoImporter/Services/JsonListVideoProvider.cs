@@ -187,6 +187,17 @@ namespace Etherna.VideoImporter.Services
             return new SourceListing(this, videosMetadataList);
         }
 
+        /// <summary>
+        /// The json list is the format managed by the user, and adds no logic: a published video is of the list when
+        /// its source name is not of a provider with a logic of its own, and the name the list writes, <c>json</c>,
+        /// tells nothing more. Today it takes the videos published by the Devcon importer too (<c>devcon</c>)
+        /// </summary>
+        public bool HasSourceName(string sourceProviderName) => sourceProviderName switch
+        {
+            YouTubeVideoProvider.Name => false,
+            _ => true
+        };
+
         // Helpers.
         /// <summary>
         /// A source is a YouTube video only as an http url of YouTube. Anything else is the path or the url of a file

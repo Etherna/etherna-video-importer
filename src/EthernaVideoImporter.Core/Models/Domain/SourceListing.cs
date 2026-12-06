@@ -33,13 +33,15 @@ namespace Etherna.VideoImporter.Core.Models.Domain
         // Methods.
         /// <summary>
         /// True when the published video belongs to the sources of the run, so that it is removed from the index
-        /// when they don't list it anymore. By default a source owns all the videos published from its provider
+        /// when they don't list it anymore. By default a source owns the published videos with a source name of its
+        /// provider and a source video id: only by its id a source can tell whether it still lists a video
         /// </summary>
         public virtual bool Owns(VideoManifestPersonalData personalData)
         {
             ArgumentNullException.ThrowIfNull(personalData);
 
-            return personalData.SourceProviderName == videoProvider.SourceName;
+            return !string.IsNullOrEmpty(personalData.SourceVideoId) &&
+                   videoProvider.HasSourceName(personalData.SourceProviderName);
         }
     }
 }

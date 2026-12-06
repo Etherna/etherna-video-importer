@@ -50,6 +50,9 @@ namespace Etherna.VideoImporter.Core.Services
         public CleanerVideoServiceTest()
         {
             videoProviderMock.SetupGet(p => p.SourceName).Returns(SourceProviderName);
+            videoProviderMock
+                .Setup(p => p.HasSourceName(It.IsAny<string>()))
+                .Returns((string sourceProviderName) => sourceProviderName == SourceProviderName);
         }
 
         // Tests.

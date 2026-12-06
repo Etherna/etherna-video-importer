@@ -28,14 +28,16 @@ namespace Etherna.VideoImporter.Core.Models.Domain
         // Constructor.
         public SourceListingTest()
         {
-            videoProviderMock.SetupGet(p => p.SourceName).Returns("test-source");
+            videoProviderMock
+                .Setup(p => p.HasSourceName(It.IsAny<string>()))
+                .Returns((string sourceProviderName) => sourceProviderName == "test-source");
         }
 
         // Tests.
         [Theory]
         [InlineData("test-source", true)]
         [InlineData("another-source", false)]
-        public void Owns_IsTrueForEveryVideoPublishedFromItsProvider(string sourceProviderName, bool expectedResult)
+        public void Owns_IsTrueForAVideoWithAnIdAndASourceNameOfItsProvider(string sourceProviderName, bool expectedResult)
         {
             // Setup.
             //also a video that the sources don't list
@@ -51,6 +53,26 @@ namespace Etherna.VideoImporter.Core.Models.Domain
 
             // Assert.
             Assert.Equal(expectedResult, result);
+        }
+
+        [Theory]
+        [InlineData(",\"srcVId\":\"\"")]
+        [InlineData("")]
+        public void Owns_IsFalseForAVideoWithoutASourceVideoId(string sourceVideoIdField)
+        {
+            // Setup.
+            //the personal data as read from a manifest, also with no source video id at all
+            var sourceListing = new SourceListing(videoProviderMock.Object, []);
+            Assert.True(VideoManifestPersonalData.TryDeserialize(
+                $"{{\"v\":\"1\",\"cliName\":\"{CommonConsts.ImporterIdentifier}\",\"cliV\":\"0.4.0.0\",\"srcName\":\"test-source\"{sourceVideoIdField}}}",
+                out var personalData));
+            Assert.Equal("test-source", personalData.SourceProviderName);
+
+            // Action.
+            var result = sourceListing.Owns(personalData);
+
+            // Assert.
+            Assert.False(result);
         }
 
         [Fact]

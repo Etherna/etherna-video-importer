@@ -38,11 +38,14 @@ namespace Etherna.VideoImporter.Services
         IYoutubeDownloader youtubeDownloader)
         : IVideoProvider
     {
+        // Consts.
+        public const string Name = "youtube";
+
         // Fields.
         private readonly YouTubeVideoProviderOptions options = options.Value;
 
         // Properties.
-        public string SourceName => "youtube";
+        public string SourceName => Name;
 
         // Methods.
         public Task<Video> BuildVideoFromMetadataAsync(
@@ -111,7 +114,9 @@ namespace Etherna.VideoImporter.Services
                 channelIds,
                 playlistIds);
         }
-        
+
+        public bool HasSourceName(string sourceProviderName) => sourceProviderName == SourceName;
+
         // Helpers.
         private async Task<IEnumerable<YouTubeVideoMetadata>> GetVideosMetadataFromChannelAsync(
             Channel youtubeChannel,
