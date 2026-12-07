@@ -444,6 +444,29 @@ namespace Etherna.VideoImporter.Services
             Assert.Contains(CommonConsts.FFprobeBinaryName, ffProbePath, StringComparison.Ordinal);
         }
 
+        [Theory]
+        [InlineData(480, 640, "781k")]
+        [InlineData(480, 852, "1363k")]
+        [InlineData(1080, 1920, "6000k")]
+        [InlineData(1080, 2560, "8000k")]
+        [InlineData(1440, 2560, "10666k")]
+        [InlineData(2160, 3840, "24000k")]
+        [InlineData(4320, 7680, "96000k")]
+        public void GetH264BitrateArg_InterpolatesTheHlsTableByAreaAndExtendsItOver1080p(
+            int height,
+            int width,
+            string expectedBitrateArg)
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService(bitrateReduction: FFmpegBitrateReduction.None);
+
+            // Action.
+            var result = ffMpegService.GetH264BitrateArg(height, width);
+
+            // Assert.
+            Assert.Equal(expectedBitrateArg, result);
+        }
+
         [FFmpegFact]
         public async Task GetVideoInfoAsync_ReadsDurationAndResolution()
         {
@@ -472,14 +495,16 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
-        private FFmpegService BuildFFmpegService(string? customFFmpegFolderPath = null) =>
+        private FFmpegService BuildFFmpegService(
+            string? customFFmpegFolderPath = null,
+            FFmpegBitrateReduction bitrateReduction = FFmpegBitrateReduction.Insane) =>
             new(
                 Mock.Of<ISwarmClient>(),
                 new HlsService(uFileProvider),
                 ioServiceMock.Object,
                 Microsoft.Extensions.Options.Options.Create(new FFmpegServiceOptions
                 {
-                    BitrateReduction = FFmpegBitrateReduction.Insane,
+                    BitrateReduction = bitrateReduction,
                     CustomFFmpegFolderPath = customFFmpegFolderPath,
                     Preset = FFmpegH264Preset.Ultrafast
                 }),
