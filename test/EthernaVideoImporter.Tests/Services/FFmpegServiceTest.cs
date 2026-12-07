@@ -278,6 +278,24 @@ namespace Etherna.VideoImporter.Services
         }
 
         [FFmpegFact]
+        public async Task EncodeVideoAsync_EncodesAVideoLowerThanEveryOutputHeightAtAnEvenHeight()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+
+            // Action.
+            var result = await EncodeAsync(
+                ffMpegService,
+                samples.OddHeightVideoPath,
+                VideoType.Hls,
+                [1080, 720, 480, 360]);
+
+            // Assert.
+            //H.264 takes no odd height with the chroma subsampling of the source: its own one is made even
+            Assert.Equal([(238, 320)], result.Variants.Select(v => (v.Height, v.Width)));
+        }
+
+        [FFmpegFact]
         public async Task EncodeVideoAsync_EncodesAnOnlineHlsVariant()
         {
             // Setup.

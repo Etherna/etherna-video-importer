@@ -222,6 +222,11 @@ namespace Etherna.VideoImporter.Services
         {
             Directory.CreateDirectory(outputDirectory);
             
+            // Encode at its own height a source lower than every output one.
+            //made even: H.264 takes no odd height with the chroma subsampling of most sources
+            if (outputHeights.All(height => height > inputVideoVariant.Height))
+                outputHeights = [inputVideoVariant.Height - inputVideoVariant.Height % 2];
+
             // Compose FFmpeg command args.
             TimeSpan? duration = null;
             List<string> args;

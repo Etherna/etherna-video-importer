@@ -27,6 +27,7 @@ namespace Etherna.VideoImporter
         private readonly Lazy<string> audioPath;
         private readonly Lazy<string> longVideoPath;
         private readonly Lazy<string> lowResolutionVideoPath;
+        private readonly Lazy<string> oddHeightVideoPath;
         private readonly TempDirectory tempDirectory = new();
         private readonly Lazy<string> videoPath;
         private readonly Lazy<string> videoWithSubtitlesPath;
@@ -38,6 +39,7 @@ namespace Etherna.VideoImporter
             audioPath = new(CreateAudio);
             longVideoPath = new(CreateLongVideo);
             lowResolutionVideoPath = new(() => CreateVideo("low-resolution.mp4", 320, 240, true));
+            oddHeightVideoPath = new(CreateOddHeightVideo);
             videoPath = new(() => CreateVideo("video.mp4", 1280, 720, true));
             videoWithSubtitlesPath = new(CreateVideoWithSubtitles);
             videoWithoutAudioPath = new(() => CreateVideo("without-audio.mp4", 640, 360, false));
@@ -54,6 +56,9 @@ namespace Etherna.VideoImporter
 
         /// <summary>A 320x240 video of 2 seconds, with an audio track</summary>
         public string LowResolutionVideoPath => lowResolutionVideoPath.Value;
+
+        /// <summary>A 320x239 MPEG-4 video of 2 seconds, without any audio track</summary>
+        public string OddHeightVideoPath => oddHeightVideoPath.Value;
 
         /// <summary>A 1280x720 video of 2 seconds, with an audio track</summary>
         public string VideoPath => videoPath.Value;
@@ -79,6 +84,19 @@ namespace Etherna.VideoImporter
             [
                 "-f", "lavfi", "-i", "color=size=64x36:rate=1:duration=90000",
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                filePath
+            ]);
+            return filePath;
+        }
+
+        private string CreateOddHeightVideo()
+        {
+            //H.264 has no odd height with chroma subsampling: the source is encoded with another codec
+            var filePath = tempDirectory.GetPath("odd-height.mp4");
+            RunFFmpeg(
+            [
+                "-f", "lavfi", "-i", "testsrc=size=320x239:rate=10:duration=2",
+                "-c:v", "mpeg4", "-pix_fmt", "yuv420p",
                 filePath
             ]);
             return filePath;
