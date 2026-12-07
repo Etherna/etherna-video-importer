@@ -385,11 +385,16 @@ namespace Etherna.VideoImporter
                 Times.Never);
         }
 
-        [Fact]
-        public async Task RunAsync_FailsTheVideoWhenItsUpdatedMetadataExceedTheIndexLimits()
+        [Theory]
+        [InlineData("A title longer than twenty chars", "description", "Error: Title too long, max length: 20")]
+        [InlineData("title", "A description that is surely longer than the fifty chars allowed", "Error: Description too long, max length: 50")]
+        public async Task RunAsync_FailsTheVideoWhenItsUpdatedMetadataExceedTheIndexLimits(
+            string title,
+            string description,
+            string expectedMessage)
         {
             // Setup.
-            var sourceMetadata = BuildSourceMetadata("source-1", "A title longer than twenty chars");
+            var sourceMetadata = BuildSourceMetadata("source-1", title, description);
             SetupSourceVideos(sourceMetadata);
             var indexedVideo = BuildIndexedVideo("source-1");
             SetupIndexedVideos(indexedVideo);
@@ -404,7 +409,7 @@ namespace Etherna.VideoImporter
 
             // Assert.
             var result = Assert.IsType<VideoImportResultFailed>(Assert.Single(reportedResults));
-            Assert.Equal("Error: Title too long, max length: 20", result.Exception?.Message);
+            Assert.Equal(expectedMessage, result.Exception?.Message);
             Assert.Empty(uploadCalls);
         }
 

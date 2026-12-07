@@ -160,6 +160,18 @@ namespace Etherna.VideoImporter
 
                     ioService.WriteLine($"Title: {sourceMetadata.Title}", false);
 
+                    // Validate metadata, before any operation that uploads.
+                    // The index refuses a manifest whose title or description exceeds its limits.
+                    if (requiredOperation != OperationType.Skip)
+                    {
+                        if (sourceMetadata.Title.Length > ethernaIndexParameters.VideoTitleMaxLength)
+                            throw new InvalidOperationException(
+                                $"Error: Title too long, max length: {ethernaIndexParameters.VideoTitleMaxLength}");
+                        if (sourceMetadata.Description.Length > ethernaIndexParameters.VideoDescriptionMaxLength)
+                            throw new InvalidOperationException(
+                                $"Error: Description too long, max length: {ethernaIndexParameters.VideoDescriptionMaxLength}");
+                    }
+
                     // Read the manifest published for the video, when a new one replaces it.
                     // The new manifest starts from it: the index is not the source of what a manifest says.
                     //a manifest that can't be read is replaced as a whole, but not when the session is over
@@ -216,14 +228,6 @@ namespace Etherna.VideoImporter
                     //else, full upload the new video on etherna
                     if(importResult is null)
                     {
-                        // Validate metadata.
-                        if (sourceMetadata.Title.Length > ethernaIndexParameters.VideoTitleMaxLength)
-                            throw new InvalidOperationException(
-                                $"Error: Title too long, max length: {ethernaIndexParameters.VideoTitleMaxLength}");
-                        if (sourceMetadata.Description.Length > ethernaIndexParameters.VideoDescriptionMaxLength)
-                            throw new InvalidOperationException(
-                                $"Error: Description too long, max length: {ethernaIndexParameters.VideoDescriptionMaxLength}");
-
                         // Get and encode video from source.
                         var video = await videoProvider.BuildVideoFromMetadataAsync(
                             sourceMetadata,
