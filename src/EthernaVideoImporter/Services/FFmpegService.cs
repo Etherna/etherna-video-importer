@@ -387,6 +387,28 @@ namespace Etherna.VideoImporter.Services
                     "-version") ??
                 throw new InvalidOperationException($"{CommonConsts.FFprobeBinaryName} not found");
 
+        public string GetH264BitrateArg(int height, int width)
+        {
+            var area = height * width;
+            var maxKey = HlsBitrateByArea.Keys.Max();
+
+            int bitrate;
+            if (HlsBitrateByArea.TryGetValue(area, out int value)) //exact match, take it
+                bitrate = value;
+            else if (maxKey < area) //bigger than any in table, extend bitrate proportionally with last value
+                bitrate = (int)((long)area * HlsBitrateByArea[maxKey] / maxKey);
+            else //create linear interpolation between prev and next value
+            {
+                var floorKey = HlsBitrateByArea.Keys.OrderDescending().First(k => k < area);
+                var ceilingKey = HlsBitrateByArea.Keys.Order().First(k => k > area);
+
+                bitrate = (int)(((long)HlsBitrateByArea[ceilingKey] - HlsBitrateByArea[floorKey]) * (area - floorKey) /
+                    (ceilingKey - floorKey) + HlsBitrateByArea[floorKey]);
+            }
+
+            return bitrate / (int)options.BitrateReduction + "k";
+        }
+
         public async Task<FFProbeResultDto> GetVideoInfoAsync(string videoFileAbsoluteUri)
         {
             var args = new[] {
@@ -542,31 +564,6 @@ namespace Etherna.VideoImporter.Services
             // Return values.
             outputVariantRefs = outputVariantRefsList.ToArray();
             return args;
-        }
-
-        private string GetH264BitrateArg(int height, int width)
-        {
-            int FindBitrateValue(int area)
-            {
-                //exact match, return it
-                if (HlsBitrateByArea.TryGetValue(area, out int value))
-                    return value;
-            
-                //if area is bigger than any in table, extend bitrate proportionally with last value
-                var maxKey = HlsBitrateByArea.Keys.Max();
-                if (maxKey < area)
-                    return area * HlsBitrateByArea[maxKey] / maxKey;
-            
-                //else, create linear interpolation between prev and next value
-                var floorKey = HlsBitrateByArea.Keys.OrderDescending().First(k => k < area);
-                var ceilingKey = HlsBitrateByArea.Keys.Order().First(k => k > area);
-
-                return (int)(((long)HlsBitrateByArea[ceilingKey] - HlsBitrateByArea[floorKey]) * (area - floorKey) /
-                    (ceilingKey - floorKey) + HlsBitrateByArea[floorKey]);
-            }
-
-            var bitrate = FindBitrateValue(height * width) / (int)options.BitrateReduction;
-            return bitrate + "k";
         }
 
         /// <summary>

@@ -206,7 +206,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             Assert.Same(encodedVideo, result);
-            Assert.Equal([1080, 720, 480, 360], requiredHeights!);
+            Assert.Equal([4320, 2160, 1440, 1080, 720, 480, 360], requiredHeights!);
             Assert.True(encodedDirectory.VideoDir.Exists());
             foreach (var variant in encodedVideo.Variants)
                 ioServiceMock.Verify(
