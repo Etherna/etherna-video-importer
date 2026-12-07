@@ -15,6 +15,7 @@
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
+using Etherna.VideoImporter.Extensions;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Services;
@@ -39,6 +40,7 @@ namespace Etherna.VideoImporter.Utilities
         IFFmpegService ffMpegService,
         IHttpClientFactory httpClientFactory,
         IIoService ioService,
+        TimeProvider timeProvider,
         IUFileProvider uFileProvider,
         IYoutubeClient youtubeClient)
         : IYoutubeDownloader
@@ -170,7 +172,7 @@ namespace Etherna.VideoImporter.Utilities
 
                 try
                 {
-                    var downloadStart = DateTime.UtcNow;
+                    var downloadStart = timeProvider.GetUtcNow();
                     await YoutubeClient.Videos.DownloadAsync(
                         [audioOnlyStream, videoOnlyStream],
                         closedCaptionTracks,
@@ -199,10 +201,10 @@ namespace Etherna.VideoImporter.Utilities
         }
 
         [SuppressMessage("ReSharper", "InconsistentNaming")]
-        private void PrintProgressLine(string message, double progressStatus, double totalSizeMB, DateTime startDateTime)
+        private void PrintProgressLine(string message, double progressStatus, double totalSizeMB, DateTimeOffset startDateTime)
         {
             // Calculate ETA.
-            var elapsedTime = DateTime.UtcNow - startDateTime;
+            var elapsedTime = timeProvider.GetUtcNow() - startDateTime;
             TimeSpan? eta = null;
             if (progressStatus != 0)
             {
@@ -217,7 +219,7 @@ namespace Etherna.VideoImporter.Utilities
                 $"{message} ({(progressStatus * 100):N2}%) {progressStatus * totalSizeMB:N2}MB of {totalSizeMB:N2}MB.");
 
             if (eta is not null)
-                strBuilder.Append(CultureInfo.InvariantCulture, $" ETA: {eta:hh\\:mm\\:ss}");
+                strBuilder.Append(CultureInfo.InvariantCulture, $" ETA: {eta.Value.ToDurationString()}");
 
             ioService.WriteProgress(strBuilder.ToString());
         }

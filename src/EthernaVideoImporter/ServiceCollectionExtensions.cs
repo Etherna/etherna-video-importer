@@ -83,6 +83,7 @@ namespace Etherna.VideoImporter
             services.AddTransient<IVideoUploaderService, VideoUploaderService>();
             services.AddSingleton<IFFmpegService, FFmpegService>();
             services.AddSingleton<ImportOutcome>(); //read by the program, after the run, for its exit code
+            services.AddSingleton(TimeProvider.System);
             services.AddSingleton<IUFileProvider>(sp =>
             {
                 var beeClient = sp.GetRequiredService<ISwarmClient>();

@@ -27,6 +27,7 @@ using Etherna.SwarmSdk.Stores;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Options;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using System;
 using System.Collections.Generic;
@@ -705,6 +706,33 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
+        public async Task UploadVideoAsync_WritesTheDaysOfTheTimeLeftWhenItIsADayOrMore()
+        {
+            // Setup.
+            //more chunks than a batch: the progress is written before the batches after the first one
+            var video = await BuildHlsVideoAsync(segmentsByVariant: 300);
+
+            //each batch takes a month
+            var timeProvider = new FakeTimeProvider();
+            gatewayServiceMock
+                .Setup(g => g.ChunksBulkUploadAsync(
+                    It.IsAny<SwarmChunk[]>(),
+                    It.IsAny<PostageBatchId>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback(() => timeProvider.Advance(TimeSpan.FromDays(30)))
+                .Returns(Task.CompletedTask);
+            var videoUploaderService = BuildVideoUploaderService(timeProvider: timeProvider);
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            ioServiceMock.Verify(
+                io => io.WriteProgress(It.IsRegex(@"^Uploading chunks .+\. ETA: \d+d \d{2}:\d{2}:\d{2}$")),
+                Times.AtLeastOnce);
+        }
+
+        [Fact]
         public async Task UploadVideoAsync_WritesTheSourceVideoIdTheMetadataBuildsFromTheIndexedOne()
         {
             // Setup.
@@ -733,12 +761,16 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
-        private async Task<Video> BuildHlsVideoAsync(bool withSubtitles = false, VideoMetadataBase? metadata = null)
+        private async Task<Video> BuildHlsVideoAsync(
+            bool withSubtitles = false,
+            VideoMetadataBase? metadata = null,
+            int segmentsByVariant = 2)
         {
             var videoEncoding = TestData.BuildHlsVideoEncoding(
                 uFileProvider,
                 projectDirectory.EncodedDirectory.VideoDir.DirPath,
-                [(360, 640), (720, 1280)]);
+                [(360, 640), (720, 1280)],
+                segmentsByVariant: segmentsByVariant);
 
             SubtitleFile[] subtitles = [];
             if (withSubtitles)
@@ -779,7 +811,9 @@ namespace Etherna.VideoImporter.Services
             ];
         }
 
-        private VideoUploaderService BuildVideoUploaderService(VideoUploaderServiceOptions? options = null) =>
+        private VideoUploaderService BuildVideoUploaderService(
+            VideoUploaderServiceOptions? options = null,
+            TimeProvider? timeProvider = null) =>
             new(
                 appVersionServiceMock.Object,
                 chunkService,
@@ -789,6 +823,7 @@ namespace Etherna.VideoImporter.Services
                 ioServiceMock.Object,
                 Microsoft.Extensions.Options.Options.Create(
                     options ?? new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true }),
+                timeProvider ?? TimeProvider.System,
                 videoManifestService);
 
         private static IEnumerable<FileBase> GetAllFiles(Video video)
