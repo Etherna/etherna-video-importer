@@ -618,6 +618,12 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             await Assert.ThrowsAnyAsync<Exception>(
                 () => videoUploaderService.UploadVideoAsync(video, true, true, OwnerAddress, projectDirectory));
+            gatewayServiceMock.Verify(
+                g => g.ChunksBulkUploadAsync(
+                    It.IsAny<SwarmChunk[]>(),
+                    It.IsAny<PostageBatchId>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Exactly(10)); //the attempts in a row before the upload fails
             VerifyNotPublished();
         }
 
