@@ -12,9 +12,9 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
-using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json.Serialization;
 
 namespace Etherna.VideoImporter.Models.FFmpeg
 {
@@ -25,7 +25,9 @@ namespace Etherna.VideoImporter.Models.FFmpeg
         internal sealed class FormatResult
         {
             // Properties.
-            public TimeSpan Duration { get; set; }
+            /// <summary>The duration in seconds, that FFprobe writes as a string</summary>
+            [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
+            public decimal Duration { get; set; }
         }
 
         internal sealed class StreamResult

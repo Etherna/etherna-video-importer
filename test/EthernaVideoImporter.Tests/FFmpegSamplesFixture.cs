@@ -51,7 +51,7 @@ namespace Etherna.VideoImporter
         /// <summary>An audio only file of 2 seconds</summary>
         public string AudioPath => audioPath.Value;
 
-        /// <summary>A 64x36 video of 25 hours at a frame by second, without any audio track</summary>
+        /// <summary>A 64x36 video of 100 hours at a frame every 10 seconds, without any audio track</summary>
         public string LongVideoPath => longVideoPath.Value;
 
         /// <summary>A 320x240 video of 2 seconds, with an audio track</summary>
@@ -82,7 +82,7 @@ namespace Etherna.VideoImporter
             var filePath = tempDirectory.GetPath("long.mp4");
             RunFFmpeg(
             [
-                "-f", "lavfi", "-i", "color=size=64x36:rate=1:duration=90000",
+                "-f", "lavfi", "-i", "color=size=64x36:rate=1/10:duration=360000",
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
                 filePath
             ]);

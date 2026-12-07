@@ -77,7 +77,7 @@ namespace Etherna.VideoImporter.Services
             var result = await DecodeAsync(ffMpegService, samples.LongVideoPath);
 
             // Assert.
-            Assert.Equal(TimeSpan.FromHours(25), result.Duration);
+            Assert.Equal(TimeSpan.FromHours(100), result.Duration);
         }
 
         [FFmpegFact]
@@ -257,6 +257,20 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             Assert.Equal([(360, 640), (240, 428)], result.Variants.Select(v => (v.Height, v.Width)));
+        }
+
+        [FFmpegFact]
+        public async Task EncodeVideoAsync_EncodesAVideoLongerThanADay()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+
+            // Action.
+            var result = await EncodeAsync(ffMpegService, samples.LongVideoPath, VideoType.Hls, [360]);
+
+            // Assert.
+            //FFmpeg writes the hours of the duration without a limit, with three digits from 100 hours on
+            Assert.Equal(TimeSpan.FromHours(100), result.Duration);
         }
 
         [FFmpegFact]
@@ -584,7 +598,7 @@ namespace Etherna.VideoImporter.Services
             var result = await ffMpegService.GetVideoInfoAsync(samples.VideoPath);
 
             // Assert.
-            Assert.InRange(result.Format.Duration.TotalSeconds, 1.9, 2.2);
+            Assert.InRange(result.Format.Duration, 1.9m, 2.2m);
             var stream = Assert.Single(result.Streams);
             Assert.Equal((720, 1280), (stream.Height, stream.Width));
         }
