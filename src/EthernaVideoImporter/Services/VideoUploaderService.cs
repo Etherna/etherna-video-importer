@@ -249,7 +249,7 @@ namespace Etherna.VideoImporter.Services
             
             int totalUploaded = 0;
             var uploadStartDateTime = timeProvider.GetUtcNow();
-            for (int retry = 0; retry < BeeMaxRetry && totalUploaded < chunkFiles.Length; retry++)
+            for (int retry = 0; totalUploaded < chunkFiles.Length; retry++)
             {
                 // Skip with dry run.
                 if (options.IsDryRun)
@@ -291,6 +291,7 @@ namespace Etherna.VideoImporter.Services
                     }
                 }
                 catch (Exception e) when (
+                    retry + 1 < BeeMaxRetry && //the failure of the last attempt fails the upload
                     (e is HttpRequestException
                         or InvalidOperationException
                         or WebSocketException
@@ -300,12 +301,8 @@ namespace Etherna.VideoImporter.Services
                 {
                     ioService.WriteErrorLine($"Error uploading chunks");
                     ioService.WriteException(e);
-
-                    if (retry + 1 < BeeMaxRetry)
-                    {
-                        ioService.WriteLine("Retry...");
-                        await Task.Delay(UploadRetryTimeSpan);
-                    }
+                    ioService.WriteLine("Retry...");
+                    await Task.Delay(UploadRetryTimeSpan);
                 }
             }
             
