@@ -48,6 +48,7 @@ namespace Etherna.VideoImporter.Services
         Hasher hasher,
         IIoService ioService,
         IOptions<VideoUploaderServiceOptions> options,
+        TimeProvider timeProvider,
         IVideoManifestService videoManifestService)
         : IVideoUploaderService
     {
@@ -217,7 +218,7 @@ namespace Etherna.VideoImporter.Services
             
             //video manifest
             //a manifest updating a published one keeps the first creation date of the video
-            var manifestDateTime = DateTimeOffset.Now;
+            var manifestDateTime = timeProvider.GetUtcNow();
             var videoManifest = new VideoManifest(
                 video.AspectRatio,
                 video.FirstCreatedAt ?? manifestDateTime,
@@ -247,7 +248,7 @@ namespace Etherna.VideoImporter.Services
             ioService.WriteLine($"Start uploading {chunkFiles.Length} chunks...");
             
             int totalUploaded = 0;
-            var uploadStartDateTime = DateTime.UtcNow;
+            var uploadStartDateTime = timeProvider.GetUtcNow();
             for (int retry = 0; retry < BeeMaxRetry && totalUploaded < chunkFiles.Length; retry++)
             {
                 // Skip with dry run.
@@ -256,11 +257,11 @@ namespace Etherna.VideoImporter.Services
 
                 try
                 {
-                    var lastUpdateDateTime = DateTime.UtcNow;
+                    var lastUpdateDateTime = timeProvider.GetUtcNow();
                     
                     while (totalUploaded < chunkFiles.Length)
                     {
-                        var now = DateTime.UtcNow;
+                        var now = timeProvider.GetUtcNow();
                         if (now - lastUpdateDateTime > TimeSpan.FromSeconds(1))
                         {
                             PrintProgressLine(
@@ -422,10 +423,10 @@ namespace Etherna.VideoImporter.Services
             return batchId;
         }
 
-        private void PrintProgressLine(string message, long uploadedChunks, long totalChunks, DateTime startDateTime)
+        private void PrintProgressLine(string message, long uploadedChunks, long totalChunks, DateTimeOffset startDateTime)
         {
             // Calculate ETA.
-            var elapsedTime = DateTime.UtcNow - startDateTime;
+            var elapsedTime = timeProvider.GetUtcNow() - startDateTime;
             TimeSpan? eta = null;
             var progressStatus = (double)uploadedChunks / totalChunks;
             if (progressStatus != 0)
@@ -441,7 +442,7 @@ namespace Etherna.VideoImporter.Services
                 $"{message} ({(progressStatus * 100):N2}%) {uploadedChunks} chunks of {totalChunks}.");
 
             if (eta is not null)
-                strBuilder.Append(CultureInfo.InvariantCulture, $" ETA: {eta:hh\\:mm\\:ss}");
+                strBuilder.Append(CultureInfo.InvariantCulture, $" ETA: {eta.Value.ToDurationString()}");
 
             ioService.WriteProgress(strBuilder.ToString());
         }

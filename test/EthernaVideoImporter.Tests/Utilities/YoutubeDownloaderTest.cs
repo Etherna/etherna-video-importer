@@ -21,6 +21,7 @@ using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.FFmpeg;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Services;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using SkiaSharp;
 using System;
@@ -44,6 +45,7 @@ namespace Etherna.VideoImporter.Utilities
         private readonly ProjectDirectory projectDirectory;
         private readonly FFmpegSamplesFixture samples;
         private readonly TempDirectory tempDirectory = new();
+        private readonly FakeTimeProvider timeProvider = new();
         private readonly IUFileProvider uFileProvider = TestData.BuildUFileProvider();
         private readonly YoutubeDownloader youtubeDownloader;
 
@@ -73,6 +75,7 @@ namespace Etherna.VideoImporter.Utilities
                 ffMpegService,
                 fakeYouTube.BuildHttpClientFactory(),
                 ioServiceMock.Object,
+                timeProvider,
                 uFileProvider,
                 fakeYouTube.Client);
         }
@@ -258,6 +261,25 @@ namespace Etherna.VideoImporter.Utilities
                 () => youtubeDownloader.BuildVideoFromMetadataAsync(false, null!, projectDirectory));
             await Assert.ThrowsAsync<ArgumentNullException>(
                 () => youtubeDownloader.BuildVideoFromMetadataAsync(false, metadata, null!));
+        }
+
+        [FFmpegFact]
+        public async Task BuildVideoFromMetadataAsync_WritesTheDaysOfTheTimeLeftWhenItIsADayOrMore()
+        {
+            // Setup.
+            AddVideoWithStreams();
+            var metadata = BuildMetadata();
+
+            //each read of the clock is a year after the one before
+            timeProvider.AutoAdvanceAmount = TimeSpan.FromDays(365);
+
+            // Action.
+            await youtubeDownloader.BuildVideoFromMetadataAsync(false, metadata, projectDirectory);
+
+            // Assert.
+            ioServiceMock.Verify(
+                io => io.WriteProgress(It.IsRegex(@"^Downloading and mux .+\. ETA: \d+d \d{2}:\d{2}:\d{2}$")),
+                Times.AtLeastOnce);
         }
 
         [Fact]

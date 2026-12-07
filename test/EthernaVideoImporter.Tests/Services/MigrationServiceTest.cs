@@ -383,6 +383,7 @@ namespace Etherna.VideoImporter.Services
                 Mock.Of<IIoService>(),
                 Microsoft.Extensions.Options.Options.Create(
                     new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true }),
+                TimeProvider.System,
                 videoManifestService);
             await videoUploaderService.UploadVideoAsync(
                 video,
