@@ -42,7 +42,7 @@ namespace Etherna.VideoImporter.Services
     internal sealed partial class FFmpegService : IFFmpegService
     {
         // Consts.
-        [GeneratedRegex(@"\s*Duration: (?<d>\d{2}:\d{2}:\d{2}\.\d{2})")]
+        [GeneratedRegex(@"\s*Duration: (?<h>\d+):(?<m>\d{2}):(?<s>\d{2})\.(?<c>\d{2})")]
         private static partial Regex DurationRegex();
         private readonly Dictionary<int, int> HlsBitrateByArea;
         private const string HlsMasterPlaylistName = "master.m3u8";
@@ -101,6 +101,7 @@ namespace Etherna.VideoImporter.Services
             var mainFile = await FileBase.BuildFromUFileAsync(
                 uFileProvider.BuildNewUFile(mainFileAbsoluteUri));
             var ffProbeResult = await GetVideoInfoAsync(mainFileAbsoluteUri.OriginalUri);
+            var duration = TimeSpan.FromTicks((long)(ffProbeResult.Format.Duration * TimeSpan.TicksPerSecond));
             
             // Get main file directory.
             var masterFileDirectory = mainFileUri.TryGetParentDirectoryAsAbsoluteUri();
@@ -120,7 +121,7 @@ namespace Etherna.VideoImporter.Services
                     //if is a master playlist
                     if (masterPlaylist is not null) 
                         return await hlsService.ParseVideoEncodingFromHlsMasterPlaylistFileAsync(
-                            ffProbeResult.Format.Duration,
+                            duration,
                             mainFile,
                             swarmAddress,
                             masterPlaylist,
@@ -134,7 +135,7 @@ namespace Etherna.VideoImporter.Services
                         ffProbeResult.Streams.First(s => s.Height != 0).Width,
                         chunkStore);
                     return new HlsVideoEncoding(
-                        ffProbeResult.Format.Duration,
+                        duration,
                         masterFileDirectory.OriginalUri,
                         null,
                         [variant]);
@@ -143,7 +144,7 @@ namespace Etherna.VideoImporter.Services
                 //mp4
                 case ".mp4":
                     return new Mp4VideoEncoding(
-                        ffProbeResult.Format.Duration,
+                        duration,
                         masterFileDirectory.OriginalUri,
                         [
                             new SingleFileVideoVariant(
@@ -159,7 +160,7 @@ namespace Etherna.VideoImporter.Services
                 //all other encodings from a single file
                 default:
                     return new UndefinedVideoEncoding(
-                        ffProbeResult.Format.Duration,
+                        duration,
                         masterFileDirectory.OriginalUri,
                         [
                             new SingleFileVideoVariant(
@@ -298,8 +299,12 @@ namespace Etherna.VideoImporter.Services
                         var durationMatch = DurationRegex().Match(trimmedLine);
                         if (durationMatch.Success)
                         {
-                            var durationStr = durationMatch.Groups["d"].Value;
-                            duration = TimeSpan.Parse(durationStr, CultureInfo.InvariantCulture);
+                            //FFmpeg writes the hours without a limit, a TimeSpan reads them up to 23
+                            duration = TimeSpan.FromHours(
+                                int.Parse(durationMatch.Groups["h"].Value, CultureInfo.InvariantCulture),
+                                long.Parse(durationMatch.Groups["m"].Value, CultureInfo.InvariantCulture),
+                                long.Parse(durationMatch.Groups["s"].Value, CultureInfo.InvariantCulture),
+                                long.Parse(durationMatch.Groups["c"].Value, CultureInfo.InvariantCulture) * 10);
                         }
                     }
                 }
@@ -438,7 +443,6 @@ namespace Etherna.VideoImporter.Services
                 "-show_entries", "format=duration",
                 "-show_entries", "stream=width,height",
                 "-of", "json",
-                "-sexagesimal",
                 videoFileAbsoluteUri};
 
             var command = Command.Run(await GetFFprobeBinaryPathAsync(), args.Cast<object>());
