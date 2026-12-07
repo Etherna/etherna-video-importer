@@ -51,9 +51,15 @@ namespace Etherna.VideoImporter.Services
         {
             ArgumentNullException.ThrowIfNull(indexedVideos);
 
+            // From all indexed videos, select only videos where:
+            // - The index has a valid manifest of the video   (it gives the personal data from it: without one,
+            //                                                  the video can be of this importer too)
+            // - Importer was not this same client             (not remove videos of this importer)
             return RemoveVideosFromIndexAsync(
                 "Start removing videos not generated with this tool",
-                indexedVideos.Where(v => v.PersonalData?.ClientName != CommonConsts.ImporterIdentifier),
+                indexedVideos.Where(v =>
+                    v.LastValidManifestReference is not null &&
+                    v.PersonalData?.ClientName != CommonConsts.ImporterIdentifier),
                 VideoRemovalReason.Unrecognized,
                 unpinRemovedVideos,
                 cancellationToken);

@@ -63,8 +63,8 @@ namespace Etherna.VideoImporter.Services
             IndexedVideo[] indexedVideos =
             [
                 BuildIndexedVideo("removed", clientName: "another-client", manifestReferenceSeed: 1),
-                BuildIndexedVideo("kept", clientName: CommonConsts.ImporterIdentifier),
-                BuildIndexedVideo("removed-too", clientName: "another-client")
+                BuildIndexedVideo("kept", clientName: CommonConsts.ImporterIdentifier, manifestReferenceSeed: 2),
+                BuildIndexedVideo("removed-too", clientName: "another-client", manifestReferenceSeed: 3)
             ];
             var cleanerVideoService = BuildCleanerVideoService();
 
@@ -80,7 +80,7 @@ namespace Etherna.VideoImporter.Services
                 Assert.Null(r.Exception);
                 Assert.Equal(VideoRemovalReason.Unrecognized, r.Reason);
             });
-            Assert.Equal([TestData.BuildReference(1), null], results.Select(r => r.Reference));
+            Assert.Equal([TestData.BuildReference(1), TestData.BuildReference(3)], results.Select(r => r.Reference));
             VerifyRemovedFromIndex("removed", "removed-too");
         }
 
@@ -162,8 +162,8 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             IndexedVideo[] indexedVideos =
             [
-                BuildIndexedVideo("failing", clientName: "another-client"),
-                BuildIndexedVideo("removed", clientName: "another-client")
+                BuildIndexedVideo("failing", clientName: "another-client", manifestReferenceSeed: 1),
+                BuildIndexedVideo("removed", clientName: "another-client", manifestReferenceSeed: 2)
             ];
             var exception = new HttpRequestException("index unavailable");
             ethernaIndexClientMock
@@ -191,8 +191,8 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             IndexedVideo[] indexedVideos =
             [
-                BuildIndexedVideo("first", clientName: "another-client"),
-                BuildIndexedVideo("second", clientName: "another-client")
+                BuildIndexedVideo("first", clientName: "another-client", manifestReferenceSeed: 1),
+                BuildIndexedVideo("second", clientName: "another-client", manifestReferenceSeed: 2)
             ];
             var sessionEndedException = new EthernaSessionEndedException("The session is over, sign in again");
             ethernaIndexClientMock
@@ -413,7 +413,7 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             IndexedVideo[] indexedVideos =
             [
-                BuildIndexedVideo("exogenous", clientName: "another-client")
+                BuildIndexedVideo("exogenous", clientName: "another-client", manifestReferenceSeed: 1)
             ];
             var cleanerVideoService = BuildCleanerVideoService(isDryRun: true);
 
@@ -433,7 +433,7 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             IndexedVideo[] indexedVideos =
             [
-                BuildIndexedVideo("canceled", clientName: "another-client")
+                BuildIndexedVideo("canceled", clientName: "another-client", manifestReferenceSeed: 1)
             ];
             using var cancellationTokenSource = new CancellationTokenSource();
             ethernaIndexClientMock
@@ -539,16 +539,19 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             IndexedVideo[] indexedVideos =
             [
-                BuildIndexedVideo("exogenous", clientName: "another-client")
+                BuildIndexedVideo("missing", sourceId: "source-1")
             ];
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
-            await cleanerVideoService.DeleteExogenousVideosAsync(indexedVideos, true, TestContext.Current.CancellationToken)
+            await cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
+                    BuildSourceListing(),
+                    indexedVideos,
+                    true, TestContext.Current.CancellationToken)
                 .ToArrayAsync(TestContext.Current.CancellationToken);
 
             // Assert.
-            VerifyRemovedFromIndex("exogenous");
+            VerifyRemovedFromIndex("missing");
             VerifyUnpinned();
         }
 
