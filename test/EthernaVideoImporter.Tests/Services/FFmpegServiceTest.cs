@@ -36,7 +36,7 @@ namespace Etherna.VideoImporter.Services
         private readonly Mock<IIoService> ioServiceMock = new();
         private readonly FFmpegSamplesFixture samples;
         private readonly TempDirectory tempDirectory = new();
-        private readonly IUFileProvider uFileProvider = TestData.BuildUFileProvider();
+        private readonly IUFileProvider uFileProvider = FakeWebServer.BuildUFileProvider();
 
         // Constructor and dispose.
         public FFmpegServiceTest(FFmpegSamplesFixture samples)
@@ -146,6 +146,37 @@ namespace Etherna.VideoImporter.Services
         }
 
         [FFmpegFact]
+        public async Task DecodeVideoEncodingFromUUriAsync_DecodesAnOnlineHlsMasterPlaylist()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+            using var mainServer = new FakeWebServer();
+            using var otherServer = new FakeWebServer();
+            var masterPlaylistUrl = await PublishOnlineHlsVideoAsync(ffMpegService, mainServer, otherServer);
+
+            // Action.
+            var result = await ffMpegService.DecodeVideoEncodingFromUUriAsync(
+                new BasicUUri(masterPlaylistUrl, UUriKind.OnlineAbsolute));
+
+            // Assert.
+            var encoding = Assert.IsType<HlsVideoEncoding>(result);
+            Assert.InRange(encoding.Duration.TotalSeconds, 1.9, 2.2);
+            Assert.Equal([(720, 1280), (360, 640)], encoding.Variants.Select(v => (v.Height, v.Width)));
+
+            //the uris of a playlist are resolved against its url: a relative one from the directory of the
+            //playlist, keeping its query, and an absolute one as it is
+            Assert.Equal(
+                [$"{mainServer.BaseUrl}videos/720p/playlist.m3u8", $"{otherServer.BaseUrl}360p/playlist.m3u8"],
+                encoding.Variants.Select(v => v.EntryFile.UUri.OriginalUri));
+            Assert.Equal(
+                [$"{mainServer.BaseUrl}videos/720p/0.ts?token=abc", $"{otherServer.BaseUrl}360p/0.ts"],
+                encoding.Variants
+                    .Cast<HlsVideoVariant>()
+                    .SelectMany(v => v.HlsSegmentFiles)
+                    .Select(s => s.UUri.OriginalUri));
+        }
+
+        [FFmpegFact]
         public async Task DecodeVideoEncodingFromUUriAsync_DecodesAnotherContainerAsAnUndefinedEncoding()
         {
             // Setup.
@@ -244,6 +275,39 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             //the source is not upscaled: its own resolution is the only one left
             Assert.Equal([(240, 320)], result.Variants.Select(v => (v.Height, v.Width)));
+        }
+
+        [FFmpegFact]
+        public async Task EncodeVideoAsync_EncodesAnOnlineHlsVariant()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+            using var mainServer = new FakeWebServer();
+            using var otherServer = new FakeWebServer();
+            var onlineEncoding = await ffMpegService.DecodeVideoEncodingFromUUriAsync(
+                new BasicUUri(
+                    await PublishOnlineHlsVideoAsync(ffMpegService, mainServer, otherServer),
+                    UUriKind.OnlineAbsolute));
+            var outputDirectory = tempDirectory.GetPath("encoded-from-online");
+
+            // Action.
+            var result = await ffMpegService.EncodeVideoAsync(
+                onlineEncoding.BestVariant,
+                [720, 360],
+                VideoType.Hls,
+                outputDirectory);
+
+            // Assert.
+            //the variant is read from its url, and encoded into local files
+            var encoding = Assert.IsType<HlsVideoEncoding>(result);
+            Assert.InRange(encoding.Duration.TotalSeconds, 1.9, 2.2);
+            Assert.Equal([(720, 1280), (360, 640)], encoding.Variants.Select(v => (v.Height, v.Width)));
+            Assert.Equal(
+                [
+                    Path.Combine(outputDirectory, "720p", "playlist.m3u8"),
+                    Path.Combine(outputDirectory, "360p", "playlist.m3u8")
+                ],
+                encoding.Variants.Select(v => v.EntryFile.UUri.OriginalUri));
         }
 
         [FFmpegFact]
@@ -524,5 +588,35 @@ namespace Etherna.VideoImporter.Services
                 outputHeights,
                 outputType,
                 outputDirectory ?? tempDirectory.GetPath("encoded"));
+
+        /// <summary>
+        /// Publish an HLS video on two servers, and get the url of its master playlist. The playlist lists the
+        /// 720p stream with a relative uri, whose segments have a query, and the 360p one, which is only on the
+        /// other server, with its url
+        /// </summary>
+        private async Task<string> PublishOnlineHlsVideoAsync(
+            FFmpegService ffMpegService,
+            FakeWebServer mainServer,
+            FakeWebServer otherServer)
+        {
+            var videoDirectory = Path.Combine(mainServer.DirPath, "videos");
+            await EncodeAsync(ffMpegService, samples.VideoPath, VideoType.Hls, [720, 360], videoDirectory);
+            Directory.Move(Path.Combine(videoDirectory, "360p"), Path.Combine(otherServer.DirPath, "360p"));
+
+            var masterPlaylistPath = Path.Combine(videoDirectory, "master.m3u8");
+            File.WriteAllText(
+                masterPlaylistPath,
+                File.ReadAllText(masterPlaylistPath).Replace(
+                    "360p/playlist.m3u8",
+                    $"{otherServer.BaseUrl}360p/playlist.m3u8",
+                    StringComparison.Ordinal));
+
+            var streamPlaylistPath = Path.Combine(videoDirectory, "720p", "playlist.m3u8");
+            File.WriteAllText(
+                streamPlaylistPath,
+                File.ReadAllText(streamPlaylistPath).Replace(".ts", ".ts?token=abc", StringComparison.Ordinal));
+
+            return $"{mainServer.BaseUrl}videos/master.m3u8";
+        }
     }
 }
