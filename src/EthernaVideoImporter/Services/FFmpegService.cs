@@ -231,13 +231,30 @@ namespace Etherna.VideoImporter.Services
             {
                 case VideoType.Dash: throw new NotImplementedException();
                 case VideoType.Hls:
+                {
+                    // Find if the input has an audio stream to encode.
+                    //a probe that fails is not an input without audio
+                    var audioProbeCommand = Command.Run(
+                        await GetFFprobeBinaryPathAsync(),
+                        "-v", "error",
+                        "-select_streams", "a:0",
+                        "-show_entries", "stream=index",
+                        "-of", "csv=p=0",
+                        inputVideoVariant.EntryFile.UUri.ToAbsoluteUri().OriginalUri);
+                    var audioProbeResult = await audioProbeCommand.Task;
+                    if (!audioProbeResult.Success)
+                        throw new InvalidOperationException(
+                            $"ffprobe command failed with exit code {audioProbeResult.ExitCode}: {audioProbeResult.StandardError}");
+
                     args = BuildHlsFFmpegCommandArgs(
                         inputVideoVariant,
+                        !string.IsNullOrWhiteSpace(audioProbeResult.StandardOutput),
                         outputHeights,
                         outputDirectory,
                         out masterPlaylistPath,
                         out outputVariantRefs);
                     break;
+                }
                 case VideoType.Mp4:
                     args = BuildMp4FFmpegCommandArgs(
                         inputVideoVariant,
@@ -445,6 +462,7 @@ namespace Etherna.VideoImporter.Services
         [SuppressMessage("ReSharper", "AppendToCollectionExpression")]
         private List<string> BuildHlsFFmpegCommandArgs(
             VideoVariantBase inputVariant,
+            bool encodeAudio,
             int[] outputHeights,
             string outputDirectory,
             out string masterPlaylistPath,
@@ -481,7 +499,10 @@ namespace Etherna.VideoImporter.Services
             foreach (var _ in outputResolutions)                                                    //map input to streams
             {
                 args.Add("-map"); args.Add("0:v:0");
-                args.Add("-map"); args.Add("0:a:0");
+                if (encodeAudio)
+                {
+                    args.Add("-map"); args.Add("0:a:0");
+                }
             }
             for (int i = 0; i < outputResolutions.Length; i++)                                      //build output streams
             {
@@ -498,7 +519,9 @@ namespace Etherna.VideoImporter.Services
             args.Add("-hls_segment_filename"); args.Add(Path.Combine(outputDirectory, "%v/%d.ts")); //segments filename
             args.Add("-var_stream_map");                                                            //map output streams
             args.Add(string.Join(' ', outputResolutions.Select(
-                (res, i) => $"v:{i},a:{i},name:{res.height}p")));
+                (res, i) => encodeAudio ?
+                    $"v:{i},a:{i},name:{res.height}p" :
+                    $"v:{i},name:{res.height}p")));
             args.Add("-master_pl_name"); args.Add(HlsMasterPlaylistName);                           //master playlist name
             args.Add(Path.Combine(outputDirectory, "%v", HlsStreamPlaylistName));                   //stream playlist names
             

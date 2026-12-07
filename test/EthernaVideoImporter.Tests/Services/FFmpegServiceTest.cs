@@ -253,10 +253,10 @@ namespace Etherna.VideoImporter.Services
             var ffMpegService = BuildFFmpegService();
 
             // Action.
-            var result = await EncodeAsync(ffMpegService, samples.VideoWithoutAudioPath, VideoType.Hls, [360]);
+            var result = await EncodeAsync(ffMpegService, samples.VideoWithoutAudioPath, VideoType.Hls, [360, 240]);
 
             // Assert.
-            Assert.Equal([(360, 640)], result.Variants.Select(v => (v.Height, v.Width)));
+            Assert.Equal([(360, 640), (240, 428)], result.Variants.Select(v => (v.Height, v.Width)));
         }
 
         [FFmpegFact]
@@ -352,6 +352,16 @@ namespace Etherna.VideoImporter.Services
                 var videoInfo = await ffMpegService.GetVideoInfoAsync(variant.EntryFile.UUri.OriginalUri);
                 Assert.Equal((variant.Height, variant.Width), (videoInfo.Streams.Single().Height, videoInfo.Streams.Single().Width));
             }
+
+            //each variant keeps the audio of the source: the master playlist lists its codec with the video one
+            var masterPlaylistLines = await File.ReadAllLinesAsync(
+                encoding.MasterFile.UUri.OriginalUri,
+                TestContext.Current.CancellationToken);
+            Assert.Equal(
+                3,
+                masterPlaylistLines.Count(l =>
+                    l.StartsWith("#EXT-X-STREAM-INF", StringComparison.Ordinal) &&
+                    l.Contains("mp4a", StringComparison.Ordinal)));
         }
 
         [FFmpegFact]
@@ -415,6 +425,21 @@ namespace Etherna.VideoImporter.Services
             //the message is checked by another test
             await Assert.ThrowsAnyAsync<InvalidOperationException>(
                 () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, tempDirectory.GetPath("encoded")));
+        }
+
+        [FFmpegFact]
+        public async Task EncodeVideoAsync_ThrowsWhenTheAudioOfAnHlsSourceCanNotBeProbed()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+            var notAVideoFile = TestData.CreateFile(uFileProvider, tempDirectory.GetPath("not-a-video.mp4"), "text");
+            var inputVariant = new SingleFileVideoVariant(notAVideoFile, 720, 1280);
+
+            // Assert.
+            //a source that FFprobe can't read is not taken for a video without audio
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Hls, tempDirectory.GetPath("encoded")));
+            Assert.StartsWith("ffprobe command failed with exit code", exception.Message, StringComparison.Ordinal);
         }
 
         [Theory]
