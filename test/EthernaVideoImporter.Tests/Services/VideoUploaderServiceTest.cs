@@ -218,6 +218,28 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
+        public async Task UploadVideoAsync_CreatesAManifestWithTheAspectRatioOfItsThumbnails()
+        {
+            // Setup.
+            //a 16:9 video with 4:3 thumbnails, as the one a json list can give
+            var video = await BuildHlsVideoAsync(thumbnails: await BuildThumbnailsAsync((48, 36), (96, 72)));
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                video.EthernaPermalinkReference!.Value,
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+            var manifest = publishedManifest.Manifest;
+            Assert.NotNull(manifest);
+            Assert.NotNull(manifest.Thumbnail);
+            Assert.Equal(16f / 9, manifest.AspectRatio);
+            Assert.Equal(4f / 3, manifest.Thumbnail.AspectRatio);
+        }
+
+        [Fact]
         public async Task UploadVideoAsync_CreatesAManifestWithTheVideoData()
         {
             // Setup.
@@ -267,7 +289,7 @@ namespace Etherna.VideoImporter.Services
                 manifest.VideoSources.Select(s => s.Metadata.TotalSourceSize));
 
             Assert.NotNull(manifest.Thumbnail);
-            Assert.Equal(video.AspectRatio, manifest.Thumbnail.AspectRatio);
+            Assert.Equal(video.ThumbnailAspectRatio, manifest.Thumbnail.AspectRatio);
             Assert.Equal(video.ThumbnailBlurhash, manifest.Thumbnail.Blurhash);
             Assert.Equal([48, 96], manifest.Thumbnail.Sources.Select(s => s.Metadata.Width));
 
@@ -691,7 +713,7 @@ namespace Etherna.VideoImporter.Services
                 uFileProvider,
                 projectDirectory.EncodedDirectory.VideoDir.DirPath,
                 [(360, 640), (720, 1280)]);
-            var video = new Video(BuildMetadata(), [], await BuildThumbnailsAsync(), videoEncoding);
+            var video = new Video(BuildMetadata(), [], await BuildThumbnailsAsync((48, 27), (96, 54)), videoEncoding);
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
@@ -770,7 +792,8 @@ namespace Etherna.VideoImporter.Services
         private async Task<Video> BuildHlsVideoAsync(
             bool withSubtitles = false,
             VideoMetadataBase? metadata = null,
-            int segmentsByVariant = 2)
+            int segmentsByVariant = 2,
+            ThumbnailFile[]? thumbnails = null)
         {
             var videoEncoding = TestData.BuildHlsVideoEncoding(
                 uFileProvider,
@@ -793,28 +816,28 @@ namespace Etherna.VideoImporter.Services
                 ];
             }
 
-            return new Video(metadata ?? BuildMetadata(), subtitles, await BuildThumbnailsAsync(), videoEncoding);
+            return new Video(
+                metadata ?? BuildMetadata(),
+                subtitles,
+                thumbnails ?? await BuildThumbnailsAsync((48, 27), (96, 54)),
+                videoEncoding);
         }
 
         private TestVideoMetadata BuildMetadata() =>
             new(videoProviderMock.Object, SourceId, "My title", "My description", TimeSpan.FromSeconds(12));
 
-        private async Task<ThumbnailFile[]> BuildThumbnailsAsync()
+        private async Task<ThumbnailFile[]> BuildThumbnailsAsync(params (int Width, int Height)[] sizes)
         {
             var thumbnailsDirectory = projectDirectory.EncodedDirectory.ThumbnailDir.CreateDirectory();
-            return
-            [
-                await TestData.CreateThumbnailFileAsync(
+
+            List<ThumbnailFile> thumbnails = [];
+            foreach (var (width, height) in sizes)
+                thumbnails.Add(await TestData.CreateThumbnailFileAsync(
                     uFileProvider,
-                    Path.Combine(thumbnailsDirectory.FullName, "27.jpg"),
-                    48,
-                    27),
-                await TestData.CreateThumbnailFileAsync(
-                    uFileProvider,
-                    Path.Combine(thumbnailsDirectory.FullName, "54.jpg"),
-                    96,
-                    54)
-            ];
+                    Path.Combine(thumbnailsDirectory.FullName, $"{height}.jpg"),
+                    width,
+                    height));
+            return thumbnails.ToArray();
         }
 
         private VideoUploaderService BuildVideoUploaderService(
