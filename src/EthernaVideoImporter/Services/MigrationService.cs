@@ -182,10 +182,12 @@ namespace Etherna.VideoImporter.Services
                 var width = (int)(height * manifest.AspectRatio);
                 
                 // Get video source file.
+                //the uri of a source is relative to the manifest
+                var videoSourceAddress = videoSource.Uri.ToSwarmAddress(manifestReference);
                 var videoFile = await FileBase.BuildFromUFileAsync(
-                    uFileProvider.BuildNewUFile(new SwarmUUri(videoSource.Uri)));
+                    uFileProvider.BuildNewUFile(new SwarmUUri(videoSourceAddress)));
                 videoFile.SwarmReference = await SwarmAddressResolver.ResolveReferenceAsync(
-                    videoSource.Uri.ToSwarmAddress(manifestReference), chunkStore);
+                    videoSourceAddress, chunkStore);
                 
                 // Build and add variant.
                 videoVariants.Add(
@@ -195,9 +197,13 @@ namespace Etherna.VideoImporter.Services
                         width));
             }
             
+            //the directory of the encoding is the one of the mp4 sources in the manifest: a new manifest
+            //lists each source at its path relative to it
             return new Mp4VideoEncoding(
                 manifest.Duration,
-                null,
+                new SwarmAddress(
+                    manifestReference,
+                    VideoManifestVideoSource.GetManifestVideoSourceBaseDirectory(VideoType.Mp4)).ToString(),
                 videoVariants.ToArray());
         }
     }
