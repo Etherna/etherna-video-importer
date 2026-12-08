@@ -16,6 +16,7 @@ using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Users.Index.Models;
 using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Models.Domain;
+using Etherna.VideoImporter.Models.Domain.Directories;
 using System.Threading.Tasks;
 
 namespace Etherna.VideoImporter.Services
@@ -24,6 +25,12 @@ namespace Etherna.VideoImporter.Services
     {
         // Methods.
         OperationType DecideOperation(IndexedVideo alreadyIndexedVideo, VideoMetadataBase sourceMetadata);
+
+        Task<SubtitleFile> DownloadSubtitleFileAsync(
+            SwarmReference manifestReference,
+            SwarmUri captionSourceUri,
+            VideoManifestCaptionSource captionSource,
+            EncodedSubtitlesDirectory subtitlesDirectory);
         
         Task<ThumbnailFile> DownloadThumbnailFile(SwarmReference manifestReference, SwarmUri thumbSourceUri);
 

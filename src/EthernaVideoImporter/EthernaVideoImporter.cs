@@ -459,6 +459,15 @@ namespace Etherna.VideoImporter
             Video video;
             try
             {
+                // Download subtitles.
+                List<SubtitleFile> subtitleFiles = [];
+                foreach (var (captionSourceUri, captionSource) in lastValidManifest.Manifest.CaptionSources)
+                    subtitleFiles.Add(await migrationService.DownloadSubtitleFileAsync(
+                        lastValidManifest.Reference,
+                        captionSourceUri,
+                        captionSource,
+                        projectDirectory.EncodedDirectory.SubtitlesDir));
+
                 // Download thumbnail.
                 List<ThumbnailFile> thumbnailFiles = [];
                 foreach (var thumbnailSource in lastValidManifest.Manifest.Thumbnail?.Sources ?? [])
@@ -473,7 +482,7 @@ namespace Etherna.VideoImporter
                 
                 video = new Video(
                     sourceMetadata,
-                    [],
+                    subtitleFiles.ToArray(),
                     thumbnailFiles.ToArray(),
                     videoEncoding)
                 {

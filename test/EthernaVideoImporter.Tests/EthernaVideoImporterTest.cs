@@ -1118,7 +1118,7 @@ namespace Etherna.VideoImporter
             migrationServiceMock
                 .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
                 .Returns(OperationType.UpdateManifest);
-            var (thumbnail, videoEncoding) = await SetupMigrableManifestAsync();
+            var (subtitle, thumbnail, videoEncoding) = await SetupMigrableManifestAsync();
             var importer = BuildImporter();
 
             // Action.
@@ -1136,6 +1136,7 @@ namespace Etherna.VideoImporter
             Assert.Equal(ExistingManifestCreatedAt, uploadCall.Video.FirstCreatedAt);
             Assert.Equal(indexedVideo.PersonalData!.SourceVideoId, uploadCall.Video.IndexedSourceVideoId);
             Assert.Same(sourceMetadata, uploadCall.Video.Metadata);
+            Assert.Equal([subtitle], uploadCall.Video.SubtitleFiles);
             Assert.Equal([thumbnail], uploadCall.Video.ThumbnailFiles);
             Assert.Same(videoEncoding, uploadCall.Video.VideoEncoding);
             videoProviderMock.Verify(
@@ -1308,10 +1309,18 @@ namespace Etherna.VideoImporter
             return indexedVideos;
         }
 
-        private async Task<(ThumbnailFile Thumbnail, VideoEncodingBase VideoEncoding)> SetupMigrableManifestAsync()
+        private async Task<(SubtitleFile Subtitle, ThumbnailFile Thumbnail, VideoEncodingBase VideoEncoding)>
+            SetupMigrableManifestAsync()
         {
             var directoryPath = tempDirectory.GetPath("migrated");
             Directory.CreateDirectory(directoryPath);
+            var subtitleFilePath = Path.Combine(directoryPath, "0.vtt");
+            await File.WriteAllTextAsync(subtitleFilePath, "WEBVTT\n\n00:00.000 --> 00:02.000\nHello\n");
+            var subtitle = await SubtitleFile.BuildNewAsync(
+                uFileProvider.BuildNewUFile(new BasicUUri(subtitleFilePath, UUriKind.LocalAbsolute)),
+                "English",
+                "en",
+                TestData.BuildReference(11));
             var thumbnail = await TestData.CreateThumbnailFileAsync(
                 uFileProvider,
                 Path.Combine(directoryPath, "thumb.jpg"),
@@ -1322,10 +1331,20 @@ namespace Etherna.VideoImporter
                 Path.Combine(directoryPath, "video"),
                 [(720, 1280)]);
 
-            var manifest = SetupPublishedManifest(new VideoManifestImage(
-                16f / 9,
-                thumbnail.Blurhash,
-                [new VideoManifestImageSource("thumb.jpg", ImageType.Jpeg, 64, TestData.BuildReference(10))]));
+            var captionSource = new VideoManifestCaptionSource("English", "en", "0.vtt", TestData.BuildReference(11));
+            var manifest = SetupPublishedManifest(
+                new VideoManifestImage(
+                    16f / 9,
+                    thumbnail.Blurhash,
+                    [new VideoManifestImageSource("thumb.jpg", ImageType.Jpeg, 64, TestData.BuildReference(10))]),
+                captionSource);
+            migrationServiceMock
+                .Setup(m => m.DownloadSubtitleFileAsync(
+                    ExistingManifestReference,
+                    It.IsAny<SwarmUri>(),
+                    captionSource,
+                    It.IsAny<EncodedSubtitlesDirectory>()))
+                .ReturnsAsync(subtitle);
             migrationServiceMock
                 .Setup(m => m.DownloadThumbnailFile(ExistingManifestReference, It.IsAny<SwarmUri>()))
                 .ReturnsAsync(thumbnail);
@@ -1333,13 +1352,15 @@ namespace Etherna.VideoImporter
                 .Setup(m => m.DownloadVideoEncodingFromManifestAsync(ExistingManifestReference, manifest))
                 .ReturnsAsync(videoEncoding);
 
-            return (thumbnail, videoEncoding);
+            return (subtitle, thumbnail, videoEncoding);
         }
 
         /// <summary>
         /// Publish the manifest of the indexed video, created on a date that is not the one the index gives it
         /// </summary>
-        private VideoManifest SetupPublishedManifest(VideoManifestImage? thumbnail = null)
+        private VideoManifest SetupPublishedManifest(
+            VideoManifestImage? thumbnail = null,
+            params VideoManifestCaptionSource[] captionSources)
         {
             var manifest = new VideoManifest(
                 16f / 9,
@@ -1351,7 +1372,7 @@ namespace Etherna.VideoImporter
                 null,
                 [],
                 thumbnail,
-                []);
+                captionSources);
             videoManifestServiceMock
                 .Setup(s => s.GetPublishedVideoManifestAsync(ExistingManifestReference, It.IsAny<IReadOnlyChunkStore>()))
                 .ReturnsAsync(new PublishedVideoManifest(ExistingManifestReference, manifest, []));
