@@ -20,9 +20,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
-using System.Web;
 using YoutubeExplode.Common;
 using YoutubeExplode.Exceptions;
+using YoutubeExplode.Videos;
 
 namespace Etherna.VideoImporter.Models.Domain
 {
@@ -53,19 +53,10 @@ namespace Etherna.VideoImporter.Models.Domain
         public string? PlaylistName { get; private set; } = playlistName;
         public override IEnumerable<string> SourceOldIds => Array.Empty<string>();
         public Thumbnail? Thumbnail { get; protected set; }
-        public string YoutubeId
-        {
-            get
-            {
-                var uri = new Uri(YoutubeUrl);
-                var query = HttpUtility.ParseQueryString(uri.Query);
-
-                if (query.AllKeys.Contains("v"))
-                    return query["v"]!;
-
-                return uri.Segments.Last();
-            }
-        }
+        /// <summary>
+        /// The id of the video, as the YouTube library parses it from the url: the same whatever the form of the url
+        /// </summary>
+        public string YoutubeId { get; } = VideoId.Parse(youtubeUrl).Value;
         public string YoutubeUrl { get; } = youtubeUrl;
 
         // Protected properties.

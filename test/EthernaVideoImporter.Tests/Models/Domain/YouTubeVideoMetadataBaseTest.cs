@@ -187,11 +187,16 @@ namespace Etherna.VideoImporter.Models.Domain
             Assert.Equal([VideoId], metadata.AllSourceIds.ToArray());
         }
 
-        [Fact]
-        public void YoutubeId_IsExtractedFromAUrlEndingWithASlash()
+        [Theory]
+        [InlineData("https://www.youtube.com/watch?v=dQw4w9WgXcQ/")]
+        [InlineData("https://youtu.be/dQw4w9WgXcQ/")]
+        [InlineData("https://www.youtube.com/embed/dQw4w9WgXcQ/")]
+        [InlineData("https://www.youtube.com/shorts/dQw4w9WgXcQ/")]
+        [InlineData("https://www.youtube.com/live/dQw4w9WgXcQ/")]
+        public void YoutubeId_IsExtractedFromAUrlEndingWithASlash(string youtubeUrl)
         {
             // Setup.
-            var metadata = BuildMetadata($"https://youtu.be/{VideoId}/");
+            var metadata = BuildMetadata(youtubeUrl);
 
             // Assert.
             Assert.Equal(VideoId, metadata.YoutubeId);
