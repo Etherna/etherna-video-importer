@@ -323,11 +323,9 @@ namespace Etherna.VideoImporter
             // Assert.
             //the args are parsed once, also the options given after the command
             Assert.Equal(2, exitCode); //the run doesn't complete
+            //the expected lines are joined here, not by the line ending the source file is checked out with
             Assert.Equal(
-                $"""
-                {expectedCommandPath}: invalid options:
-                  --ttl has min value 2.
-                """,
+                $"{expectedCommandPath}: invalid options:\n  --ttl has min value 2.",
                 error.ToString().ReplaceLineEndings("\n").Trim());
             Assert.Equal("", output.ToString());
         }
