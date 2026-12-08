@@ -88,6 +88,24 @@ namespace Etherna.VideoImporter.Utilities
 
         // Tests.
         [FFmpegFact]
+        public async Task BuildVideoFromMetadataAsync_DownloadsAVideoWithoutAnAudioStream()
+        {
+            // Setup.
+            AddVideoWithStreams(withAudio: false);
+            var metadata = BuildMetadata();
+
+            // Action.
+            var video = await youtubeDownloader.BuildVideoFromMetadataAsync(false, metadata, projectDirectory);
+
+            // Assert.
+            //the video stream is downloaded alone, and encoded as the video it is
+            Assert.True(File.Exists(Path.Combine(projectDirectory.DirPath, "input_640x360.mp4")));
+            var videoEncoding = Assert.IsType<HlsVideoEncoding>(video.VideoEncoding);
+            Assert.InRange(videoEncoding.Duration.TotalSeconds, 1.9, 2.2);
+            Assert.Equal([(360, 640)], videoEncoding.Variants.Select(v => (v.Height, v.Width)));
+        }
+
+        [FFmpegFact]
         public async Task BuildVideoFromMetadataAsync_DownloadsAndEncodesTheVideoWithItsThumbnail()
         {
             // Setup.
@@ -290,7 +308,7 @@ namespace Etherna.VideoImporter.Utilities
         }
 
         // Helpers.
-        private void AddVideoWithStreams(bool withCaptions = false) =>
+        private void AddVideoWithStreams(bool withCaptions = false, bool withAudio = true) =>
             fakeYouTube.AddVideo(
                 VideoId,
                 "My title",
@@ -298,7 +316,7 @@ namespace Etherna.VideoImporter.Utilities
                 "My channel",
                 2,
                 videoStreamFilePath: samples.VideoWithoutAudioPath,
-                audioStreamFilePath: samples.AudioPath,
+                audioStreamFilePath: withAudio ? samples.AudioPath : null,
                 captionTracks: withCaptions ?
                     [("en", "English", false, "Hello world"), ("it", "Italian", true, "Ciao mondo")] :
                     null);
