@@ -124,7 +124,8 @@ namespace Etherna.VideoImporter
             watchPages[videoId] = """<html><head></head><body><div id="player"></div></body></html>""";
 
         /// <summary>
-        /// Add a video, with its streams when the files of a video only and of an audio only track are given
+        /// Add a video, with its video only stream when its file is given, and with its audio only stream when
+        /// the file of the audio is given too
         /// </summary>
         public void AddVideo(
             string videoId,
@@ -161,40 +162,42 @@ namespace Etherna.VideoImporter
                 }
             };
 
-            if (videoStreamFilePath is not null && audioStreamFilePath is not null)
+            if (videoStreamFilePath is not null)
             {
                 var videoStreamUrl = $"https://streams.fake/{videoId}/video";
-                var audioStreamUrl = $"https://streams.fake/{videoId}/audio";
                 resources[videoStreamUrl] = File.ReadAllBytes(videoStreamFilePath);
-                resources[audioStreamUrl] = File.ReadAllBytes(audioStreamFilePath);
-
-                playerResponse["streamingData"] = new
-                {
-                    adaptiveFormats = new object[]
+                List<object> adaptiveFormats =
+                [
+                    new
                     {
-                        new
-                        {
-                            bitrate = 1_000_000,
-                            contentLength = resources[videoStreamUrl].Length.ToString(CultureInfo.InvariantCulture),
-                            fps = 10,
-                            height = videoStreamHeight,
-                            itag = 134,
-                            mimeType = "video/mp4; codecs=\"avc1.4d401e\"",
-                            qualityLabel = $"{videoStreamHeight}p",
-                            url = videoStreamUrl,
-                            width = videoStreamWidth
-                        },
-                        new
-                        {
-                            audioSampleRate = "44100",
-                            bitrate = 128_000,
-                            contentLength = resources[audioStreamUrl].Length.ToString(CultureInfo.InvariantCulture),
-                            itag = 140,
-                            mimeType = "audio/mp4; codecs=\"mp4a.40.2\"",
-                            url = audioStreamUrl
-                        }
+                        bitrate = 1_000_000,
+                        contentLength = resources[videoStreamUrl].Length.ToString(CultureInfo.InvariantCulture),
+                        fps = 10,
+                        height = videoStreamHeight,
+                        itag = 134,
+                        mimeType = "video/mp4; codecs=\"avc1.4d401e\"",
+                        qualityLabel = $"{videoStreamHeight}p",
+                        url = videoStreamUrl,
+                        width = videoStreamWidth
                     }
-                };
+                ];
+
+                if (audioStreamFilePath is not null)
+                {
+                    var audioStreamUrl = $"https://streams.fake/{videoId}/audio";
+                    resources[audioStreamUrl] = File.ReadAllBytes(audioStreamFilePath);
+                    adaptiveFormats.Add(new
+                    {
+                        audioSampleRate = "44100",
+                        bitrate = 128_000,
+                        contentLength = resources[audioStreamUrl].Length.ToString(CultureInfo.InvariantCulture),
+                        itag = 140,
+                        mimeType = "audio/mp4; codecs=\"mp4a.40.2\"",
+                        url = audioStreamUrl
+                    });
+                }
+
+                playerResponse["streamingData"] = new { adaptiveFormats };
             }
 
             if (captionTracks is not null)

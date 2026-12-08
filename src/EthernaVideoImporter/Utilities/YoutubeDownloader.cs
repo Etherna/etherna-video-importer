@@ -65,8 +65,9 @@ namespace Etherna.VideoImporter.Utilities
                 .Where(stream => stream.Container == Container.Mp4)
                 .GetWithHighestVideoQuality();
 
-            var audioOnlyStreamInfo = (IAudioStreamInfo)youtubeStreamsManifest.GetAudioOnlyStreams()
-                .GetWithHighestBitrate();
+            //a video can have no audio stream: it is downloaded with its video stream alone
+            var audioOnlyStreamInfo = (IAudioStreamInfo?)youtubeStreamsManifest.GetAudioOnlyStreams()
+                .TryGetWithHighestBitrate();
             
             // Get subtitles tracks.
             var subtitleManifest = await YoutubeClient.Videos.ClosedCaptions.GetManifestAsync(videoMetadata.YoutubeId);
@@ -154,7 +155,7 @@ namespace Etherna.VideoImporter.Utilities
         }
 
         private async Task<VideoEncodingBase> DownloadVideoAsync(
-            IAudioStreamInfo audioOnlyStream,
+            IAudioStreamInfo? audioOnlyStream,
             IVideoStreamInfo videoOnlyStream,
             ClosedCaptionTrackInfo[] closedCaptionTracks,
             ProjectDirectory projectDirectory)
@@ -162,6 +163,7 @@ namespace Etherna.VideoImporter.Utilities
             var videoFileName = $"input_{videoOnlyStream.VideoResolution}.{videoOnlyStream.Container}";
             var videoFilePath = Path.Combine(projectDirectory.DirPath, videoFileName);
             var videoQualityLabel = videoOnlyStream.VideoQuality.Label;
+            IStreamInfo[] streams = audioOnlyStream is null ? [videoOnlyStream] : [audioOnlyStream, videoOnlyStream];
 
             // Download video.
             projectDirectory.CreateDirectory();
@@ -174,14 +176,14 @@ namespace Etherna.VideoImporter.Utilities
                 {
                     var downloadStart = timeProvider.GetUtcNow();
                     await YoutubeClient.Videos.DownloadAsync(
-                        [audioOnlyStream, videoOnlyStream],
+                        streams,
                         closedCaptionTracks,
                         new ConversionRequestBuilder(videoFilePath).SetFFmpegPath(await ffMpegService.GetFFmpegBinaryPathAsync()).Build(),
                         new Progress<double>(progressStatus =>
                             PrintProgressLine(
                                 $"Downloading and mux {videoQualityLabel}",
                                 progressStatus,
-                                videoOnlyStream.Size.MegaBytes + audioOnlyStream.Size.MegaBytes,
+                                streams.Sum(stream => stream.Size.MegaBytes),
                                 downloadStart)));
                     break;
                 }
