@@ -312,11 +312,13 @@ namespace Etherna.VideoImporter.Services
                 () => migrationService.DownloadVideoEncodingFromManifestAsync(TestData.BuildReference(1), manifest));
         }
 
-        [Fact]
-        public async Task MigratedVideo_IsPublishedAgainWithTheSameFilesAndTheNewMetadata()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task MigratedVideo_IsPublishedAgainWithTheSameFilesAndTheNewMetadata(bool isHls)
         {
             // Setup.
-            var (_, publishedManifest) = await UploadVideoAsync(isHls: true);
+            var (_, publishedManifest) = await UploadVideoAsync(isHls);
             var manifest = publishedManifest.Manifest!;
             var contentChunksCount = fakeSwarm.UploadedChunkHashes.Count;
 
