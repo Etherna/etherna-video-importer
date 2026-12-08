@@ -148,13 +148,8 @@ namespace Etherna.VideoImporter.Services
             
             //video manifest video sources
             var manifestVideoSources = video.VideoEncoding.Variants.Select(v =>
-            {
-                var sourceRelativePath = v.EntryFile.UUri.OriginalUri;
-                if (video.VideoEncoding.EncodingDirectoryPath != null)
-                    sourceRelativePath = Path.GetRelativePath(video.VideoEncoding.EncodingDirectoryPath, sourceRelativePath);
-                    
-                return new VideoManifestVideoSource(
-                    sourceRelativePath,
+                new VideoManifestVideoSource(
+                    GetManifestRelativePath(video.VideoEncoding, v.EntryFile),
                     video.VideoEncoding switch
                     {
                         Mp4VideoEncoding _ => VideoType.Mp4,
@@ -166,21 +161,14 @@ namespace Etherna.VideoImporter.Services
                     v switch
                     {
                         HlsVideoVariant hlsV => hlsV.HlsSegmentFiles.Select(segment =>
-                            {
-                                var segmentRelativePath = segment.UUri.OriginalUri;
-                                if (video.VideoEncoding.EncodingDirectoryPath != null)
-                                    segmentRelativePath = Path.GetRelativePath(video.VideoEncoding.EncodingDirectoryPath, segmentRelativePath);
-                                
-                                return new VideoManifestVideoSourceAdditionalFile(
-                                    segmentRelativePath,
+                                new VideoManifestVideoSourceAdditionalFile(
+                                    GetManifestRelativePath(video.VideoEncoding, segment),
                                     segment.SwarmReference ??
-                                    throw new InvalidOperationException("Swarm hash can't be null here"));
-                            })
+                                    throw new InvalidOperationException("Swarm hash can't be null here")))
                             .ToArray(),
                         _ => []
                     },
-                    v.EntryFile.SwarmReference ?? throw new InvalidOperationException("Swarm hash can't be null here"));
-            });
+                    v.EntryFile.SwarmReference ?? throw new InvalidOperationException("Swarm hash can't be null here")));
             if (video.VideoEncoding.MasterFile != null)
             {
                 var masterFile = video.VideoEncoding.MasterFile;
@@ -419,6 +407,20 @@ namespace Etherna.VideoImporter.Services
             ioService.WriteLine($"Postage batch: {batchId}");
             return batchId;
         }
+
+        /// <summary>
+        /// Get the path of a file of an encoding in the video manifest: the one relative to the directory of the
+        /// encoding, with '/' as separator on every system
+        /// </summary>
+        /// <param name="videoEncoding">The encoding of the file</param>
+        /// <param name="file">A file of the encoding</param>
+        /// <returns>The path of the file in the manifest</returns>
+        private static string GetManifestRelativePath(VideoEncodingBase videoEncoding, FileBase file) =>
+            videoEncoding.EncodingDirectoryPath is null ?
+                file.UUri.OriginalUri :
+                //the system joins a relative path with its own separator, while a manifest path is a uri
+                Path.GetRelativePath(videoEncoding.EncodingDirectoryPath, file.UUri.OriginalUri)
+                    .Replace(Path.DirectorySeparatorChar, '/');
 
         private void PrintProgressLine(string message, long uploadedChunks, long totalChunks, DateTimeOffset startDateTime)
         {
