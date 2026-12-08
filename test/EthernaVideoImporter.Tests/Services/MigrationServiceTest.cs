@@ -159,6 +159,38 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
+        public async Task DownloadSubtitleFileAsync_DownloadsTheSubtitleWithItsSwarmReference()
+        {
+            // Setup.
+            var (video, publishedManifest) = await UploadVideoAsync(isHls: true);
+            var uploadedSubtitles = video.SubtitleFiles.ToArray();
+            var subtitlesDirectory = new WorkingDirectory(tempDirectory.GetPath("download"))
+                .NewProjectDirectory().EncodedDirectory.SubtitlesDir;
+
+            // Action.
+            List<SubtitleFile> result = [];
+            foreach (var (captionSourceUri, captionSource) in publishedManifest.Manifest!.CaptionSources)
+                result.Add(await migrationService.DownloadSubtitleFileAsync(
+                    publishedManifest.Reference,
+                    captionSourceUri,
+                    captionSource,
+                    subtitlesDirectory));
+
+            // Assert.
+            Assert.Equal(uploadedSubtitles.Select(s => s.ByteSize), result.Select(s => s.ByteSize));
+            Assert.Equal(uploadedSubtitles.Select(s => s.FileName), result.Select(s => s.FileName));
+            Assert.Equal(
+                uploadedSubtitles.Select(s => (s.Label, s.LanguageCode)),
+                result.Select(s => (s.Label, s.LanguageCode)));
+            Assert.Equal(uploadedSubtitles.Select(s => s.SwarmReference), result.Select(s => s.SwarmReference));
+
+            //the files are in the given directory, the one of the project: no file is left elsewhere
+            Assert.All(
+                result,
+                s => Assert.Equal(subtitlesDirectory.DirPath, Path.GetDirectoryName(s.UUri.OriginalUri)));
+        }
+
+        [Fact]
         public async Task DownloadThumbnailFile_DownloadsTheThumbnailWithItsSwarmHash()
         {
             // Setup.
@@ -288,13 +320,25 @@ namespace Etherna.VideoImporter.Services
             var manifest = publishedManifest.Manifest!;
             var contentChunksCount = fakeSwarm.UploadedChunkHashes.Count;
 
+            List<SubtitleFile> subtitles = [];
+            foreach (var (captionSourceUri, captionSource) in manifest.CaptionSources)
+                subtitles.Add(await migrationService.DownloadSubtitleFileAsync(
+                    publishedManifest.Reference,
+                    captionSourceUri,
+                    captionSource,
+                    new WorkingDirectory(tempDirectory.GetPath("download"))
+                        .NewProjectDirectory().EncodedDirectory.SubtitlesDir));
             List<ThumbnailFile> thumbnails = [];
             foreach (var (thumbnailUri, _) in manifest.Thumbnail!.Sources)
                 thumbnails.Add(await migrationService.DownloadThumbnailFile(publishedManifest.Reference, thumbnailUri));
             var videoEncoding = await migrationService.DownloadVideoEncodingFromManifestAsync(
                 publishedManifest.Reference,
                 manifest);
-            var migratedVideo = new Video(BuildSourceMetadata("New title"), [], thumbnails.ToArray(), videoEncoding);
+            var migratedVideo = new Video(
+                BuildSourceMetadata("New title"),
+                subtitles.ToArray(),
+                thumbnails.ToArray(),
+                videoEncoding);
 
             // Action.
             var newPublishedManifest = await UploadVideoAsync(migratedVideo, FakeSwarm.BoughtBatchId);
@@ -313,6 +357,12 @@ namespace Etherna.VideoImporter.Services
                 manifest.VideoSources.Select(s => s.Metadata),
                 newManifest.VideoSources.Select(s => s.Metadata));
             Assert.Equal(manifest.Thumbnail, newManifest.Thumbnail);
+            Assert.Equal(
+                manifest.CaptionSources.Select(s => s.Uri.ToString()),
+                newManifest.CaptionSources.Select(s => s.Uri.ToString()));
+            Assert.Equal(
+                manifest.CaptionSources.Select(s => s.Source),
+                newManifest.CaptionSources.Select(s => s.Source));
 
             //only the chunks of the new manifest are uploaded
             Assert.InRange(fakeSwarm.UploadedChunkHashes.Count - contentChunksCount, 1, contentChunksCount - 1);
@@ -321,6 +371,19 @@ namespace Etherna.VideoImporter.Services
         // Helpers.
         private TestVideoMetadata BuildSourceMetadata(string title) =>
             new(Mock.Of<IVideoProvider>(), SourceId, title, Description, TimeSpan.FromSeconds(10));
+
+        private async Task<SubtitleFile> CreateSubtitleFileAsync(
+            string filePath,
+            string label,
+            string languageCode,
+            string text)
+        {
+            await File.WriteAllTextAsync(filePath, $"WEBVTT\n\n00:00.000 --> 00:02.000\n{text}\n");
+            return await SubtitleFile.BuildNewAsync(
+                uFileProvider.BuildNewUFile(new BasicUUri(filePath, UUriKind.LocalAbsolute)),
+                label,
+                languageCode);
+        }
 
         private async Task<(Video Video, PublishedVideoManifest PublishedManifest)> UploadVideoAsync(bool isHls)
         {
@@ -342,7 +405,10 @@ namespace Etherna.VideoImporter.Services
                     TimeSpan.FromSeconds(10));
             var video = new Video(
                 sourceMetadata,
-                [],
+                [
+                    await CreateSubtitleFileAsync(Path.Combine(sourceDirectoryPath, "0.vtt"), "English", "en", "Hello"),
+                    await CreateSubtitleFileAsync(Path.Combine(sourceDirectoryPath, "1.vtt"), "Italiano", "it", "Buongiorno")
+                ],
                 [
                     await TestData.CreateThumbnailFileAsync(
                         uFileProvider,

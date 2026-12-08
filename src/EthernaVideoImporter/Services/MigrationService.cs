@@ -23,9 +23,11 @@ using Etherna.SwarmSdk.Models;
 using Etherna.SwarmSdk.Stores;
 using Etherna.VideoImporter.Extensions;
 using Etherna.VideoImporter.Models.Domain;
+using Etherna.VideoImporter.Models.Domain.Directories;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -60,6 +62,31 @@ namespace Etherna.VideoImporter.Services
             };
         }
         
+        public async Task<SubtitleFile> DownloadSubtitleFileAsync(
+            SwarmReference manifestReference,
+            SwarmUri captionSourceUri,
+            VideoManifestCaptionSource captionSource,
+            EncodedSubtitlesDirectory subtitlesDirectory)
+        {
+            ArgumentNullException.ThrowIfNull(captionSource);
+            ArgumentNullException.ThrowIfNull(subtitlesDirectory);
+
+            // Download the file into the directory of the project, which is deleted with it.
+            var subtitleAddress = captionSourceUri.ToSwarmAddress(manifestReference);
+            var subtitleLocalFile = await uFileProvider.ToLocalUFileAsync(
+                uFileProvider.BuildNewUFile(new SwarmUUri(subtitleAddress)),
+                outputUUri: new BasicUUri(
+                    Path.Combine(subtitlesDirectory.CreateDirectory().FullName, captionSource.FileName),
+                    UUriKind.LocalAbsolute));
+
+            //with its reference the file is known as already on swarm, and its chunks are not written again
+            return await SubtitleFile.BuildNewAsync(
+                subtitleLocalFile,
+                captionSource.Label,
+                captionSource.LanguageCode,
+                await SwarmAddressResolver.ResolveReferenceAsync(subtitleAddress, chunkStore));
+        }
+
         public async Task<ThumbnailFile> DownloadThumbnailFile(
             SwarmReference manifestReference,
             SwarmUri thumbSourceUri)
