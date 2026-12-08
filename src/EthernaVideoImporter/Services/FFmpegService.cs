@@ -50,7 +50,6 @@ namespace Etherna.VideoImporter.Services
         public const int MaxReportedOutputLines = 1000;
         
         // Fields.
-        private readonly List<Command> activedCommands = new();
         private readonly IReadOnlyChunkStore chunkStore;
         private readonly JsonSerializerOptions jsonSerializerOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         private readonly FFmpegServiceOptions options;
@@ -193,14 +192,9 @@ namespace Etherna.VideoImporter.Services
                     outputFilePath
                 };
                 
-                // Run command.
-                var command = Command.Run(await GetFFmpegBinaryPathAsync(), args);
-
-                activedCommands.Add(command);
-                ioService.CancelKeyPress += ManageInterrupted;
-
-                // Waiting until end and stop console output.
-                var result = await command.Task;
+                // Run command, waiting until its end.
+                var result = await WaitInterruptibleCommandAsync(
+                    Command.Run(await GetFFmpegBinaryPathAsync(), args));
 
                 // Inspect and print result.
                 if (!result.Success)
@@ -278,9 +272,6 @@ namespace Etherna.VideoImporter.Services
             // Run FFmpeg command.
             var command = Command.Run(await GetFFmpegBinaryPathAsync(), args);
 
-            activedCommands.Add(command);
-            ioService.CancelKeyPress += ManageInterrupted;
-
             // Print filtered console output, keeping the last of its other lines, and find the duration in them.
             //the output is read only here: a second reader of the same streams would take a part of the lines
             var outputReadingTask = Task.Run(() =>
@@ -330,7 +321,7 @@ namespace Etherna.VideoImporter.Services
 
             // Waiting until end and stop console output.
             //the command can end before its output is read: what the reading finds is known when it ends
-            var result = await command.Task;
+            var result = await WaitInterruptibleCommandAsync(command);
             var output = await outputReadingTask;
 
             // Validate result.
@@ -406,13 +397,8 @@ namespace Etherna.VideoImporter.Services
                 "-vframes", "1",
                 outputThumbnailFilePath
             };
-            var command = Command.Run(await GetFFmpegBinaryPathAsync(), args.Cast<object>());
-
-            activedCommands.Add(command);
-            ioService.CancelKeyPress += ManageInterrupted;
-
-            // Waiting until end and stop console output.
-            var result = await command.Task;
+            var result = await WaitInterruptibleCommandAsync(
+                Command.Run(await GetFFmpegBinaryPathAsync(), args.Cast<object>()));
 
             // Inspect and print result.
             if (!result.Success)
@@ -664,7 +650,24 @@ namespace Etherna.VideoImporter.Services
             return null;
         }
 
-        private void ManageInterrupted(object? sender, ConsoleCancelEventArgs args) =>
-            activedCommands.ForEach(c => c.Kill());
+        /// <summary>
+        /// Wait for the end of a command, which an interruption of the run kills in the meantime
+        /// </summary>
+        /// <param name="command">The running command</param>
+        /// <returns>The result of the command</returns>
+        private async Task<CommandResult> WaitInterruptibleCommandAsync(Command command)
+        {
+            //the handler is of this command alone, and is removed with its end: the service outlives its commands
+            ConsoleCancelEventHandler killCommand = (_, _) => command.Kill();
+            ioService.CancelKeyPress += killCommand;
+            try
+            {
+                return await command.Task;
+            }
+            finally
+            {
+                ioService.CancelKeyPress -= killCommand;
+            }
+        }
     }
 }
