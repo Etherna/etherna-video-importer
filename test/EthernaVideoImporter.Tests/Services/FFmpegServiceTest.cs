@@ -48,6 +48,54 @@ namespace Etherna.VideoImporter.Services
         public void Dispose() => tempDirectory.Dispose();
 
         // Tests.
+        [Theory]
+        [InlineData(nameof(FFmpegService.EncodeSubtitlesFromSourceVariantAsync))]
+        [InlineData(nameof(FFmpegService.EncodeVideoAsync))]
+        [InlineData(nameof(FFmpegService.ExtractThumbnailAsync))]
+        [UnsupportedOSPlatform("windows")]
+        public async Task Commands_AreKilledWhenTheRunIsInterrupted(string commandName)
+        {
+            Assert.SkipWhen(OperatingSystem.IsWindows(), "The FFmpeg of this test is a shell script");
+
+            // Setup.
+            //an FFmpeg that goes on for a while, and the handler its command subscribes to the interruption
+            var ffMpegService = BuildFFmpegServiceOverScript("", "exec sleep 10");
+            var inputFile = TestData.CreateFile(uFileProvider, tempDirectory.GetPath("input.mp4"), "content");
+            var inputVariant = new SingleFileVideoVariant(inputFile, 720, 1280);
+            var cancelHandler = new TaskCompletionSource<ConsoleCancelEventHandler>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            ioServiceMock
+                .SetupAdd(s => s.CancelKeyPress += It.IsAny<ConsoleCancelEventHandler>())
+                .Callback<ConsoleCancelEventHandler>(handler => cancelHandler.TrySetResult(handler));
+
+            // Action.
+            Task command = commandName switch
+            {
+                nameof(FFmpegService.EncodeSubtitlesFromSourceVariantAsync) =>
+                    ffMpegService.EncodeSubtitlesFromSourceVariantAsync(
+                        inputVariant,
+                        [new ClosedCaptionTrackInfo("https://example.com/en", new Language("en", "English"), false)],
+                        tempDirectory.GetPath("subs")),
+                nameof(FFmpegService.EncodeVideoAsync) =>
+                    ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, tempDirectory.GetPath("encoded")),
+                _ => ffMpegService.ExtractThumbnailAsync(
+                    inputVariant,
+                    new WorkingDirectory(tempDirectory.DirPath).NewProjectDirectory())
+            };
+            var interrupt = await cancelHandler.Task.WaitAsync(
+                TimeSpan.FromSeconds(5),
+                TestContext.Current.CancellationToken);
+            interrupt(null, null!);
+
+            // Assert.
+            //the command ends as failed, and leaves no handler subscribed
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => command);
+            Assert.StartsWith("Command failed with exit code", exception.Message, StringComparison.Ordinal);
+            Assert.Equal(
+                ioServiceMock.Invocations.Count(i => i.Method.Name == "add_CancelKeyPress"),
+                ioServiceMock.Invocations.Count(i => i.Method.Name == "remove_CancelKeyPress"));
+        }
+
         [FFmpegFact]
         public async Task Commands_DoNotLeaveTheirCancelHandlerSubscribed()
         {
