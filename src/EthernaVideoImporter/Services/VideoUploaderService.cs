@@ -199,7 +199,7 @@ namespace Etherna.VideoImporter.Services
             
             //video manifest thumbnail
             var manifestThumbnail = new VideoManifestImage(
-                video.AspectRatio,
+                video.ThumbnailAspectRatio,
                 video.ThumbnailBlurhash,
                 video.ThumbnailFiles.Select(t =>
                     new VideoManifestImageSource(

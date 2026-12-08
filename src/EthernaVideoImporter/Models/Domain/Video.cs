@@ -65,6 +65,11 @@ namespace Etherna.VideoImporter.Models.Domain
         public string? IndexedSourceVideoId { get; set; }
         public VideoMetadataBase Metadata { get; }
         public IEnumerable<SubtitleFile> SubtitleFiles { get; }
+        /// <summary>
+        /// The aspect ratio of the thumbnail images, which is not always the one of the video. It is taken
+        /// from the widest image, the one whose sizes are rounded the least
+        /// </summary>
+        public float ThumbnailAspectRatio => ThumbnailFiles.MaxBy(t => t.Width)!.AspectRatio;
         public string ThumbnailBlurhash => ThumbnailFiles.First().Blurhash;
         public IEnumerable<ThumbnailFile> ThumbnailFiles { get; }
         public VideoEncodingBase VideoEncoding { get; }
