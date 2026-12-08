@@ -23,8 +23,8 @@ namespace Etherna.VideoImporter.Options
         public const FFmpegH264Preset DefaultFFmpegPreset = FFmpegH264Preset.Medium;
         
         // Properties.
+        public FFmpegBitrateReduction BitrateReduction { get; set; } = DefaultBitrateReduction;
         public string? CustomFFmpegFolderPath { get; set; }
-        public FFmpegBitrateReduction BitrateReduction { get; set; }
-        public FFmpegH264Preset Preset { get; set; }
+        public FFmpegH264Preset Preset { get; set; } = DefaultFFmpegPreset;
     }
 }
