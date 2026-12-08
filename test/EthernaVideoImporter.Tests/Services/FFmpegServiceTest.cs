@@ -24,6 +24,7 @@ using Moq;
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.Versioning;
 using System.Threading.Tasks;
 using Xunit;
 using YoutubeExplode.Videos.ClosedCaptions;
@@ -420,6 +421,40 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal(
                 [Path.Combine(outputDirectory, "720.mp4"), Path.Combine(outputDirectory, "360.mp4")],
                 encoding.Variants.Select(v => v.EntryFile.UUri.OriginalUri));
+        }
+
+        [Fact]
+        [UnsupportedOSPlatform("windows")]
+        public async Task EncodeVideoAsync_ReadsTheDurationWhenFFmpegEndsBeforeItsOutputIsRead()
+        {
+            Assert.SkipWhen(OperatingSystem.IsWindows(), "The FFmpeg of this test is a shell script");
+
+            // Setup.
+            //an FFmpeg that ends at once, leaving more lines than the service reads in the meantime
+            var outputDirectory = tempDirectory.GetPath("encoded");
+            var outputLinesPath = tempDirectory.GetPath("ffmpeg-output.txt");
+            await File.WriteAllTextAsync(
+                outputLinesPath,
+                string.Concat(Enumerable.Repeat("line\n", 100_000)) + "Duration: 00:00:02.00\n",
+                TestContext.Current.CancellationToken);
+
+            var ffMpegPath = tempDirectory.GetPath(CommonConsts.FFmpegBinaryName);
+            await File.WriteAllTextAsync(
+                ffMpegPath,
+                $"#!/bin/sh\n: > '{Path.Combine(outputDirectory, "360.mp4")}'\ncat '{outputLinesPath}' >&2\n",
+                TestContext.Current.CancellationToken);
+            File.SetUnixFileMode(ffMpegPath, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+            var ffMpegService = BuildFFmpegService(tempDirectory.DirPath);
+            var inputFile = TestData.CreateFile(uFileProvider, tempDirectory.GetPath("input.mp4"), "content");
+            var inputVariant = new SingleFileVideoVariant(inputFile, 720, 1280);
+
+            // Action.
+            var result = await ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, outputDirectory);
+
+            // Assert.
+            //the duration is in the last line
+            Assert.Equal(TimeSpan.FromSeconds(2), result.Duration);
         }
 
         [FFmpegFact]
