@@ -17,9 +17,16 @@ env:
 
 jobs:
   test:
-    name: Test
+    name: Test on ${{ matrix.os }}
 
-    runs-on: ubuntu-latest
+    # On Windows too: what depends on the system, like the separator of a path, is seen only there.
+    # The suite is red while a bug is open: a system that fails must not cancel the other one.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
 
     steps:
@@ -35,10 +42,19 @@ jobs:
 
       # The tests that run FFmpeg are skipped where it is not installed: without it the job would be
       # green on a suite that did not test the encoding. The version commands fail the step if it is missing.
-      - name: Install FFmpeg
+      - name: Install FFmpeg on Linux
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
+
+      - name: Install FFmpeg on Windows
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg --yes --no-progress
+
+      - name: Check FFmpeg
+        shell: bash
+        run: |
           ffmpeg -version
           ffprobe -version
 
