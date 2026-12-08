@@ -432,20 +432,9 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             //an FFmpeg that ends at once, leaving more lines than the service reads in the meantime
             var outputDirectory = tempDirectory.GetPath("encoded");
-            var outputLinesPath = tempDirectory.GetPath("ffmpeg-output.txt");
-            await File.WriteAllTextAsync(
-                outputLinesPath,
+            var ffMpegService = BuildFFmpegServiceOverScript(
                 string.Concat(Enumerable.Repeat("line\n", 100_000)) + "Duration: 00:00:02.00\n",
-                TestContext.Current.CancellationToken);
-
-            var ffMpegPath = tempDirectory.GetPath(CommonConsts.FFmpegBinaryName);
-            await File.WriteAllTextAsync(
-                ffMpegPath,
-                $"#!/bin/sh\n: > '{Path.Combine(outputDirectory, "360.mp4")}'\ncat '{outputLinesPath}' >&2\n",
-                TestContext.Current.CancellationToken);
-            File.SetUnixFileMode(ffMpegPath, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-
-            var ffMpegService = BuildFFmpegService(tempDirectory.DirPath);
+                $": > '{Path.Combine(outputDirectory, "360.mp4")}'");
             var inputFile = TestData.CreateFile(uFileProvider, tempDirectory.GetPath("input.mp4"), "content");
             var inputVariant = new SingleFileVideoVariant(inputFile, 720, 1280);
 
@@ -466,8 +455,7 @@ namespace Etherna.VideoImporter.Services
             var inputVariant = new SingleFileVideoVariant(notAVideoFile, 720, 1280);
 
             // Assert.
-            //repeated: the service reads the output of the command from two parts at once, and what it loses
-            //changes from run to run
+            //repeated: an output read from two parts at once loses lines that change from run to run
             for (var i = 0; i < 10; i++)
             {
                 var outputDirectory = tempDirectory.GetPath($"encoded-{i}");
@@ -478,6 +466,62 @@ namespace Etherna.VideoImporter.Services
                 Assert.StartsWith("Command failed with exit code", exception.Message, StringComparison.Ordinal);
                 Assert.Contains("not-a-video.mp4", exception.Message, StringComparison.Ordinal);
             }
+        }
+
+        [Fact]
+        [UnsupportedOSPlatform("windows")]
+        public async Task EncodeVideoAsync_ReportsTheLastLinesOfALongOutputOfFFmpegWhenItFails()
+        {
+            Assert.SkipWhen(OperatingSystem.IsWindows(), "The FFmpeg of this test is a shell script");
+
+            // Setup.
+            //an FFmpeg that fails after two lines more than the ones the service keeps
+            var lines = Enumerable.Range(0, FFmpegService.MaxReportedOutputLines + 2)
+                .Select(i => $"line {i}")
+                .ToArray();
+            var ffMpegService = BuildFFmpegServiceOverScript(string.Concat(lines.Select(l => l + "\n")), "exit 3");
+            var inputFile = TestData.CreateFile(uFileProvider, tempDirectory.GetPath("input.mp4"), "content");
+            var inputVariant = new SingleFileVideoVariant(inputFile, 720, 1280);
+
+            // Assert.
+            //the message says how many lines it leaves out
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, tempDirectory.GetPath("encoded")));
+            Assert.Equal(
+                "Command failed with exit code 3: " + string.Join(
+                    Environment.NewLine,
+                    ["[first lines omitted: 2]", .. lines.Skip(2)]),
+                exception.Message);
+        }
+
+        [Fact]
+        [UnsupportedOSPlatform("windows")]
+        public async Task EncodeVideoAsync_ReportsTheOutputOfFFmpegWithoutItsProgressWhenItFails()
+        {
+            Assert.SkipWhen(OperatingSystem.IsWindows(), "The FFmpeg of this test is a shell script");
+
+            // Setup.
+            //an FFmpeg that fails after some progress, which it writes as lines ending with a carriage return
+            var ffMpegService = BuildFFmpegServiceOverScript(
+                "Input #0, from 'input.mp4':\n" +
+                "  Duration: 00:00:02.00\n" +
+                "frame=    1 fps=0.0\r" +
+                "frame=    2 fps=0.0\n" +
+                "Conversion failed!\n",
+                "exit 3");
+            var inputFile = TestData.CreateFile(uFileProvider, tempDirectory.GetPath("input.mp4"), "content");
+            var inputVariant = new SingleFileVideoVariant(inputFile, 720, 1280);
+
+            // Assert.
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, tempDirectory.GetPath("encoded")));
+            Assert.Equal(
+                "Command failed with exit code 3: " + string.Join(
+                    Environment.NewLine,
+                    "Input #0, from 'input.mp4':",
+                    "  Duration: 00:00:02.00",
+                    "Conversion failed!"),
+                exception.Message);
         }
 
         [FFmpegFact]
@@ -665,6 +709,23 @@ namespace Etherna.VideoImporter.Services
                     Preset = FFmpegH264Preset.Ultrafast
                 }),
                 uFileProvider);
+
+        /// <summary>
+        /// Build a service whose FFmpeg is a shell script, which writes a text on its error output and then
+        /// runs a last command
+        /// </summary>
+        [UnsupportedOSPlatform("windows")]
+        private FFmpegService BuildFFmpegServiceOverScript(string errorOutput, string lastCommand)
+        {
+            var errorOutputPath = tempDirectory.GetPath("ffmpeg-output.txt");
+            File.WriteAllText(errorOutputPath, errorOutput);
+
+            var ffMpegPath = tempDirectory.GetPath(CommonConsts.FFmpegBinaryName);
+            File.WriteAllText(ffMpegPath, $"#!/bin/sh\ncat '{errorOutputPath}' >&2\n{lastCommand}\n");
+            File.SetUnixFileMode(ffMpegPath, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+            return BuildFFmpegService(tempDirectory.DirPath);
+        }
 
         private static Task<VideoEncodingBase> DecodeAsync(FFmpegService ffMpegService, string filePath) =>
             ffMpegService.DecodeVideoEncodingFromUUriAsync(new BasicUUri(filePath, UUriKind.LocalAbsolute));

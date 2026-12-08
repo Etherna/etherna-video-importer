@@ -47,6 +47,7 @@ namespace Etherna.VideoImporter.Services
         private readonly Dictionary<int, int> HlsBitrateByArea;
         private const string HlsMasterPlaylistName = "master.m3u8";
         private const string HlsStreamPlaylistName = "playlist.m3u8";
+        public const int MaxReportedOutputLines = 1000;
         
         // Fields.
         private readonly List<Command> activedCommands = new();
@@ -280,10 +281,13 @@ namespace Etherna.VideoImporter.Services
             activedCommands.Add(command);
             ioService.CancelKeyPress += ManageInterrupted;
 
-            // Print filtered console output, and find the duration in it.
+            // Print filtered console output, keeping the last of its other lines, and find the duration in them.
+            //the output is read only here: a second reader of the same streams would take a part of the lines
             var outputReadingTask = Task.Run(() =>
             {
                 TimeSpan? duration = null;
+                Queue<string> lastLines = new();
+                var omittedLinesCount = 0L;
 
                 /*
                  * WTF! It works as an async method.
@@ -293,8 +297,20 @@ namespace Etherna.VideoImporter.Services
                 {
                     var trimmedLine = line.TrimStart();
                     if (trimmedLine.StartsWith("frame=", StringComparison.InvariantCulture))
+                    {
                         ioService.WriteProgress(trimmedLine);
-                    else if (duration is null)
+                        continue;
+                    }
+
+                    //an output that grows with the video, as a warning at each frame, doesn't fill the memory
+                    lastLines.Enqueue(line);
+                    if (lastLines.Count > MaxReportedOutputLines)
+                    {
+                        lastLines.Dequeue();
+                        omittedLinesCount++;
+                    }
+
+                    if (duration is null)
                     {
                         var durationMatch = DurationRegex().Match(trimmedLine);
                         if (durationMatch.Success)
@@ -309,18 +325,24 @@ namespace Etherna.VideoImporter.Services
                     }
                 }
 
-                return duration;
+                return (duration, lastLines, omittedLinesCount);
             });
 
             // Waiting until end and stop console output.
+            //the command can end before its output is read: what the reading finds is known when it ends
             var result = await command.Task;
+            var output = await outputReadingTask;
 
             // Validate result.
             if (!result.Success)
-                throw new InvalidOperationException($"Command failed with exit code {result.ExitCode}: {result.StandardError}");
+                throw new InvalidOperationException(
+                    $"Command failed with exit code {result.ExitCode}: {string.Join(
+                        Environment.NewLine,
+                        output.omittedLinesCount == 0 ?
+                            output.lastLines :
+                            output.lastLines.Prepend($"[first lines omitted: {output.omittedLinesCount}]"))}");
 
-            //the command can end before its output is read: the duration is known when the reading ends
-            var duration = await outputReadingTask ??
+            var duration = output.duration ??
                 throw new InvalidOperationException($"Didn't identify duration from ffmpeg outputs");
 
             switch (outputType)
