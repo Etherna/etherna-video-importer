@@ -543,7 +543,10 @@ namespace Etherna.VideoImporter.Services
                     $"v:{i},a:{i},name:{res.height}p" :
                     $"v:{i},name:{res.height}p")));
             args.Add("-master_pl_name"); args.Add(HlsMasterPlaylistName);                           //master playlist name
-            args.Add(Path.Combine(outputDirectory, "%v", HlsStreamPlaylistName));                   //stream playlist names
+
+            //FFmpeg lists each stream playlist in the master one with the separator this pattern has after
+            //the output directory: a playlist is read as a url, so it is '/' on every system
+            args.Add(Path.Combine(outputDirectory, $"%v/{HlsStreamPlaylistName}"));                 //stream playlist names
             
             return args;
         }
