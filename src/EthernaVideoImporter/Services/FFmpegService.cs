@@ -229,7 +229,6 @@ namespace Etherna.VideoImporter.Services
                 outputHeights = [inputVideoVariant.Height - inputVideoVariant.Height % 2];
 
             // Compose FFmpeg command args.
-            TimeSpan? duration = null;
             List<string> args;
             string? masterPlaylistPath = null;
             (string filePath, int height, int width)[] outputVariantRefs;
@@ -281,10 +280,11 @@ namespace Etherna.VideoImporter.Services
             activedCommands.Add(command);
             ioService.CancelKeyPress += ManageInterrupted;
 
-            // Print filtered console output.
-#pragma warning disable CS4014 // Because this call is not awaited, execution of the current method continues before the call is completed
-            Task.Run(() =>
+            // Print filtered console output, and find the duration in it.
+            var outputReadingTask = Task.Run(() =>
             {
+                TimeSpan? duration = null;
+
                 /*
                  * WTF! It works as an async method.
                  * The enumerable is built on top of a "while(true)" that ends when the process is stopped.
@@ -308,8 +308,9 @@ namespace Etherna.VideoImporter.Services
                         }
                     }
                 }
+
+                return duration;
             });
-#pragma warning restore CS4014 // Because this call is not awaited, execution of the current method continues before the call is completed
 
             // Waiting until end and stop console output.
             var result = await command.Task;
@@ -317,7 +318,9 @@ namespace Etherna.VideoImporter.Services
             // Validate result.
             if (!result.Success)
                 throw new InvalidOperationException($"Command failed with exit code {result.ExitCode}: {result.StandardError}");
-            if (!duration.HasValue)
+
+            //the command can end before its output is read: the duration is known when the reading ends
+            var duration = await outputReadingTask ??
                 throw new InvalidOperationException($"Didn't identify duration from ffmpeg outputs");
 
             switch (outputType)
@@ -339,7 +342,7 @@ namespace Etherna.VideoImporter.Services
                             chunkStore));
                     }
                     return new HlsVideoEncoding(
-                        duration.Value,
+                        duration,
                         outputDirectory,
                         await FileBase.BuildFromUFileAsync(uFileProvider.BuildNewUFile(new BasicUUri(
                             masterPlaylistPath ?? throw new InvalidOperationException("Master playlist path can't be null here"),
@@ -356,7 +359,7 @@ namespace Etherna.VideoImporter.Services
                         variants.Add(new SingleFileVideoVariant(variantFile, varRef.height, varRef.width));
                     }
                     return new Mp4VideoEncoding(
-                        duration.Value,
+                        duration,
                         outputDirectory,
                         variants.ToArray());
                 }
