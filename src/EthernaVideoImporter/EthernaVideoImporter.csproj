@@ -93,4 +93,14 @@
     </ItemGroup>
   </Target>
 
+  <!-- On Windows the package of SkiaSharp carries the debug symbols of its native library among the files of the
+       runtime, and the publish would copy them beside the library: they stay out, as the ones of the executable. -->
+  <Target Name="ExcludeSkiaSharpSymbolsFromPublish" AfterTargets="ComputeResolvedFilesToPublishList" BeforeTargets="CopyFilesToPublishDirectory">
+    <ItemGroup>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'libSkiaSharp.pdb'">
+        <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
 </Project>
