@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Blurhash;
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.UniversalFiles.Extensions;
@@ -42,13 +43,23 @@ namespace Etherna.VideoImporter.Services
     internal sealed partial class FFmpegService : IFFmpegService
     {
         // Consts.
+        /// <summary>
+        /// The long side, in pixels, of the copy of an image that its blurhash is computed on
+        /// </summary>
+        private const int BlurhashImageSide = 32;
         [GeneratedRegex(@"\s*Duration: (?<h>\d+):(?<m>\d{2}):(?<s>\d{2})\.(?<c>\d{2})")]
         private static partial Regex DurationRegex();
         private readonly Dictionary<int, int> HlsBitrateByArea;
         private const string HlsMasterPlaylistName = "master.m3u8";
         private const string HlsStreamPlaylistName = "playlist.m3u8";
         public const int MaxReportedOutputLines = 1000;
-        
+
+        /// <summary>
+        /// The quantizer of the jpeg of a thumbnail, from 2 (the best) to 31: 6 gives about the size of a jpeg of
+        /// quality 75
+        /// </summary>
+        private const int ThumbnailJpegQuantizer = 6;
+
         // Fields.
         private readonly IReadOnlyChunkStore chunkStore;
         private readonly FFmpegServiceOptions options;
@@ -203,6 +214,93 @@ namespace Etherna.VideoImporter.Services
             }
 
             return encodedSubFiles.ToArray();
+        }
+
+        [SuppressMessage("Performance", "CA1814:Prefer jagged arrays over multidimensional",
+            Justification = "Blurhash.Core encodes a multidimensional array of pixels")]
+        public async Task<ThumbnailFile[]> EncodeThumbnailsAsync(
+            BasicUUri inputImageUri,
+            int[] outputWidths,
+            string outputDirectory)
+        {
+            ArgumentNullException.ThrowIfNull(inputImageUri);
+            ArgumentNullException.ThrowIfNull(outputWidths);
+
+            Directory.CreateDirectory(outputDirectory);
+
+            var inputImageAbsoluteUri = inputImageUri.ToAbsoluteUri().OriginalUri;
+            var inputImage = (await GetVideoInfoAsync(inputImageAbsoluteUri)).Streams.First();
+            var aspectRatio = (float)inputImage.Width / inputImage.Height;
+
+            // Compute the blurhash, once for all the thumbnails.
+            //on a copy of the image with its long side of a few pixels, which give its 4x4 components as the whole image
+            var (pixelsWidth, pixelsHeight) = inputImage.Width >= inputImage.Height ?
+                (BlurhashImageSide, Math.Max(1, (int)Math.Round(BlurhashImageSide / aspectRatio))) :
+                (Math.Max(1, (int)Math.Round(BlurhashImageSide * aspectRatio)), BlurhashImageSide);
+            using var pixelsStream = new MemoryStream();
+            var pixelsResult = await WaitInterruptibleCommandAsync(
+                Command.Run(
+                        await GetFFmpegBinaryPathAsync(),
+                        "-i", inputImageAbsoluteUri,
+                        "-vf", $"scale={pixelsWidth}:{pixelsHeight}:flags=area",
+                        "-frames:v", "1",
+                        "-f", "rawvideo",
+                        "-pix_fmt", "rgb24",
+                        "-")
+                    .RedirectTo(pixelsStream));
+            if (!pixelsResult.Success)
+                throw new InvalidOperationException($"Command failed with exit code {pixelsResult.ExitCode}: {pixelsResult.StandardError}");
+
+            var rgbBytes = pixelsStream.ToArray();
+            if (rgbBytes.Length != pixelsWidth * pixelsHeight * 3)
+                throw new InvalidDataException(
+                    $"FFmpeg gave {rgbBytes.Length} bytes for the pixels of an image of {pixelsWidth}x{pixelsHeight}");
+
+            var pixels = new Pixel[pixelsWidth, pixelsHeight];
+            for (var y = 0; y < pixelsHeight; y++)
+                for (var x = 0; x < pixelsWidth; x++)
+                {
+                    var i = (y * pixelsWidth + x) * 3;
+                    pixels[x, y] = new Pixel(
+                        MathUtils.SRgbToLinear(rgbBytes[i]),
+                        MathUtils.SRgbToLinear(rgbBytes[i + 1]),
+                        MathUtils.SRgbToLinear(rgbBytes[i + 2]));
+                }
+            var blurhash = Core.Encode(pixels, 4, 4);
+
+            // Encode a jpeg for each width.
+            List<ThumbnailFile> thumbnailFiles = [];
+            foreach (var width in outputWidths)
+            {
+                var height = (int)(width / aspectRatio);
+                var outputFilePath = Path.Combine(outputDirectory, $"{height}.jpg");
+
+                //a thumbnail that exists is refused here: FFmpeg refuses it too with -n, which keeps it from asking
+                //on its input whether to overwrite, but up to its version 8 it exits with success
+                if (File.Exists(outputFilePath))
+                    throw new IOException($"The thumbnail {outputFilePath} already exists");
+
+                var result = await WaitInterruptibleCommandAsync(
+                    Command.Run(
+                        await GetFFmpegBinaryPathAsync(),
+                        "-i", inputImageAbsoluteUri,
+                        "-vf", $"scale={width}:{height}",
+                        "-frames:v", "1",
+                        "-q:v", ThumbnailJpegQuantizer.ToString(CultureInfo.InvariantCulture),
+                        "-n",
+                        outputFilePath));
+                if (!result.Success)
+                    throw new InvalidOperationException($"Command failed with exit code {result.ExitCode}: {result.StandardError}");
+
+                thumbnailFiles.Add(await ThumbnailFile.BuildNewAsync(
+                    uFileProvider.BuildNewUFile(new BasicUUri(outputFilePath, UUriKind.Local)),
+                    blurhash,
+                    height,
+                    ImageType.Jpeg,
+                    width));
+            }
+
+            return thumbnailFiles.ToArray();
         }
 
         public async Task<VideoEncodingBase> EncodeVideoAsync(

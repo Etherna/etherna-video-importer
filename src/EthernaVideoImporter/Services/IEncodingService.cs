@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using System.Threading.Tasks;
@@ -27,7 +28,7 @@ namespace Etherna.VideoImporter.Services
             EncodedDirectory encodedDirectory);
         
         Task<ThumbnailFile[]> EncodeThumbnailsAsync(
-            ThumbnailFile sourceThumbnailFile,
+            BasicUUri sourceThumbnailUri,
             EncodedDirectory encodedDirectory);
         
         Task<VideoEncodingBase> EncodeVideoAsync(

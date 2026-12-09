@@ -23,7 +23,6 @@ using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Services;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
-using SkiaSharp;
 using System;
 using System.IO;
 using System.Linq;
@@ -70,13 +69,11 @@ namespace Etherna.VideoImporter.Utilities
                 new EncodingService(
                     ffMpegService,
                     ioServiceMock.Object,
-                    Microsoft.Extensions.Options.Options.Create(new EncoderServiceOptions()),
-                    uFileProvider),
+                    Microsoft.Extensions.Options.Options.Create(new EncoderServiceOptions())),
                 ffMpegService,
                 fakeYouTube.BuildHttpClientFactory(),
                 ioServiceMock.Object,
                 timeProvider,
-                uFileProvider,
                 fakeYouTube.Client);
         }
 
@@ -112,11 +109,10 @@ namespace Etherna.VideoImporter.Utilities
             AddVideoWithStreams();
             fakeYouTube.AddResource(
                 FakeYouTube.GetThumbnailUrl(VideoId),
-                await File.ReadAllBytesAsync(TestData.CreateImageFile(
+                await File.ReadAllBytesAsync(FFmpegSamplesFixture.CreateImage(
                     tempDirectory.GetPath("youtube-thumbnail.jpg"),
                     1280,
-                    720,
-                    SKEncodedImageFormat.Jpeg)));
+                    720)));
             var metadata = BuildMetadata();
             await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
 
@@ -154,14 +150,16 @@ namespace Etherna.VideoImporter.Utilities
             AddVideoWithStreams();
             var metadata = BuildMetadata();
             await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
-            var customThumbnail = await TestData.CreateThumbnailFileAsync(
-                uFileProvider,
-                tempDirectory.GetPath("own-thumbnail.jpg"),
-                640,
-                480);
+            var customThumbnailUri = new BasicUUri(
+                FFmpegSamplesFixture.CreateImage(tempDirectory.GetPath("own-thumbnail.jpg"), 640, 480),
+                UUriKind.LocalAbsolute);
 
             // Action.
-            var video = await youtubeDownloader.BuildVideoFromMetadataAsync(false, metadata, projectDirectory, customThumbnail);
+            var video = await youtubeDownloader.BuildVideoFromMetadataAsync(
+                false,
+                metadata,
+                projectDirectory,
+                customThumbnailUri);
 
             // Assert.
             //the thumbnail of YouTube is 16:9 and is not even downloaded, the given one is 4:3

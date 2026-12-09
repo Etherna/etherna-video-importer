@@ -89,9 +89,9 @@ jobs:
           else
             dotnet publish src/EthernaVideoImporter/EthernaVideoImporter.csproj -c Release -r "${{ matrix.rid }}" -o publish
           fi
-          # The executable, without its debug symbols, and the native library of SkiaSharp.
+          # The executable alone, without its debug symbols.
           ls -la publish
-          (( $(ls -A publish | wc -l) == 2 ))
+          (( $(ls -A publish | wc -l) == 1 ))
 
       - name: Pack the executable
         shell: bash
@@ -99,9 +99,9 @@ jobs:
           tag=$(git describe --tags --abbrev=0)
           package="etherna-video-importer-$tag-${{ matrix.kind }}"
           if [[ "${{ matrix.kind }}" == windows-* ]]; then
-            (cd publish && 7z a -tzip "../$package.zip" *)
+            (cd publish && 7z a -tzip "../$package.zip" evi.exe)
           else
-            (cd publish && tar -czvf "../$package.tar.gz" *)
+            tar -czvf "$package.tar.gz" -C publish evi
           fi
 
       - name: Upload the package

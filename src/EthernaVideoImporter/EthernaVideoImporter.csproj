@@ -15,7 +15,7 @@
 
     <InvariantGlobalization>true</InvariantGlobalization>
 
-    <!-- The publish gives the native executable without its debug symbols, which stay in the build output. -->
+    <!-- The publish gives the native executable alone: its debug symbols stay in the build output. -->
     <PublishAot>true</PublishAot>
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
 
@@ -40,7 +40,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Blurhash.SkiaSharp" Version="2.0.0" />
+    <PackageReference Include="Blurhash.Core" Version="4.2.1" />
     <PackageReference Include="Etherna.CliHelper" Version="0.2.0-alpha.78" />
     <PackageReference Include="Etherna.Sdk.Users.Gateway" Version="0.4.0-alpha.297" />
     <PackageReference Include="Etherna.Sdk.Users.Index" Version="0.4.0-alpha.297" />
@@ -50,8 +50,6 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
     <PackageReference Include="MedallionShell" Version="1.6.2" />
-    <PackageReference Include="SkiaSharp" Version="4.159.0" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -88,16 +86,6 @@
   <Target Name="ExcludeIisModuleFromPublish" AfterTargets="ComputeResolvedFilesToPublishList" BeforeTargets="CopyFilesToPublishDirectory">
     <ItemGroup>
       <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'aspnetcorev2_inprocess.dll'">
-        <CopyToPublishDirectory>Never</CopyToPublishDirectory>
-      </ResolvedFileToPublish>
-    </ItemGroup>
-  </Target>
-
-  <!-- On Windows the package of SkiaSharp carries the debug symbols of its native library among the files of the
-       runtime, and the publish would copy them beside the library: they stay out, as the ones of the executable. -->
-  <Target Name="ExcludeSkiaSharpSymbolsFromPublish" AfterTargets="ComputeResolvedFilesToPublishList" BeforeTargets="CopyFilesToPublishDirectory">
-    <ItemGroup>
-      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'libSkiaSharp.pdb'">
         <CopyToPublishDirectory>Never</CopyToPublishDirectory>
       </ResolvedFileToPublish>
     </ItemGroup>

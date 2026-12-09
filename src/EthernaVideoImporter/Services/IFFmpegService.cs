@@ -33,7 +33,20 @@ namespace Etherna.VideoImporter.Services
             VideoVariantBase inputVariant,
             ClosedCaptionTrackInfo[] subtitleTracks,
             string outputDirectory);
-        
+
+        /// <summary>
+        /// Encode an image as a jpeg thumbnail for each width, with the aspect ratio of the image, and the blurhash
+        /// of the image
+        /// </summary>
+        /// <param name="inputImageUri">The image, local or online</param>
+        /// <param name="outputWidths">The width of each thumbnail</param>
+        /// <param name="outputDirectory">The directory of the thumbnails, each named after its height</param>
+        /// <returns>The thumbnails, in the order of their widths</returns>
+        Task<ThumbnailFile[]> EncodeThumbnailsAsync(
+            BasicUUri inputImageUri,
+            int[] outputWidths,
+            string outputDirectory);
+
         Task<VideoEncodingBase> EncodeVideoAsync(
             VideoVariantBase inputVideoVariant,
             int[] outputHeights,
