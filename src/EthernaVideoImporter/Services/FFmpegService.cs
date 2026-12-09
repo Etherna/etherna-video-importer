@@ -275,7 +275,11 @@ namespace Etherna.VideoImporter.Services
                 var height = (int)(width / aspectRatio);
                 var outputFilePath = Path.Combine(outputDirectory, $"{height}.jpg");
 
-                //-n refuses an output file that already exists
+                //a thumbnail that exists is refused here: FFmpeg refuses it too with -n, which keeps it from asking
+                //on its input whether to overwrite, but up to its version 8 it exits with success
+                if (File.Exists(outputFilePath))
+                    throw new IOException($"The thumbnail {outputFilePath} already exists");
+
                 var result = await WaitInterruptibleCommandAsync(
                     Command.Run(
                         await GetFFmpegBinaryPathAsync(),

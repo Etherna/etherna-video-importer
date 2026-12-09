@@ -297,9 +297,9 @@ namespace Etherna.VideoImporter.Services
         }
 
         [FFmpegTheory]
-        [InlineData("source.png", 1920, 1080, new[] { 270, 540, 720 })]
-        [InlineData("source.jpg", 2000, 500, new[] { 120, 240, 320 })]
-        [InlineData("source.webp", 300, 400, new[] { 640, 1280, 1706 })]
+        [InlineData("landscape.png", 1920, 1080, new[] { 270, 540, 720 })]
+        [InlineData("panorama.jpg", 2000, 500, new[] { 120, 240, 320 })]
+        [InlineData("portrait.png", 300, 400, new[] { 640, 1280, 1706 })]
         public async Task EncodeThumbnailsAsync_EncodesAJpegForEveryWidth(
             string sourceFileName,
             int sourceWidth,
@@ -380,7 +380,7 @@ namespace Etherna.VideoImporter.Services
             await ffMpegService.EncodeThumbnailsAsync(sourceUri, [480], outputDirectory);
 
             // Assert.
-            await Assert.ThrowsAsync<InvalidOperationException>(
+            await Assert.ThrowsAsync<IOException>(
                 () => ffMpegService.EncodeThumbnailsAsync(sourceUri, [480], outputDirectory));
         }
 
