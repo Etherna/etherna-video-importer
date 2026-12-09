@@ -72,7 +72,6 @@ namespace Etherna.VideoImporter
         private readonly Hasher hasher = new();
         private readonly ImportOutcome importOutcome = new();
         private readonly Mock<IIoService> ioServiceMock = new();
-        private readonly Mock<IMigrationService> migrationServiceMock = new();
         private readonly List<string> reportCalls = [];
         private readonly List<VideoRemovalResult> reportedRemovals = [];
         private readonly List<VideoImportResultBase> reportedResults = [];
@@ -308,9 +307,6 @@ namespace Etherna.VideoImporter
             SetupSourceVideos(sourceMetadata);
             var indexedVideo = BuildIndexedVideo("source-1");
             SetupIndexedVideos(indexedVideo);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
-                .Returns(OperationType.UpdateManifest);
             await SetupMigrableManifestAsync();
 
             //the chunk store reports the end of the session as the cause of the chunks it didn't read
@@ -398,9 +394,6 @@ namespace Etherna.VideoImporter
             SetupSourceVideos(sourceMetadata);
             var indexedVideo = BuildIndexedVideo("source-1");
             SetupIndexedVideos(indexedVideo);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
-                .Returns(OperationType.UpdateManifest);
             await SetupMigrableManifestAsync();
             var importer = BuildImporter();
 
@@ -414,32 +407,28 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
-        [InlineData(nameof(OperationType.ImportAll), false)]
-        [InlineData(nameof(OperationType.Skip), true)]
-        [InlineData(nameof(OperationType.UpdateManifest), false)]
+        [InlineData("0.3.11", "title", false)] //imported in full: published by an old version
+        [InlineData("0.4.0.0", "title", true)] //imported in full: forced, while unchanged
+        [InlineData("0.4.0.0", "New title", false)] //its manifest updated
         public async Task RunAsync_FetchesAllTheDataOfAnIndexedVideoThatIsNotSkipped(
-            string requiredOperationName,
+            string clientVersion,
+            string title,
             bool forceVideoUpload)
         {
             // Setup.
-            var requiredOperation = Enum.Parse<OperationType>(requiredOperationName);
             //title and description are known, the duration has to be fetched
             var sourceMetadata = new TestVideoMetadata(
                 videoProviderMock.Object,
                 "source-1",
-                "New title",
+                title,
                 "description",
                 fetchHandler: (metadata, _) =>
                 {
-                    metadata.SetFetchedData("New title", "description", TimeSpan.FromSeconds(10));
+                    metadata.SetFetchedData(title, "description", TimeSpan.FromSeconds(10));
                     return Task.FromResult(true);
                 });
             SetupSourceVideos(sourceMetadata);
-            var indexedVideo = BuildIndexedVideo("source-1");
-            SetupIndexedVideos(indexedVideo);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
-                .Returns(requiredOperation);
+            SetupIndexedVideos(BuildIndexedVideo("source-1", clientVersion: clientVersion));
             await SetupMigrableManifestAsync();
             var importer = BuildImporter();
 
@@ -490,48 +479,31 @@ namespace Etherna.VideoImporter
                     return Task.FromResult(true);
                 });
             SetupSourceVideos(sourceMetadata);
-            var indexedVideo = BuildIndexedVideo("source-1");
-            SetupIndexedVideos(indexedVideo);
-            var wasTextFetchedAtDecision = false;
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
-                .Returns(() =>
-                {
-                    wasTextFetchedAtDecision = sourceMetadata.IsTextFetched;
-                    return OperationType.Skip;
-                });
+            SetupIndexedVideos(BuildIndexedVideo("source-1"));
             var importer = BuildImporter();
 
             // Action.
             await RunAsync(importer);
 
             // Assert.
-            Assert.True(wasTextFetchedAtDecision);
+            //the comparison reads the text, which is the one of the indexed video: the video is skipped
             Assert.Equal(1, sourceMetadata.FetchCount);
             Assert.Empty(uploadCalls);
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.False(result.IsManifestUploaded);
         }
 
         [Fact]
         public async Task RunAsync_ReportsEveryResultAndPrintsTheSummary()
         {
             // Setup.
-            var updatedMetadata = BuildSourceMetadata("updated");
-            var skippedMetadata = BuildSourceMetadata("skipped");
             SetupSourceVideos(
                 BuildSourceMetadata("new-1"),
                 BuildSourceMetadata("new-2"),
-                updatedMetadata,
-                skippedMetadata,
+                BuildSourceMetadata("updated", "New title"),
+                BuildSourceMetadata("skipped"),
                 BuildSourceMetadata("failing", "A title longer than twenty chars"));
-            var updatedIndexedVideo = BuildIndexedVideo("updated");
-            var skippedIndexedVideo = BuildIndexedVideo("skipped");
-            SetupIndexedVideos(updatedIndexedVideo, skippedIndexedVideo);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(updatedIndexedVideo, updatedMetadata))
-                .Returns(OperationType.UpdateManifest);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(skippedIndexedVideo, skippedMetadata))
-                .Returns(OperationType.Skip);
+            SetupIndexedVideos(BuildIndexedVideo("updated"), BuildIndexedVideo("skipped"));
             await SetupMigrableManifestAsync();
             var importer = BuildImporter();
 
@@ -684,20 +656,19 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
-        [InlineData(nameof(OperationType.ImportAll), false)]
-        [InlineData(nameof(OperationType.Skip), true)]
-        [InlineData(nameof(OperationType.UpdateManifest), true)]
-        public async Task RunAsync_ImportsAgainAnIndexedVideoOnItsIndexId(string requiredOperationName, bool forceVideoUpload)
+        [InlineData("0.3.11", "title", false)] //published by an old version
+        [InlineData("0.4.0.0", "title", true)] //forced, while unchanged
+        [InlineData("0.4.0.0", "New title", true)] //forced, while its manifest would be updated
+        public async Task RunAsync_ImportsAgainAnIndexedVideoOnItsIndexId(
+            string clientVersion,
+            string title,
+            bool forceVideoUpload)
         {
             // Setup.
-            var requiredOperation = Enum.Parse<OperationType>(requiredOperationName);
-            var sourceMetadata = BuildSourceMetadata("source-1");
+            var sourceMetadata = BuildSourceMetadata("source-1", title);
             SetupSourceVideos(sourceMetadata);
-            var indexedVideo = BuildIndexedVideo("source-1");
+            var indexedVideo = BuildIndexedVideo("source-1", clientVersion: clientVersion);
             SetupIndexedVideos(indexedVideo);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
-                .Returns(requiredOperation);
             SetupPublishedManifest();
             var importer = BuildImporter();
 
@@ -718,6 +689,39 @@ namespace Etherna.VideoImporter
             Assert.True(result.IsContentUploaded);
             Assert.True(result.IsManifestUploaded);
             Assert.Equal(UploadedManifestReference, result.Reference);
+            videoProviderMock.Verify(
+                p => p.BuildVideoFromMetadataAsync(sourceMetadata, It.IsAny<ProjectDirectory>()),
+                Times.Once);
+        }
+
+        [Theory]
+        [InlineData("0.1.0")]
+        [InlineData("0.2.9")]
+        [InlineData("0.3")]
+        [InlineData("0.3.10")]
+        [InlineData("0.3.11")]
+        [InlineData("0.3.11.0")]
+        [InlineData("")]
+        [InlineData("  ")]
+        [InlineData("not-a-version")]
+        public async Task RunAsync_ImportsAgainInFullAnUnchangedVideoPublishedByAnOldOrUnknownVersion(string clientVersion)
+        {
+            // Setup.
+            var sourceMetadata = BuildSourceMetadata("source-1");
+            SetupSourceVideos(sourceMetadata);
+            SetupIndexedVideos(BuildIndexedVideo("source-1", clientVersion: clientVersion));
+            SetupPublishedManifest();
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            var uploadCall = Assert.Single(uploadCalls);
+            Assert.Null(uploadCall.BatchId);
+            Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.True(result.IsContentUploaded);
             videoProviderMock.Verify(
                 p => p.BuildVideoFromMetadataAsync(sourceMetadata, It.IsAny<ProjectDirectory>()),
                 Times.Once);
@@ -750,7 +754,6 @@ namespace Etherna.VideoImporter
             Assert.Equal(UploadedManifestReference, result.Reference);
             Assert.Same(sourceMetadata, result.SourceMetadata);
 
-            migrationServiceMock.VerifyNoOtherCalls();
             ethernaIndexClientMock.Verify(c => c.GetAllVideosByOwnerAsync(UserEthAddress, null), Times.Once);
 
             //a run where everything succeeds records nothing
@@ -771,20 +774,16 @@ namespace Etherna.VideoImporter
             // Assert.
             var uploadCall = Assert.Single(uploadCalls);
             Assert.Equal(NewIndexId, uploadCall.Video.EthernaIndexId);
-            migrationServiceMock.VerifyNoOtherCalls();
         }
 
         [Fact]
         public async Task RunAsync_ImportsEverythingAgainWhenTheManifestCanNotBeMigrated()
         {
             // Setup.
-            var sourceMetadata = BuildSourceMetadata("source-1");
+            var sourceMetadata = BuildSourceMetadata("source-1", "New title");
             SetupSourceVideos(sourceMetadata);
             var indexedVideo = BuildIndexedVideo("source-1");
             SetupIndexedVideos(indexedVideo);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
-                .Returns(OperationType.UpdateManifest);
             videoManifestServiceMock
                 .Setup(s => s.GetPublishedVideoManifestAsync(ExistingManifestReference, It.IsAny<IReadOnlyChunkStore>()))
                 .ThrowsAsync(new KeyNotFoundException("chunk not found"));
@@ -861,18 +860,22 @@ namespace Etherna.VideoImporter
             SetupSourceVideos(sourceMetadata);
             var indexedVideo = BuildIndexedVideo("old-source-1");
             SetupIndexedVideos(indexedVideo);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
-                .Returns(OperationType.Skip);
+            await SetupMigrableManifestAsync();
             var importer = BuildImporter();
 
             // Action.
             await RunAsync(importer);
 
             // Assert.
-            Assert.Empty(uploadCalls);
+            //the video is not published again: its manifest is updated, since a new one gives the source video id
+            //of its current id
+            var uploadCall = Assert.Single(uploadCalls);
+            Assert.Equal(ExistingBatchId, uploadCall.BatchId);
+            Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
+            Assert.Equal(indexedVideo.PersonalData!.SourceVideoId, uploadCall.Video.IndexedSourceVideoId);
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.Equal(ExistingIndexId, result.IndexId);
+            Assert.False(result.IsContentUploaded);
         }
 
         [Fact]
@@ -886,23 +889,21 @@ namespace Etherna.VideoImporter
                 "title",
                 "description",
                 TimeSpan.FromSeconds(10),
+                buildSourceVideoIdHandler: _ => "{id:source-1}",
                 isSourceOfHandler: personalData => personalData.SourceVideoId == "{id:source-1}");
             SetupSourceVideos(sourceMetadata);
-            var indexedVideo = BuildIndexedVideo("source-1", sourceVideoId: "{id:source-1}");
-            SetupIndexedVideos(BuildIndexedVideo("source-1"), indexedVideo);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
-                .Returns(OperationType.Skip);
+            SetupIndexedVideos(BuildIndexedVideo("source-1"), BuildIndexedVideo("source-1", sourceVideoId: "{id:source-1}"));
             var importer = BuildImporter();
 
             // Action.
             await RunAsync(importer);
 
             // Assert.
+            //compared with the other indexed video, the source video id would differ, and its manifest be updated
             Assert.Empty(uploadCalls);
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.Equal(ExistingIndexId, result.IndexId);
-            migrationServiceMock.Verify(m => m.DecideOperation(indexedVideo, sourceMetadata), Times.Once);
+            Assert.False(result.IsManifestUploaded);
         }
 
         [Fact]
@@ -977,17 +978,16 @@ namespace Etherna.VideoImporter
             ioServiceMock.Verify(io => io.WriteLine("User tester authenticated"), Times.Once);
         }
 
-        [Fact]
-        public async Task RunAsync_SkipsAnIndexedVideoWithUnchangedMetadata()
+        [Theory]
+        [InlineData("0.4")]
+        [InlineData("0.4.0")]
+        [InlineData("0.4.0.0")]
+        [InlineData("1.0")]
+        public async Task RunAsync_SkipsAnIndexedVideoWithUnchangedMetadata(string clientVersion)
         {
             // Setup.
-            var sourceMetadata = BuildSourceMetadata("source-1");
-            SetupSourceVideos(sourceMetadata);
-            var indexedVideo = BuildIndexedVideo("source-1");
-            SetupIndexedVideos(indexedVideo);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
-                .Returns(OperationType.Skip);
+            SetupSourceVideos(BuildSourceMetadata("source-1"));
+            SetupIndexedVideos(BuildIndexedVideo("source-1", clientVersion: clientVersion));
             var importer = BuildImporter();
 
             // Action.
@@ -1017,9 +1017,6 @@ namespace Etherna.VideoImporter
             SetupSourceVideos(sourceMetadata);
             var indexedVideo = BuildIndexedVideo("source-1");
             SetupIndexedVideos(indexedVideo);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
-                .Returns(OperationType.Skip);
             var importer = BuildImporter();
 
             // Action.
@@ -1115,9 +1112,6 @@ namespace Etherna.VideoImporter
             SetupSourceVideos(sourceMetadata);
             var indexedVideo = BuildIndexedVideo("source-1");
             SetupIndexedVideos(indexedVideo);
-            migrationServiceMock
-                .Setup(m => m.DecideOperation(indexedVideo, sourceMetadata))
-                .Returns(OperationType.UpdateManifest);
             var (subtitle, thumbnail, videoEncoding) = await SetupMigrableManifestAsync();
             var importer = BuildImporter();
 
@@ -1204,7 +1198,6 @@ namespace Etherna.VideoImporter
                 hasher,
                 importOutcome,
                 ioServiceMock.Object,
-                migrationServiceMock.Object,
                 Microsoft.Extensions.Options.Options.Create(new EthernaVideoImporterOptions
                 {
                     ApiKey = apiKey,
@@ -1218,12 +1211,13 @@ namespace Etherna.VideoImporter
         private IndexedVideo BuildIndexedVideo(
             string sourceId,
             string sourceProviderName = SourceName,
-            string? sourceVideoId = null) =>
+            string? sourceVideoId = null,
+            string clientVersion = "0.4.0.0") =>
             TestData.BuildIndexedVideo(
                 ExistingIndexId,
                 new VideoManifestPersonalData(
                     CommonConsts.ImporterIdentifier,
-                    "0.4.0.0",
+                    clientVersion,
                     sourceProviderName,
                     sourceVideoId ?? hasher.ComputeHash(sourceId).ToHex()),
                 "title",

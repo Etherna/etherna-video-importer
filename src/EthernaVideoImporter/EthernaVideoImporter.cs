@@ -48,7 +48,6 @@ namespace Etherna.VideoImporter
         Hasher hasher,
         ImportOutcome importOutcome,
         IIoService ioService,
-        IMigrationService migrationService,
         IOptions<EthernaVideoImporterOptions> options,
         IResultReporterService resultReporterService,
         IVideoManifestService videoManifestService,
@@ -56,6 +55,13 @@ namespace Etherna.VideoImporter
         IVideoUploaderService videoUploaderService)
         : IEthernaVideoImporter
     {
+        // Consts.
+        /// <summary>
+        /// The first version of the importer whose manifests are updated: a video published by an older one, or by a
+        /// version that is not known, is imported again in full. A version written with two parts ("0.4") is the same
+        /// </summary>
+        private static readonly Version FirstUpdatableClientVersion = new(0, 4);
+
         // Fields.
         private readonly IReadOnlyChunkStore chunkStore = new SwarmClientChunkStore(beeClient);
         private readonly EthernaVideoImporterOptions options = options.Value;
@@ -151,9 +157,11 @@ namespace Etherna.VideoImporter
                         if (!sourceMetadata.IsTextFetched)
                             await FetchSourceMetadataAsync(sourceMetadata);
 
-                        requiredOperation = migrationService.DecideOperation(
-                            alreadyIndexedVideo,
-                            sourceMetadata);
+                        if (Version.TryParse(alreadyIndexedVideo.PersonalData?.ClientVersion, out var clientVersion) &&
+                            clientVersion >= FirstUpdatableClientVersion)
+                            requiredOperation = alreadyIndexedVideo.HasEqualMetadata(sourceMetadata, hasher) ?
+                                OperationType.Skip :
+                                OperationType.UpdateManifest;
                     }
                     if (requiredOperation != OperationType.Skip && !sourceMetadata.IsDataFetched)
                         await FetchSourceMetadataAsync(sourceMetadata);
