@@ -12,14 +12,12 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
-using Etherna.Sdk.Users.Index.Models;
-using Etherna.VideoImporter.Models.Domain;
-
-namespace Etherna.VideoImporter.Services
+namespace Etherna.VideoImporter
 {
-    internal interface IMigrationService
+    internal enum OperationType
     {
-        // Methods.
-        OperationType DecideOperation(IndexedVideo alreadyIndexedVideo, VideoMetadataBase sourceMetadata);
+        Skip,
+        UpdateManifest,
+        ImportAll
     }
 }

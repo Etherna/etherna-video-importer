@@ -125,7 +125,6 @@ namespace Etherna.VideoImporter
         [InlineData(typeof(IGatewayService), typeof(GatewayService))]
         [InlineData(typeof(Hasher), typeof(Hasher))]
         [InlineData(typeof(IHlsService), typeof(HlsService))]
-        [InlineData(typeof(IMigrationService), typeof(MigrationService))]
         [InlineData(typeof(IVideoManifestService), typeof(VideoManifestService))]
         [InlineData(typeof(IVideoMappingService), typeof(VideoMappingService))]
         [InlineData(typeof(IVideoUploaderService), typeof(VideoUploaderService))]
