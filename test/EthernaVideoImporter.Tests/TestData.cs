@@ -26,6 +26,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading.Tasks;
 
 namespace Etherna.VideoImporter
@@ -37,6 +39,15 @@ namespace Etherna.VideoImporter
     {
         // Consts.
         public static readonly EthAddress OwnerAddress = new("0x8A7d8e5F3bC1a3E9f6B2C4d0E1f2a3B4c5D6e7F8");
+
+        /// <summary>
+        /// Converts json by reflection, which the tests disable by default as the native executable does: only for
+        /// the json of the outside, that the tests and the fakes write in place of YouTube or of the user
+        /// </summary>
+        public static readonly JsonSerializerOptions ReflectionJsonSerializerOptions = new()
+        {
+            TypeInfoResolver = new DefaultJsonTypeInfoResolver()
+        };
 
         // Methods.
         public static HlsVideoEncoding BuildHlsVideoEncoding(

@@ -78,7 +78,7 @@ namespace Etherna.VideoImporter.Services
         // Helpers.
         private Task WriteResultAsync(VideoResultDto result)
         {
-            var line = JsonSerializer.Serialize(result);
+            var line = JsonSerializer.Serialize(result, VideoResultJsonSerializerContext.Default.VideoResultDto);
 
             if (options.OutputFilePath == JsonResultReporterOptions.StandardOutputPath)
             {

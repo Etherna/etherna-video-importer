@@ -4,15 +4,13 @@
 Tool to import videos on Etherna from different sources.
 
 ## Instructions
-Download and extract binaries from [release page](https://github.com/Etherna/etherna-video-importer/releases).
+Download the package of your system from the [release page](https://github.com/Etherna/etherna-video-importer/releases), and extract it: the `evi` executable is a native executable, which runs with no .NET runtime installed, and keeps beside it the native library of SkiaSharp that it loads.
 
 The videos of the Devcon Archive, imported before by `evid`, are imported by `devcon-import.sh` in this repository,
 a script over `evi json`.
 
-Etherna Video Importer requires at least [.NET 8 Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) and [ASP.NET Core 8 Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) installed on local machine to run, or it needs the `selfcontained` version of package, that already contains framework dependencies.
-
 ### Setup FFmpeg and FFprobe
-To run the importer you need to download [FFmpeg and FFprobe](https://ffmpeg.org/download.html) locally, and copy them into the default folder "\FFmpeg", or specify its location with arguments.
+To run the importer you need to download [FFmpeg and FFprobe](https://ffmpeg.org/download.html) locally, and copy them into a folder named `FFmpeg` beside the executable, install them globally, or specify their folder with `--ffmpeg-path`.
 
 ### How to use
 The options go anywhere after `evi`: before or after the command, and among or after the sources too:

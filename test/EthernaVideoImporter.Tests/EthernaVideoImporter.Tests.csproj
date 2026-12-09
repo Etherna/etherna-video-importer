@@ -7,8 +7,11 @@
     <RootNamespace>Etherna.VideoImporter</RootNamespace>
     <IsPackable>false</IsPackable>
     <Nullable>enable</Nullable>
-    
+
     <NoWarn>NU1902;NU1903</NoWarn>
+
+    <!-- As in the native executable of the program, where a json conversion by reflection fails. -->
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
 
   <ItemGroup>

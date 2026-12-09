@@ -1,7 +1,5 @@
 name: Test
 
-# Also invoked as a reusable workflow by the publish workflow, which blocks on its result.
-# Push to main is not listed here: a release is a tag, and the publish workflow runs the tests on it.
 on:
   pull_request:
   push:
@@ -9,7 +7,6 @@ on:
       - dev
       - 'hotfix/**'
       - 'release/**'
-  workflow_call:
 
 env:
   # GitVersion can send sampled usage telemetry: opt out

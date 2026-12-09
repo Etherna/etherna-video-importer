@@ -626,7 +626,7 @@ namespace Etherna.VideoImporter.Services
         private string WriteList(params object[] videos)
         {
             var listPath = Path.Combine(listDirectoryPath, "list.json");
-            File.WriteAllText(listPath, JsonSerializer.Serialize(videos));
+            File.WriteAllText(listPath, JsonSerializer.Serialize(videos, TestData.ReflectionJsonSerializerOptions));
             return listPath;
         }
     }
