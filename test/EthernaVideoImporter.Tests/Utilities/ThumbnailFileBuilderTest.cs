@@ -21,9 +21,9 @@ using System.IO;
 using System.Threading.Tasks;
 using Xunit;
 
-namespace Etherna.VideoImporter.Models.Domain
+namespace Etherna.VideoImporter.Utilities
 {
-    public sealed class ThumbnailFileTest : IDisposable
+    public sealed class ThumbnailFileBuilderTest : IDisposable
     {
         // Fields.
         private readonly TempDirectory tempDirectory = new();
@@ -41,8 +41,8 @@ namespace Etherna.VideoImporter.Models.Domain
             var secondFilePath = TestData.CreateImageFile(tempDirectory.GetPath("second.png"), 320, 180);
 
             // Action.
-            var firstThumbnail = await ThumbnailFile.BuildNewAsync(BuildUFile(firstFilePath));
-            var secondThumbnail = await ThumbnailFile.BuildNewAsync(BuildUFile(secondFilePath));
+            var firstThumbnail = await ThumbnailFileBuilder.BuildNewAsync(BuildUFile(firstFilePath));
+            var secondThumbnail = await ThumbnailFileBuilder.BuildNewAsync(BuildUFile(secondFilePath));
 
             // Assert.
             Assert.False(string.IsNullOrWhiteSpace(firstThumbnail.Blurhash));
@@ -62,7 +62,7 @@ namespace Etherna.VideoImporter.Models.Domain
             var filePath = TestData.CreateImageFile(tempDirectory.GetPath("thumbnail.bin"), 64, 36, format);
 
             // Action.
-            var thumbnail = await ThumbnailFile.BuildNewAsync(BuildUFile(filePath));
+            var thumbnail = await ThumbnailFileBuilder.BuildNewAsync(BuildUFile(filePath));
 
             // Assert.
             Assert.Equal(expectedImageType, thumbnail.ImageType);
@@ -76,7 +76,7 @@ namespace Etherna.VideoImporter.Models.Domain
             var swarmHash = TestData.BuildReference(7).Hash;
 
             // Action.
-            var thumbnail = await ThumbnailFile.BuildNewAsync(BuildUFile(filePath), swarmHash);
+            var thumbnail = await ThumbnailFileBuilder.BuildNewAsync(BuildUFile(filePath), swarmHash);
 
             // Assert.
             Assert.Equal(SwarmReference.FromSwarmHash(swarmHash), thumbnail.SwarmReference);
@@ -89,7 +89,7 @@ namespace Etherna.VideoImporter.Models.Domain
             var filePath = TestData.CreateImageFile(tempDirectory.GetPath("thumbnail.png"), 320, 180);
 
             // Action.
-            var thumbnail = await ThumbnailFile.BuildNewAsync(BuildUFile(filePath));
+            var thumbnail = await ThumbnailFileBuilder.BuildNewAsync(BuildUFile(filePath));
 
             // Assert.
             Assert.Equal(320f / 180, thumbnail.AspectRatio);
@@ -107,14 +107,14 @@ namespace Etherna.VideoImporter.Models.Domain
             var uFile = BuildUFile(tempDirectory.GetPath("missing.png"));
 
             // Assert.
-            await Assert.ThrowsAnyAsync<IOException>(() => ThumbnailFile.BuildNewAsync(uFile));
+            await Assert.ThrowsAnyAsync<IOException>(() => ThumbnailFileBuilder.BuildNewAsync(uFile));
         }
 
         [Fact]
         public async Task BuildNewAsync_ThrowsWithANullFile()
         {
             // Assert.
-            await Assert.ThrowsAsync<ArgumentNullException>(() => ThumbnailFile.BuildNewAsync(null!));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => ThumbnailFileBuilder.BuildNewAsync(null!));
         }
 
         // Helpers.

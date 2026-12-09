@@ -15,9 +15,9 @@
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
-using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Options;
+using Etherna.VideoImporter.Utilities;
 using Microsoft.Extensions.Options;
 using SkiaSharp;
 using System;
@@ -96,7 +96,7 @@ namespace Etherna.VideoImporter.Services
                     await data.AsStream().CopyToAsync(outputFileStream);
                 }
 
-                thumbnails.Add(await ThumbnailFile.BuildNewAsync(
+                thumbnails.Add(await ThumbnailFileBuilder.BuildNewAsync(
                     uFileProvider.BuildNewUFile(new BasicUUri(thumbnailResizedPath, UUriKind.Local))));
             }
 

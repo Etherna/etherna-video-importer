@@ -33,7 +33,7 @@ namespace Etherna.VideoImporter.Services
         /// <param name="ownerEthAddress">Owner eth address</param>
         /// <param name="batchId">Use existing batch id</param>
         public Task UploadVideoAsync(
-            Video video,
+            SourceVideo video,
             bool fundPinning,
             bool fundDownload,
             string ownerEthAddress,

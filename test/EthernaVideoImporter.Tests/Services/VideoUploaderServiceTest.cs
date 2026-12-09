@@ -37,7 +37,6 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
-using Video = Etherna.VideoImporter.Models.Domain.Video;
 
 namespace Etherna.VideoImporter.Services
 {
@@ -237,6 +236,31 @@ namespace Etherna.VideoImporter.Services
             Assert.NotNull(manifest.Thumbnail);
             Assert.Equal(16f / 9, manifest.AspectRatio);
             Assert.Equal(4f / 3, manifest.Thumbnail.AspectRatio);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_CreatesAManifestWithTheDurationOfTheEncoding()
+        {
+            // Setup.
+            //the source declares a duration that is not the one of the encoded video
+            var metadata = new TestVideoMetadata(
+                videoProviderMock.Object,
+                SourceId,
+                "My title",
+                "My description",
+                TimeSpan.FromSeconds(99));
+            var video = await BuildHlsVideoAsync(metadata: metadata);
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                video.EthernaPermalinkReference!.Value,
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+            Assert.Equal(TimeSpan.FromSeconds(12), video.VideoEncoding.Duration);
+            Assert.Equal(TimeSpan.FromSeconds(12), publishedManifest.Manifest?.Duration);
         }
 
         [Fact]
@@ -713,7 +737,7 @@ namespace Etherna.VideoImporter.Services
                 uFileProvider,
                 projectDirectory.EncodedDirectory.VideoDir.DirPath,
                 [(360, 640), (720, 1280)]);
-            var video = new Video(BuildMetadata(), [], await BuildThumbnailsAsync((48, 27), (96, 54)), videoEncoding);
+            var video = new SourceVideo(BuildMetadata(), [], await BuildThumbnailsAsync((48, 27), (96, 54)), videoEncoding);
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
@@ -731,6 +755,93 @@ namespace Etherna.VideoImporter.Services
                 publishedManifest.Manifest.VideoSources,
                 s => Assert.Equal(VideoType.Mp4, s.Metadata.VideoType));
             await VerifyAllChunksUploadedAsync();
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task UploadVideoAsync_WritesOnlyTheManifestOfAVideoRebuiltFromItsPublishedOne(bool isHls)
+        {
+            // Setup.
+            //a video published on a node, then rebuilt from its manifest, as the update of a manifest does
+            using var fakeSwarm = new FakeSwarm();
+            var swarmUFileProvider = fakeSwarm.BuildUFileProvider();
+            var videoMappingService = new VideoMappingService(new HlsService(swarmUFileProvider), swarmUFileProvider);
+            var videoUploaderService = new VideoUploaderService(
+                appVersionServiceMock.Object,
+                chunkService,
+                ethernaIndexClientMock.Object,
+                fakeSwarm.GatewayServiceMock.Object,
+                hasher,
+                ioServiceMock.Object,
+                Microsoft.Extensions.Options.Options.Create(
+                    new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true }),
+                TimeProvider.System,
+                videoManifestService,
+                videoMappingService);
+
+            var hlsVideo = await BuildHlsVideoAsync(withSubtitles: true, segmentsByVariant: 1);
+            var video = isHls ?
+                hlsVideo :
+                new SourceVideo(
+                    BuildMetadata(),
+                    hlsVideo.SubtitleFiles.ToArray(),
+                    hlsVideo.ThumbnailFiles.ToArray(),
+                    TestData.BuildMp4VideoEncoding(uFileProvider, tempDirectory.GetPath("mp4"), [(360, 640)]));
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                video.EthernaPermalinkReference!.Value,
+                fakeSwarm.ChunkStore);
+            var manifest = publishedManifest.Manifest!;
+            var contentChunksCount = fakeSwarm.UploadedChunkHashes.Count;
+
+            var publishedVideo = await videoMappingService.BuildVideoAsync(publishedManifest, fakeSwarm.ChunkStore);
+            var rebuiltVideo = new SourceVideo(
+                new TestVideoMetadata(
+                    videoProviderMock.Object,
+                    SourceId,
+                    "New title",
+                    "My description",
+                    TimeSpan.FromSeconds(12)),
+                publishedVideo.SubtitleFiles.ToArray(),
+                publishedVideo.ThumbnailFiles.ToArray(),
+                publishedVideo.VideoEncoding);
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(
+                rebuiltVideo,
+                false,
+                false,
+                OwnerAddress,
+                new WorkingDirectory(tempDirectory.GetPath("update")).NewProjectDirectory(),
+                FakeSwarm.BoughtBatchId);
+
+            // Assert.
+            var newPublishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                rebuiltVideo.EthernaPermalinkReference!.Value,
+                fakeSwarm.ChunkStore);
+            var newManifest = newPublishedManifest.Manifest;
+            Assert.NotNull(newManifest);
+            Assert.NotEqual(publishedManifest.Reference, newPublishedManifest.Reference);
+            Assert.Equal("New title", newManifest.Title);
+
+            //the new manifest lists the files already on swarm, at the same paths
+            Assert.Equal(
+                manifest.VideoSources.Select(s => s.Uri.ToString()),
+                newManifest.VideoSources.Select(s => s.Uri.ToString()));
+            Assert.Equal(
+                manifest.VideoSources.Select(s => s.Metadata),
+                newManifest.VideoSources.Select(s => s.Metadata));
+            Assert.Equal(manifest.Thumbnail, newManifest.Thumbnail);
+            Assert.Equal(
+                manifest.CaptionSources.Select(s => s.Uri.ToString()),
+                newManifest.CaptionSources.Select(s => s.Uri.ToString()));
+            Assert.Equal(
+                manifest.CaptionSources.Select(s => s.Source),
+                newManifest.CaptionSources.Select(s => s.Source));
+
+            //only the chunks of the new manifest are uploaded
+            Assert.InRange(fakeSwarm.UploadedChunkHashes.Count - contentChunksCount, 1, contentChunksCount - 1);
         }
 
         [Fact]
@@ -789,7 +900,7 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
-        private async Task<Video> BuildHlsVideoAsync(
+        private async Task<SourceVideo> BuildHlsVideoAsync(
             bool withSubtitles = false,
             VideoMetadataBase? metadata = null,
             int segmentsByVariant = 2,
@@ -816,7 +927,7 @@ namespace Etherna.VideoImporter.Services
                 ];
             }
 
-            return new Video(
+            return new SourceVideo(
                 metadata ?? BuildMetadata(),
                 subtitles,
                 thumbnails ?? await BuildThumbnailsAsync((48, 27), (96, 54)),
@@ -853,9 +964,10 @@ namespace Etherna.VideoImporter.Services
                 Microsoft.Extensions.Options.Options.Create(
                     options ?? new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true }),
                 timeProvider ?? TimeProvider.System,
-                videoManifestService);
+                videoManifestService,
+                new VideoMappingService(new HlsService(uFileProvider), uFileProvider));
 
-        private static IEnumerable<FileBase> GetAllFiles(Video video)
+        private static IEnumerable<FileBase> GetAllFiles(SourceVideo video)
         {
             if (video.VideoEncoding.MasterFile is not null)
                 yield return video.VideoEncoding.MasterFile;

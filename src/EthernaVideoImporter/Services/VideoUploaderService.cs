@@ -49,7 +49,8 @@ namespace Etherna.VideoImporter.Services
         IIoService ioService,
         IOptions<VideoUploaderServiceOptions> options,
         TimeProvider timeProvider,
-        IVideoManifestService videoManifestService)
+        IVideoManifestService videoManifestService,
+        IVideoMappingService videoMappingService)
         : IVideoUploaderService
     {
         // Const.
@@ -62,7 +63,7 @@ namespace Etherna.VideoImporter.Services
 
         // Public methods.
         public async Task UploadVideoAsync(
-            Video video,
+            SourceVideo video,
             bool fundPinning,
             bool fundDownload,
             string ownerEthAddress,
@@ -146,78 +147,14 @@ namespace Etherna.VideoImporter.Services
                 video.Metadata.SourceName,
                 video.Metadata.BuildSourceVideoId(hasher, video.IndexedSourceVideoId));
             
-            //video manifest video sources
-            var manifestVideoSources = video.VideoEncoding.Variants.Select(v =>
-                new VideoManifestVideoSource(
-                    GetManifestRelativePath(video.VideoEncoding, v.EntryFile),
-                    video.VideoEncoding switch
-                    {
-                        Mp4VideoEncoding _ => VideoType.Mp4,
-                        HlsVideoEncoding _ => VideoType.Hls,
-                        _ => throw new InvalidOperationException()
-                    },
-                    v.QualityLabel,
-                    v.TotalByteSize,
-                    v switch
-                    {
-                        HlsVideoVariant hlsV => hlsV.HlsSegmentFiles.Select(segment =>
-                                new VideoManifestVideoSourceAdditionalFile(
-                                    GetManifestRelativePath(video.VideoEncoding, segment),
-                                    segment.SwarmReference ??
-                                    throw new InvalidOperationException("Swarm hash can't be null here")))
-                            .ToArray(),
-                        _ => []
-                    },
-                    v.EntryFile.SwarmReference ?? throw new InvalidOperationException("Swarm hash can't be null here")));
-            if (video.VideoEncoding.MasterFile != null)
-            {
-                var masterFile = video.VideoEncoding.MasterFile;
-                manifestVideoSources = manifestVideoSources.Prepend(new VideoManifestVideoSource(
-                    masterFile.FileName,
-                    video.VideoEncoding switch
-                    {
-                        HlsVideoEncoding _ => VideoType.Hls,
-                        _ => throw new InvalidOperationException()
-                    },
-                    null,
-                    0, //need to be 0 with manifest v2, to be recognizable
-                    [],
-                    masterFile.SwarmReference ?? throw new InvalidOperationException("Swarm hash can't be null here")));
-            }
-            
-            //video manifest thumbnail
-            var manifestThumbnail = new VideoManifestImage(
-                video.ThumbnailAspectRatio,
-                video.ThumbnailBlurhash,
-                video.ThumbnailFiles.Select(t =>
-                    new VideoManifestImageSource(
-                    t.FileName,
-                    t.ImageType,
-                    t.Width,
-                    t.SwarmReference ?? throw new InvalidOperationException("Swarm hash can't be null here"))));
-            
-            //video manifest captions
-            var manifestSubtitleSources = video.SubtitleFiles.Select(s =>
-                new VideoManifestCaptionSource(
-                    s.Label,
-                    s.LanguageCode,
-                    s.FileName,
-                    s.SwarmReference ?? throw new InvalidOperationException("Swarm hash can't be null here")));
-            
             //video manifest
             //a manifest updating a published one keeps the first creation date of the video
             var manifestDateTime = timeProvider.GetUtcNow();
-            var videoManifest = new VideoManifest(
-                video.AspectRatio,
-                video.FirstCreatedAt ?? manifestDateTime,
-                video.Metadata.Description,
-                video.Metadata.Duration,
-                video.Metadata.Title,
+            var videoManifest = videoMappingService.BuildVideoManifest(
+                video,
                 ownerEthAddress,
+                video.FirstCreatedAt ?? manifestDateTime,
                 personalData.Serialize(),
-                manifestVideoSources,
-                manifestThumbnail,
-                manifestSubtitleSources,
                 video.FirstCreatedAt is null ? null : manifestDateTime);
 
             var videoManifestReference = await videoManifestService.CreateVideoManifestChunksAsync(
@@ -407,20 +344,6 @@ namespace Etherna.VideoImporter.Services
             ioService.WriteLine($"Postage batch: {batchId}");
             return batchId;
         }
-
-        /// <summary>
-        /// Get the path of a file of an encoding in the video manifest: the one relative to the directory of the
-        /// encoding, with '/' as separator on every system
-        /// </summary>
-        /// <param name="videoEncoding">The encoding of the file</param>
-        /// <param name="file">A file of the encoding</param>
-        /// <returns>The path of the file in the manifest</returns>
-        private static string GetManifestRelativePath(VideoEncodingBase videoEncoding, FileBase file) =>
-            videoEncoding.EncodingDirectoryPath is null ?
-                file.UUri.OriginalUri :
-                //the system joins a relative path with its own separator, while a manifest path is a uri
-                Path.GetRelativePath(videoEncoding.EncodingDirectoryPath, file.UUri.OriginalUri)
-                    .Replace(Path.DirectorySeparatorChar, '/');
 
         private void PrintProgressLine(string message, long uploadedChunks, long totalChunks, DateTimeOffset startDateTime)
         {

@@ -38,7 +38,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
-using Video = Etherna.VideoImporter.Models.Domain.Video;
 
 namespace Etherna.VideoImporter
 {
@@ -57,7 +56,7 @@ namespace Etherna.VideoImporter
 
         // Classes.
         private sealed record UploadCall(
-            Video Video,
+            SourceVideo Video,
             bool FundPinning,
             bool FundDownload,
             string OwnerEthAddress,
@@ -82,6 +81,7 @@ namespace Etherna.VideoImporter
         private readonly IUFileProvider uFileProvider = TestData.BuildUFileProvider();
         private readonly List<UploadCall> uploadCalls = [];
         private readonly Mock<IVideoManifestService> videoManifestServiceMock = new();
+        private readonly Mock<IVideoMappingService> videoMappingServiceMock = new();
         private readonly Mock<IVideoProvider> videoProviderMock = new();
         private readonly Mock<IVideoUploaderService> videoUploaderServiceMock = new();
         private readonly string workingDirectoryPath;
@@ -139,14 +139,14 @@ namespace Etherna.VideoImporter
 
             videoUploaderServiceMock
                 .Setup(u => u.UploadVideoAsync(
-                    It.IsAny<Video>(),
+                    It.IsAny<SourceVideo>(),
                     It.IsAny<bool>(),
                     It.IsAny<bool>(),
                     It.IsAny<string>(),
                     It.IsAny<ProjectDirectory>(),
                     It.IsAny<PostageBatchId?>()))
                 .Returns((
-                    Video video,
+                    SourceVideo video,
                     bool fundPinning,
                     bool fundDownload,
                     string ownerEthAddress,
@@ -264,7 +264,7 @@ namespace Etherna.VideoImporter
                 {
                     projectDirectory.CreateDirectory();
                     File.WriteAllText(Path.Combine(projectDirectory.DirPath, "partial-download"), "content");
-                    return Task.FromException<Video>(new InvalidOperationException("download failed"));
+                    return Task.FromException<SourceVideo>(new InvalidOperationException("download failed"));
                 });
             var importer = BuildImporter();
 
@@ -321,8 +321,8 @@ namespace Etherna.VideoImporter
                     .Setup(s => s.GetPublishedVideoManifestAsync(ExistingManifestReference, It.IsAny<IReadOnlyChunkStore>()))
                     .ThrowsAsync(readException);
             else
-                migrationServiceMock
-                    .Setup(m => m.DownloadVideoEncodingFromManifestAsync(ExistingManifestReference, It.IsAny<VideoManifest>()))
+                videoMappingServiceMock
+                    .Setup(m => m.BuildVideoAsync(It.IsAny<PublishedVideoManifest>(), It.IsAny<IReadOnlyChunkStore>()))
                     .ThrowsAsync(readException);
             var importer = BuildImporter();
 
@@ -560,7 +560,7 @@ namespace Etherna.VideoImporter
             var exception = new InvalidOperationException("upload failed");
             videoUploaderServiceMock
                 .Setup(u => u.UploadVideoAsync(
-                    It.Is<Video>(v => v.Metadata.SourceId == "failing"),
+                    It.Is<SourceVideo>(v => v.Metadata.SourceId == "failing"),
                     It.IsAny<bool>(),
                     It.IsAny<bool>(),
                     It.IsAny<string>(),
@@ -1045,7 +1045,7 @@ namespace Etherna.VideoImporter
             var sessionEndedException = new EthernaSessionEndedException("The session is over, sign in again");
             videoUploaderServiceMock
                 .Setup(u => u.UploadVideoAsync(
-                    It.Is<Video>(v => v.Metadata == firstMetadata),
+                    It.Is<SourceVideo>(v => v.Metadata == firstMetadata),
                     It.IsAny<bool>(),
                     It.IsAny<bool>(),
                     It.IsAny<string>(),
@@ -1212,6 +1212,7 @@ namespace Etherna.VideoImporter
                 }),
                 resultReporterServiceMock.Object,
                 videoManifestServiceMock.Object,
+                videoMappingServiceMock.Object,
                 videoUploaderServiceMock.Object);
 
         private IndexedVideo BuildIndexedVideo(
@@ -1244,12 +1245,12 @@ namespace Etherna.VideoImporter
             IEnumerable<string>? sourceOldIds = null) =>
             new(videoProviderMock.Object, sourceId, title, description, TimeSpan.FromSeconds(10), sourceOldIds);
 
-        private async Task<Video> BuildVideoAsync(VideoMetadataBase metadata)
+        private async Task<SourceVideo> BuildVideoAsync(VideoMetadataBase metadata)
         {
             var directoryPath = tempDirectory.GetPath("videos", Guid.NewGuid().ToString());
             Directory.CreateDirectory(directoryPath);
 
-            return new Video(
+            return new SourceVideo(
                 metadata,
                 [],
                 [await TestData.CreateThumbnailFileAsync(uFileProvider, Path.Combine(directoryPath, "thumb.jpg"), 64, 36)],
@@ -1338,19 +1339,11 @@ namespace Etherna.VideoImporter
                     thumbnail.Blurhash,
                     [new VideoManifestImageSource("thumb.jpg", ImageType.Jpeg, 64, TestData.BuildReference(10))]),
                 captionSource);
-            migrationServiceMock
-                .Setup(m => m.DownloadSubtitleFileAsync(
-                    ExistingManifestReference,
-                    It.IsAny<SwarmUri>(),
-                    captionSource,
-                    It.IsAny<EncodedSubtitlesDirectory>()))
-                .ReturnsAsync(subtitle);
-            migrationServiceMock
-                .Setup(m => m.DownloadThumbnailFile(ExistingManifestReference, It.IsAny<SwarmUri>()))
-                .ReturnsAsync(thumbnail);
-            migrationServiceMock
-                .Setup(m => m.DownloadVideoEncodingFromManifestAsync(ExistingManifestReference, manifest))
-                .ReturnsAsync(videoEncoding);
+            videoMappingServiceMock
+                .Setup(m => m.BuildVideoAsync(
+                    It.Is<PublishedVideoManifest>(p => p.Manifest == manifest),
+                    It.IsAny<IReadOnlyChunkStore>()))
+                .ReturnsAsync(new Video(manifest.Title, manifest.Description, [subtitle], [thumbnail], videoEncoding));
 
             return (subtitle, thumbnail, videoEncoding);
         }

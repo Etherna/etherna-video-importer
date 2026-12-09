@@ -26,7 +26,6 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using YoutubeExplode.Videos;
-using Video = Etherna.VideoImporter.Models.Domain.Video;
 
 namespace Etherna.VideoImporter.Services
 {
@@ -45,7 +44,7 @@ namespace Etherna.VideoImporter.Services
         public string SourceName => "json";
 
         // Methods.
-        public async Task<Video> BuildVideoFromMetadataAsync(
+        public async Task<SourceVideo> BuildVideoFromMetadataAsync(
             VideoMetadataBase videoMetadata,
             ProjectDirectory projectDirectory)
         {
@@ -76,10 +75,10 @@ namespace Etherna.VideoImporter.Services
                         thumbnailUri = fileVideoMetadata.ThumbnailUri;
 
                     var thumbnailFiles = await encodingService.EncodeThumbnailsAsync(
-                        await ThumbnailFile.BuildNewAsync(uFileProvider.BuildNewUFile(thumbnailUri)),
+                        await ThumbnailFileBuilder.BuildNewAsync(uFileProvider.BuildNewUFile(thumbnailUri)),
                         projectDirectory.EncodedDirectory);
 
-                    return new Video(
+                    return new SourceVideo(
                         videoMetadata,
                         [],
                         thumbnailFiles.ToArray(),
@@ -93,7 +92,7 @@ namespace Etherna.VideoImporter.Services
                         projectDirectory,
                         youTubeVideoMetadata.ThumbnailUri is null ?
                             null :
-                            await ThumbnailFile.BuildNewAsync(
+                            await ThumbnailFileBuilder.BuildNewAsync(
                                 uFileProvider.BuildNewUFile(youTubeVideoMetadata.ThumbnailUri)));
 
                 default:

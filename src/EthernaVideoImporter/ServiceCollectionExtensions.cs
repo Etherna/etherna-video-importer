@@ -80,6 +80,7 @@ namespace Etherna.VideoImporter
             services.AddTransient<IHlsService, HlsService>();
             services.AddTransient<IMigrationService, MigrationService>();
             services.AddTransient<IVideoManifestService, VideoManifestService>();
+            services.AddTransient<IVideoMappingService, VideoMappingService>();
             services.AddTransient<IVideoUploaderService, VideoUploaderService>();
             services.AddSingleton<IFFmpegService, FFmpegService>();
             services.AddSingleton<ImportOutcome>(); //read by the program, after the run, for its exit code

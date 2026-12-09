@@ -21,29 +21,15 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 
-namespace Etherna.VideoImporter.Models.Domain
+namespace Etherna.VideoImporter.Utilities
 {
-    internal sealed class ThumbnailFile : FileBase
+    /// <summary>
+    /// Builds the thumbnail files of the SDK, which decodes no image: the blurhash, the sizes and the type of
+    /// the image are read here, with SkiaSharp
+    /// </summary>
+    internal static class ThumbnailFileBuilder
     {
-        // Constructor.
-        private ThumbnailFile(
-            string blurhash,
-            long byteSize,
-            string fileName,
-            ImageType imageType,
-            int height,
-            int width,
-            UFile universalFile,
-            SwarmHash? swarmHash)
-            : base(byteSize, fileName, universalFile, swarmHash)
-        {
-            Blurhash = blurhash;
-            Height = height;
-            ImageType = imageType;
-            Width = width;
-        }
-
-        // Static builders.
+        // Static methods.
         public static async Task<ThumbnailFile> BuildNewAsync(
             BasicUFile uFile,
             SwarmHash? swarmHash = null)
@@ -51,12 +37,8 @@ namespace Etherna.VideoImporter.Models.Domain
             ArgumentNullException.ThrowIfNull(uFile);
 
             // Get image info.
-            var byteSize = await uFile.GetByteSizeAsync();
-            var fileName = await uFile.TryGetFileNameAsync() ??
-                           throw new InvalidOperationException($"Can't get file name from {uFile.FileUri.OriginalUri}");
-
             var (thumbByteArray, _) = await uFile.ReadToByteArrayAsync();
-            
+
             using var thumbStream = new MemoryStream(thumbByteArray);
             using var thumbManagedStream = new SKManagedStream(thumbStream);
             using var codec = SKCodec.Create(thumbManagedStream);
@@ -70,32 +52,13 @@ namespace Etherna.VideoImporter.Models.Domain
             };
 
             using var thumbBitmap = SKBitmap.Decode(thumbByteArray);
-            return new ThumbnailFile(
-                Blurhasher.Encode(thumbBitmap, 4, 4),
-                byteSize,
-                fileName,
-                imageType,
-                thumbBitmap.Height,
-                thumbBitmap.Width,
+            return await ThumbnailFile.BuildNewAsync(
                 uFile,
+                Blurhasher.Encode(thumbBitmap, 4, 4),
+                thumbBitmap.Height,
+                imageType,
+                thumbBitmap.Width,
                 swarmHash);
         }
-
-        // Properties.
-        public float AspectRatio => (float)Width / Height;
-
-        public string Blurhash { get; }
-
-        /// <summary>
-        /// Canvas height (in pixels).
-        /// </summary>
-        public int Height { get; }
-
-        public ImageType ImageType { get; }
-
-        /// <summary>
-        /// Canvas width (in pixels).
-        /// </summary>
-        public int Width { get; }
     }
 }

@@ -321,7 +321,8 @@ namespace Etherna.VideoImporter.Utilities
                     [("en", "English", false, "Hello world"), ("it", "Italian", true, "Ciao mondo")] :
                     null);
 
+        //the texts are given with the video, as a video is built with them: the other data stay to fetch
         private TestYouTubeVideoMetadata BuildMetadata() =>
-            new(youtubeDownloader, VideoUrl, null, Mock.Of<IVideoProvider>());
+            new(youtubeDownloader, VideoUrl, null, Mock.Of<IVideoProvider>(), "Description", "Title");
     }
 }

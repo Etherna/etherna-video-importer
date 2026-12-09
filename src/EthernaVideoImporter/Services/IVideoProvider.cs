@@ -25,7 +25,7 @@ namespace Etherna.VideoImporter.Services
         string SourceName { get; }
 
         // Methods.
-        Task<Video> BuildVideoFromMetadataAsync(
+        Task<SourceVideo> BuildVideoFromMetadataAsync(
             VideoMetadataBase videoMetadata,
             ProjectDirectory projectDirectory);
         

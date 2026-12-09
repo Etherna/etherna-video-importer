@@ -26,7 +26,6 @@ using YoutubeExplode.Channels;
 using YoutubeExplode.Common;
 using YoutubeExplode.Playlists;
 using YoutubeExplode.Videos;
-using Video = Etherna.VideoImporter.Models.Domain.Video;
 
 namespace Etherna.VideoImporter.Services
 {
@@ -46,7 +45,7 @@ namespace Etherna.VideoImporter.Services
         public string SourceName => Name;
 
         // Methods.
-        public Task<Video> BuildVideoFromMetadataAsync(
+        public Task<SourceVideo> BuildVideoFromMetadataAsync(
             VideoMetadataBase videoMetadata,
             ProjectDirectory projectDirectory) =>
             youtubeDownloader.BuildVideoFromMetadataAsync(

@@ -632,7 +632,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             Assert.Equal(Path.Combine(projectDirectory.DirPath, "input_1280x720.jpg"), result);
 
-            var thumbnail = await Models.Domain.ThumbnailFile.BuildNewAsync(
+            var thumbnail = await Utilities.ThumbnailFileBuilder.BuildNewAsync(
                 uFileProvider.BuildNewUFile(new BasicUUri(result, UUriKind.LocalAbsolute)));
             Assert.Equal(ImageType.Jpeg, thumbnail.ImageType);
             Assert.Equal((720, 1280), (thumbnail.Height, thumbnail.Width));

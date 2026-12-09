@@ -16,7 +16,7 @@ using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Users.Index.Models;
 using Etherna.SwarmSdk.Models;
-using Etherna.VideoImporter.Models.Domain;
+using Etherna.VideoImporter.Utilities;
 using Moq;
 using SkiaSharp;
 using System;
@@ -171,7 +171,7 @@ namespace Etherna.VideoImporter
             int width = 64,
             int height = 36,
             SKEncodedImageFormat format = SKEncodedImageFormat.Jpeg) =>
-            ThumbnailFile.BuildNewAsync(
+            ThumbnailFileBuilder.BuildNewAsync(
                 uFileProvider.BuildNewUFile(new BasicUUri(
                     CreateImageFile(filePath, width, height, format),
                     UUriKind.LocalAbsolute)));

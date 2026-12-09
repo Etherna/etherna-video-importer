@@ -30,7 +30,6 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Xunit;
-using Video = Etherna.VideoImporter.Models.Domain.Video;
 
 namespace Etherna.VideoImporter.Services
 {
@@ -594,7 +593,7 @@ namespace Etherna.VideoImporter.Services
                 uFileProvider,
                 youtubeDownloaderMock.Object);
 
-        private async Task<Video> BuildVideoAsync(VideoMetadataBase metadata) =>
+        private async Task<SourceVideo> BuildVideoAsync(VideoMetadataBase metadata) =>
             new(
                 metadata,
                 [],

@@ -36,7 +36,6 @@ using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
-using Video = Etherna.VideoImporter.Models.Domain.Video;
 
 namespace Etherna.VideoImporter
 {
@@ -53,6 +52,7 @@ namespace Etherna.VideoImporter
         IOptions<EthernaVideoImporterOptions> options,
         IResultReporterService resultReporterService,
         IVideoManifestService videoManifestService,
+        IVideoMappingService videoMappingService,
         IVideoUploaderService videoUploaderService)
         : IEthernaVideoImporter
     {
@@ -455,36 +455,17 @@ namespace Etherna.VideoImporter
             if (lastValidManifest?.Manifest is null)
                 return null;
             
-            // Get file references.
-            Video video;
+            // Rebuild the published video: its files stay on Swarm, with the references they have there.
+            SourceVideo video;
             try
             {
-                // Download subtitles.
-                List<SubtitleFile> subtitleFiles = [];
-                foreach (var (captionSourceUri, captionSource) in lastValidManifest.Manifest.CaptionSources)
-                    subtitleFiles.Add(await migrationService.DownloadSubtitleFileAsync(
-                        lastValidManifest.Reference,
-                        captionSourceUri,
-                        captionSource,
-                        projectDirectory.EncodedDirectory.SubtitlesDir));
+                var publishedVideo = await videoMappingService.BuildVideoAsync(lastValidManifest, chunkStore);
 
-                // Download thumbnail.
-                List<ThumbnailFile> thumbnailFiles = [];
-                foreach (var thumbnailSource in lastValidManifest.Manifest.Thumbnail?.Sources ?? [])
-                    thumbnailFiles.Add(await migrationService.DownloadThumbnailFile(
-                        lastValidManifest.Reference,
-                        thumbnailSource.Uri));
-
-                // Download encoded video.
-                var videoEncoding = await migrationService.DownloadVideoEncodingFromManifestAsync(
-                    lastValidManifest.Reference,
-                    lastValidManifest.Manifest);
-                
-                video = new Video(
+                video = new SourceVideo(
                     sourceMetadata,
-                    subtitleFiles.ToArray(),
-                    thumbnailFiles.ToArray(),
-                    videoEncoding)
+                    publishedVideo.SubtitleFiles.ToArray(),
+                    publishedVideo.ThumbnailFiles.ToArray(),
+                    publishedVideo.VideoEncoding)
                 {
                     EthernaIndexId = alreadyIndexedVideo.Id,
                     FirstCreatedAt = lastValidManifest.Manifest.CreatedAt,
