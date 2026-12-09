@@ -241,6 +241,33 @@ namespace Etherna.VideoImporter.Utilities
         }
 
         [FFmpegFact]
+        public async Task BuildVideoFromMetadataAsync_KeepsTheLanguageOfEveryTrackWhenOneHasNoCaptions()
+        {
+            // Setup.
+            //the tracks are extracted from the downloaded video by their position
+            fakeYouTube.AddVideo(
+                VideoId,
+                "My title",
+                "My description",
+                "My channel",
+                2,
+                videoStreamFilePath: samples.VideoWithoutAudioPath,
+                audioStreamFilePath: samples.AudioPath,
+                captionTracks: [("en", "English", false, "Hello world"), ("es", "Spanish", false, null), ("it", "Italian", false, "Ciao mondo")]);
+            var metadata = BuildMetadata();
+
+            // Action.
+            var video = await youtubeDownloader.BuildVideoFromMetadataAsync(false, metadata, projectDirectory);
+
+            // Assert.
+            var subtitles = await Task.WhenAll(video.SubtitleFiles.Select(s => File.ReadAllTextAsync(s.UUri.OriginalUri)));
+            Assert.Equal(["en", "es", "it"], video.SubtitleFiles.Select(s => s.LanguageCode));
+            Assert.Contains("Hello world", subtitles[0]);
+            Assert.DoesNotContain("-->", subtitles[1]);
+            Assert.Contains("Ciao mondo", subtitles[2]);
+        }
+
+        [FFmpegFact]
         public async Task BuildVideoFromMetadataAsync_ThrowsWhenTheThumbnailCanNotBeDownloaded()
         {
             // Setup.
