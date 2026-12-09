@@ -13,6 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.Sdk.Tools.UniversalFiles;
+using Etherna.Sdk.Tools.UniversalFiles.Extensions;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Users.Index.Models;
 using Etherna.SwarmSdk.Models;
@@ -135,8 +136,7 @@ namespace Etherna.VideoImporter
             string content)
         {
             File.WriteAllText(filePath, content);
-            return FileBase.BuildFromUFileAsync(
-                uFileProvider.BuildNewUFile(new BasicUUri(filePath, UUriKind.LocalAbsolute))).GetAwaiter().GetResult();
+            return uFileProvider.BuildLocalFileAsync(filePath).GetAwaiter().GetResult();
         }
 
         public static string CreateImageFile(
