@@ -17,9 +17,7 @@ using Etherna.Sdk.Tools.UniversalFiles.Extensions;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Users.Index.Models;
 using Etherna.SwarmSdk.Models;
-using Etherna.VideoImporter.Utilities;
 using Moq;
-using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -48,6 +46,11 @@ namespace Etherna.VideoImporter
         {
             TypeInfoResolver = new DefaultJsonTypeInfoResolver()
         };
+
+        /// <summary>
+        /// The blurhash of the thumbnails that the tests create, whose image is never read
+        /// </summary>
+        public const string ThumbnailBlurhash = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
 
         // Methods.
         public static HlsVideoEncoding BuildHlsVideoEncoding(
@@ -150,41 +153,23 @@ namespace Etherna.VideoImporter
             return uFileProvider.BuildLocalFileAsync(filePath).GetAwaiter().GetResult();
         }
 
-        public static string CreateImageFile(
-            string filePath,
-            int width,
-            int height,
-            SKEncodedImageFormat format = SKEncodedImageFormat.Png)
-        {
-            using var bitmap = new SKBitmap(width, height);
-            using (var canvas = new SKCanvas(bitmap))
-            using (var paint = new SKPaint())
-            {
-                //two colored halves, to have an image with some content
-                canvas.Clear(SKColors.DarkSlateBlue);
-                paint.Color = SKColors.Orange;
-                canvas.DrawRect(0, 0, width / 2f, height, paint);
-            }
-            using var image = SKImage.FromBitmap(bitmap);
-            using var data = image.Encode(format, 90);
-
-            File.WriteAllBytes(filePath, data.ToArray());
-            return filePath;
-        }
-
         /// <summary>
-        /// Create an image file and its thumbnail. The default image is small, because the blurhash of a thumbnail
-        /// is computed on every pixel of it
+        /// Create a thumbnail file with its sizes, whose image is never read: its bytes are not an image, and its
+        /// blurhash is a fixed one
         /// </summary>
         public static Task<ThumbnailFile> CreateThumbnailFileAsync(
             IUFileProvider uFileProvider,
             string filePath,
             int width = 64,
-            int height = 36,
-            SKEncodedImageFormat format = SKEncodedImageFormat.Jpeg) =>
-            ThumbnailFileBuilder.BuildNewAsync(
-                uFileProvider.BuildNewUFile(new BasicUUri(
-                    CreateImageFile(filePath, width, height, format),
-                    UUriKind.LocalAbsolute)));
+            int height = 36)
+        {
+            File.WriteAllText(filePath, $"thumbnail {width}x{height}");
+            return ThumbnailFile.BuildNewAsync(
+                uFileProvider.BuildNewUFile(new BasicUUri(filePath, UUriKind.LocalAbsolute)),
+                ThumbnailBlurhash,
+                height,
+                ImageType.Jpeg,
+                width);
+        }
     }
 }

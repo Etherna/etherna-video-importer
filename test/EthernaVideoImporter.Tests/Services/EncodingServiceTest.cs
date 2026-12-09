@@ -19,7 +19,6 @@ using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Options;
 using Moq;
 using System;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
@@ -44,8 +43,7 @@ namespace Etherna.VideoImporter.Services
             encodingService = new EncodingService(
                 ffMpegServiceMock.Object,
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new EncoderServiceOptions()),
-                uFileProvider);
+                Microsoft.Extensions.Options.Options.Create(new EncoderServiceOptions()));
         }
 
         public void Dispose() => tempDirectory.Dispose();
@@ -108,50 +106,6 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             await Assert.ThrowsAsync<ArgumentNullException>(
                 () => encodingService.EncodeSubtitlesFromSourceVariantAsync(sourceVariant, null!, encodedDirectory));
-        }
-
-        [Theory]
-        [InlineData(1920, 1080, new[] { 270, 540, 720 })]
-        [InlineData(2000, 500, new[] { 120, 240, 320 })]
-        [InlineData(300, 400, new[] { 640, 1280, 1706 })]
-        public async Task EncodeThumbnailsAsync_EncodesAJpegForEveryResponsiveWidth(
-            int sourceWidth,
-            int sourceHeight,
-            int[] expectedHeights)
-        {
-            // Setup.
-            var sourceThumbnail = await TestData.CreateThumbnailFileAsync(
-                uFileProvider,
-                tempDirectory.GetPath("source.png"),
-                sourceWidth,
-                sourceHeight,
-                SkiaSharp.SKEncodedImageFormat.Png);
-
-            // Action.
-            var result = await encodingService.EncodeThumbnailsAsync(sourceThumbnail, encodedDirectory);
-
-            // Assert.
-            Assert.Equal([480, 960, 1280], result.Select(t => t.Width));
-            Assert.Equal(expectedHeights, result.Select(t => t.Height));
-            Assert.All(result, t => Assert.Equal(ImageType.Jpeg, t.ImageType));
-            Assert.Equal(
-                expectedHeights.Select(h => Path.Combine(encodedDirectory.ThumbnailDir.DirPath, $"{h}.jpg")),
-                result.Select(t => t.UUri.OriginalUri));
-            Assert.All(result, t => Assert.True(File.Exists(t.UUri.OriginalUri)));
-        }
-
-        [Fact]
-        public async Task EncodeThumbnailsAsync_ThrowsWhenTheOutputAlreadyExists()
-        {
-            // Setup.
-            var sourceThumbnail = await TestData.CreateThumbnailFileAsync(
-                uFileProvider,
-                tempDirectory.GetPath("source.jpg"));
-            await encodingService.EncodeThumbnailsAsync(sourceThumbnail, encodedDirectory);
-
-            // Assert.
-            await Assert.ThrowsAsync<IOException>(
-                () => encodingService.EncodeThumbnailsAsync(sourceThumbnail, encodedDirectory));
         }
 
         [Fact]

@@ -4,7 +4,7 @@
 Tool to import videos on Etherna from different sources.
 
 ## Instructions
-Download the package of your system from the [release page](https://github.com/Etherna/etherna-video-importer/releases), and extract it: the `evi` executable is a native executable, which runs with no .NET runtime installed, and keeps beside it the native library of SkiaSharp that it loads.
+Download the package of your system from the [release page](https://github.com/Etherna/etherna-video-importer/releases), and extract it: it holds the `evi` executable alone, a native executable which runs with nothing else installed but FFmpeg and FFprobe.
 
 The videos of the Devcon Archive, imported before by `evid`, are imported by `devcon-import.sh` in this repository,
 a script over `evi json`.

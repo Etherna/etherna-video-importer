@@ -17,13 +17,9 @@ using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Options;
-using Etherna.VideoImporter.Utilities;
 using Microsoft.Extensions.Options;
-using SkiaSharp;
 using System;
-using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using YoutubeExplode.Videos.ClosedCaptions;
@@ -33,8 +29,7 @@ namespace Etherna.VideoImporter.Services
     internal sealed class EncodingService(
         IFFmpegService ffMpegService,
         IIoService ioService,
-        IOptions<EncoderServiceOptions> options,
-        IUFileProvider uFileProvider)
+        IOptions<EncoderServiceOptions> options)
         : IEncodingService
     {
         // Consts.
@@ -70,37 +65,16 @@ namespace Etherna.VideoImporter.Services
             return encodedSubFiles;
         }
 
-        public async Task<ThumbnailFile[]> EncodeThumbnailsAsync(
-            ThumbnailFile sourceThumbnailFile,
+        public Task<ThumbnailFile[]> EncodeThumbnailsAsync(
+            BasicUUri sourceThumbnailUri,
             EncodedDirectory encodedDirectory)
         {
-            ArgumentNullException.ThrowIfNull(sourceThumbnailFile);
+            ArgumentNullException.ThrowIfNull(sourceThumbnailUri);
 
-            List<ThumbnailFile> thumbnails = [];
-            var outputDirectory = encodedDirectory.ThumbnailDir.CreateDirectory();
-
-            using var thumbFileStream = await sourceThumbnailFile.ReadToStreamAsync();
-            using var thumbManagedStream = new SKManagedStream(thumbFileStream);
-            using var thumbBitmap = SKBitmap.Decode(thumbManagedStream);
-
-            foreach (var responsiveWidthSize in ThumbnailHeightResolutions)
-            {
-                var responsiveHeightSize = (int)(responsiveWidthSize / sourceThumbnailFile.AspectRatio);
-                var thumbnailResizedPath = Path.Combine(outputDirectory.FullName, $"{responsiveHeightSize}.jpg");
-
-                using (SKBitmap scaledBitmap = thumbBitmap.Resize(new SKImageInfo(responsiveWidthSize, responsiveHeightSize), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear)))
-                using (SKImage scaledImage = SKImage.FromBitmap(scaledBitmap))
-                using (SKData data = scaledImage.Encode(SKEncodedImageFormat.Jpeg, 75))
-                await using (FileStream outputFileStream = new(thumbnailResizedPath, FileMode.CreateNew))
-                {
-                    await data.AsStream().CopyToAsync(outputFileStream);
-                }
-
-                thumbnails.Add(await ThumbnailFileBuilder.BuildNewAsync(
-                    uFileProvider.BuildNewUFile(new BasicUUri(thumbnailResizedPath, UUriKind.Local))));
-            }
-
-            return thumbnails.ToArray();
+            return ffMpegService.EncodeThumbnailsAsync(
+                sourceThumbnailUri,
+                ThumbnailHeightResolutions,
+                encodedDirectory.ThumbnailDir.CreateDirectory().FullName);
         }
 
         public Task<VideoEncodingBase> EncodeVideoAsync(

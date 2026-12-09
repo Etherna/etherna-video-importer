@@ -102,9 +102,8 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var projectDirectory = workingDirectory.NewProjectDirectory();
             var jsonVideoProvider = BuildJsonListVideoProvider();
-            var metadata = await BuildFetchedVideoMetadataAsync(
-                jsonVideoProvider,
-                TestData.CreateImageFile(Path.Combine(listDirectoryPath, "source-thumbnail.png"), 640, 360));
+            var thumbnailPath = Path.Combine(listDirectoryPath, "source-thumbnail.png");
+            var metadata = await BuildFetchedVideoMetadataAsync(jsonVideoProvider, thumbnailPath);
 
             var encodedVideo = BuildVideoEncoding(TimeSpan.FromSeconds(42));
             var encodedThumbnail = await CreateThumbnailAsync("encoded-thumbnail.png");
@@ -113,7 +112,7 @@ namespace Etherna.VideoImporter.Services
                 .ReturnsAsync(encodedVideo);
             encodingServiceMock
                 .Setup(e => e.EncodeThumbnailsAsync(
-                    It.Is<ThumbnailFile>(t => t.FileName == "source-thumbnail.png" && t.Width == 640 && t.Height == 360),
+                    It.Is<BasicUUri>(u => u.OriginalUri == thumbnailPath),
                     projectDirectory.EncodedDirectory))
                 .ReturnsAsync([encodedThumbnail]);
 
@@ -144,14 +143,18 @@ namespace Etherna.VideoImporter.Services
                 .ReturnsAsync(BuildVideoEncoding(TimeSpan.FromSeconds(42)));
             encodingServiceMock
                 .Setup(e => e.EncodeThumbnailsAsync(
-                    It.Is<ThumbnailFile>(t => t.FileName == "extracted.png"),
+                    It.Is<BasicUUri>(u => u.OriginalUri == Path.Combine(projectDirectory.DirPath, "extracted.png")),
                     projectDirectory.EncodedDirectory))
                 .ReturnsAsync([encodedThumbnail]);
             ffMpegServiceMock
                 .Setup(f => f.ExtractThumbnailAsync(metadata.VideoEncoding.BestVariant, projectDirectory))
                 .Returns((VideoVariantBase _, ProjectDirectory directory) =>
+                {
                     //ffmpeg doesn't create the directory it writes into: here it fails if the directory is missing
-                    Task.FromResult(TestData.CreateImageFile(Path.Combine(directory.DirPath, "extracted.png"), 320, 180)));
+                    var thumbnailPath = Path.Combine(directory.DirPath, "extracted.png");
+                    File.WriteAllText(thumbnailPath, "thumbnail");
+                    return Task.FromResult(thumbnailPath);
+                });
 
             // Action.
             var result = await jsonVideoProvider.BuildVideoFromMetadataAsync(metadata, projectDirectory);
@@ -168,16 +171,15 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var projectDirectory = workingDirectory.NewProjectDirectory();
             var jsonVideoProvider = BuildJsonListVideoProvider();
-            var metadata = BuildYouTubeVideoMetadata(
-                jsonVideoProvider,
-                TestData.CreateImageFile(Path.Combine(listDirectoryPath, "own-thumbnail.png"), 640, 480));
+            var thumbnailPath = Path.Combine(listDirectoryPath, "own-thumbnail.png");
+            var metadata = BuildYouTubeVideoMetadata(jsonVideoProvider, thumbnailPath);
             var downloadedVideo = await BuildVideoAsync(metadata);
             youtubeDownloaderMock
                 .Setup(d => d.BuildVideoFromMetadataAsync(
                     false,
                     metadata,
                     projectDirectory,
-                    It.Is<ThumbnailFile?>(t => t != null && t.FileName == "own-thumbnail.png" && t.Width == 640 && t.Height == 480)))
+                    It.Is<BasicUUri?>(u => u != null && u.OriginalUri == thumbnailPath)))
                 .ReturnsAsync(downloadedVideo);
 
             // Action.

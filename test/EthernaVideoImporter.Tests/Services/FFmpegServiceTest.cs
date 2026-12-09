@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Blurhash;
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
@@ -293,6 +294,94 @@ namespace Etherna.VideoImporter.Services
                     inputVariant,
                     [new ClosedCaptionTrackInfo("https://example.com/en", new Language("en", "English"), false)],
                     tempDirectory.GetPath("subs")));
+        }
+
+        [FFmpegTheory]
+        [InlineData("source.png", 1920, 1080, new[] { 270, 540, 720 })]
+        [InlineData("source.jpg", 2000, 500, new[] { 120, 240, 320 })]
+        [InlineData("source.webp", 300, 400, new[] { 640, 1280, 1706 })]
+        public async Task EncodeThumbnailsAsync_EncodesAJpegForEveryWidth(
+            string sourceFileName,
+            int sourceWidth,
+            int sourceHeight,
+            int[] expectedHeights)
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+            var sourcePath = FFmpegSamplesFixture.CreateImage(
+                tempDirectory.GetPath(sourceFileName),
+                sourceWidth,
+                sourceHeight);
+            var outputDirectory = tempDirectory.GetPath("thumbnails");
+
+            // Action.
+            var result = await ffMpegService.EncodeThumbnailsAsync(
+                new BasicUUri(sourcePath, UUriKind.LocalAbsolute),
+                [480, 960, 1280],
+                outputDirectory);
+
+            // Assert.
+            Assert.Equal([480, 960, 1280], result.Select(t => t.Width));
+            Assert.Equal(expectedHeights, result.Select(t => t.Height));
+            Assert.All(result, t => Assert.Equal(ImageType.Jpeg, t.ImageType));
+            Assert.Equal(
+                expectedHeights.Select(h => Path.Combine(outputDirectory, $"{h}.jpg")),
+                result.Select(t => t.UUri.OriginalUri));
+
+            //each file is a jpeg of the sizes of its thumbnail
+            foreach (var thumbnail in result)
+            {
+                var image = (await ffMpegService.GetVideoInfoAsync(thumbnail.UUri.OriginalUri)).Streams.Single();
+                Assert.Equal((thumbnail.Width, thumbnail.Height), (image.Width, image.Height));
+                Assert.Equal(
+                    [0xFF, 0xD8, 0xFF],
+                    (await File.ReadAllBytesAsync(thumbnail.UUri.OriginalUri, TestContext.Current.CancellationToken))[..3]);
+            }
+        }
+
+        [FFmpegFact]
+        public async Task EncodeThumbnailsAsync_GivesEveryThumbnailTheBlurhashOfTheImage()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+            var sourcePath = FFmpegSamplesFixture.CreateImage(
+                tempDirectory.GetPath("orange.png"),
+                320,
+                180,
+                "orange",
+                "orange");
+
+            // Action.
+            var result = await ffMpegService.EncodeThumbnailsAsync(
+                new BasicUUri(sourcePath, UUriKind.LocalAbsolute),
+                [480, 960, 1280],
+                tempDirectory.GetPath("thumbnails"));
+
+            // Assert.
+            //the image has the single color FFmpeg draws as orange, (254, 164, 0): its blurhash decodes to it on average
+            var blurhash = Assert.Single(result.Select(t => t.Blurhash).Distinct());
+            var decodedPixels = new Pixel[32, 18];
+            Core.Decode(blurhash, decodedPixels);
+            var decoded = decodedPixels.Cast<Pixel>().ToArray();
+            Assert.InRange(MathUtils.LinearTosRgb(decoded.Average(p => p.Red)), 251, 255);
+            Assert.InRange(MathUtils.LinearTosRgb(decoded.Average(p => p.Green)), 161, 167);
+            Assert.InRange(MathUtils.LinearTosRgb(decoded.Average(p => p.Blue)), 0, 3);
+        }
+
+        [FFmpegFact]
+        public async Task EncodeThumbnailsAsync_ThrowsWhenAThumbnailAlreadyExists()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+            var sourceUri = new BasicUUri(
+                FFmpegSamplesFixture.CreateImage(tempDirectory.GetPath("source.png"), 64, 36),
+                UUriKind.LocalAbsolute);
+            var outputDirectory = tempDirectory.GetPath("thumbnails");
+            await ffMpegService.EncodeThumbnailsAsync(sourceUri, [480], outputDirectory);
+
+            // Assert.
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => ffMpegService.EncodeThumbnailsAsync(sourceUri, [480], outputDirectory));
         }
 
         [FFmpegFact]
@@ -632,10 +721,11 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             Assert.Equal(Path.Combine(projectDirectory.DirPath, "input_1280x720.jpg"), result);
 
-            var thumbnail = await Utilities.ThumbnailFileBuilder.BuildNewAsync(
-                uFileProvider.BuildNewUFile(new BasicUUri(result, UUriKind.LocalAbsolute)));
-            Assert.Equal(ImageType.Jpeg, thumbnail.ImageType);
-            Assert.Equal((720, 1280), (thumbnail.Height, thumbnail.Width));
+            var image = (await ffMpegService.GetVideoInfoAsync(result)).Streams.Single();
+            Assert.Equal((720, 1280), (image.Height, image.Width));
+            Assert.Equal(
+                [0xFF, 0xD8, 0xFF],
+                (await File.ReadAllBytesAsync(result, TestContext.Current.CancellationToken))[..3]);
         }
 
         [Theory]

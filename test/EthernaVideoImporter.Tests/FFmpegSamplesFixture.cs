@@ -69,6 +69,27 @@ namespace Etherna.VideoImporter
         /// <summary>A 640x360 video of 2 seconds, without any audio track</summary>
         public string VideoWithoutAudioPath => videoWithoutAudioPath.Value;
 
+        // Methods.
+        /// <summary>
+        /// Create an image of two colored halves, in the format of the extension of its path
+        /// </summary>
+        public static string CreateImage(
+            string filePath,
+            int width,
+            int height,
+            string leftColor = "orange",
+            string rightColor = "darkslateblue")
+        {
+            RunFFmpeg(
+            [
+                "-f", "lavfi",
+                "-i", $"color=c={rightColor}:s={width}x{height},drawbox=w=iw/2:h=ih:color={leftColor}:t=fill",
+                "-frames:v", "1",
+                filePath
+            ]);
+            return filePath;
+        }
+
         // Helpers.
         private string CreateAudio()
         {
