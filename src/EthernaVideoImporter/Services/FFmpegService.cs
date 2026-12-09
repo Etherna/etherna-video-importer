@@ -51,7 +51,6 @@ namespace Etherna.VideoImporter.Services
         
         // Fields.
         private readonly IReadOnlyChunkStore chunkStore;
-        private readonly JsonSerializerOptions jsonSerializerOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         private readonly FFmpegServiceOptions options;
         private string? ffMpegBinaryPath;
         private string? ffProbeBinaryPath;
@@ -457,9 +456,9 @@ namespace Etherna.VideoImporter.Services
             if (!result.Success)
                 throw new InvalidOperationException($"ffprobe command failed with exit code {result.ExitCode}: {result.StandardError}");
 
-            var ffProbeResult = JsonSerializer.Deserialize<FFProbeResultDto>(
+            var ffProbeResult = JsonSerializer.Deserialize(
                                     result.StandardOutput.Trim(),
-                                    jsonSerializerOptions)
+                                    FFProbeJsonSerializerContext.Default.FFProbeResultDto)
                                 ?? throw new InvalidDataException($"FFProbe result have an invalid json");
 
             /*

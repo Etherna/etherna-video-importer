@@ -270,7 +270,8 @@ namespace Etherna.VideoImporter.Models.ResultDtos
                 TestData.BuildIndexedVideo("index-id")));
 
             // Action.
-            var json = JsonSerializer.Serialize(resultDto);
+            //through the source generated context, as the program does
+            var json = JsonSerializer.Serialize(resultDto, VideoResultJsonSerializerContext.Default.VideoResultDto);
 
             // Assert.
             //the null keys are written too, so every line has the same keys

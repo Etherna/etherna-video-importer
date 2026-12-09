@@ -15,6 +15,10 @@
 
     <InvariantGlobalization>true</InvariantGlobalization>
 
+    <!-- The publish gives the native executable without its debug symbols, which stay in the build output. -->
+    <PublishAot>true</PublishAot>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+
     <AssemblyName>evi</AssemblyName>
     <RepositoryUrl>https://github.com/Etherna/etherna-video-importer</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
@@ -51,15 +55,42 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="..\..\COPYING">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </None>
-    <None Include="..\..\README.md">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </None>
-    <None Update="FFmpeg\Place_Here_FFmpeg.md">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </None>
+    <None Include="..\..\COPYING" />
+    <None Include="..\..\README.md" />
   </ItemGroup>
-  
+
+  <!-- Three assemblies raise trim warnings that can't be solved from this project, and the warnings are errors here.
+       Microsoft.Extensions.Caching.Hybrid, asked by Duende.AccessTokenManagement, registers a json serializer based on
+       reflection, which the sign in and the token refresh of the program never reach. M3U8Parser, which the SDK
+       parses the HLS playlists with, reads its own types by reflection: the SDK keeps the assembly whole in a native
+       executable, so it parses there. MedallionShell creates by reflection the exceptions of its checks on its
+       arguments and on its state, which fail only on a misuse of the library. The warnings of those assemblies alone
+       are collapsed into IL2104 and IL3053, and these two are silenced: with TrimmerSingleWarn false no other assembly
+       raises them. IL2026 escapes the collapse, so it is silenced for the native compiler only: the analyzers of the
+       build keep raising it on the code of the program. -->
+  <PropertyGroup>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <NoWarn>$(NoWarn);IL2104;IL3053</NoWarn>
+  </PropertyGroup>
+
+  <Target Name="ExemptAssembliesFromTrimWarnings" BeforeTargets="WriteIlcRspFileForCompilation;PrepareForILLink">
+    <ItemGroup>
+      <IlcArg Include="--nowarn:IL2026" />
+      <ManagedAssemblyToLink Condition="'%(Filename)' == 'M3U8Parser' Or '%(Filename)' == 'MedallionShell' Or '%(Filename)' == 'Microsoft.Extensions.Caching.Hybrid'">
+        <TrimmerSingleWarn>true</TrimmerSingleWarn>
+      </ManagedAssemblyToLink>
+    </ItemGroup>
+  </Target>
+
+  <!-- On Windows the runtime pack of ASP.NET Core carries aspnetcorev2_inprocess.dll, the module hosting an
+       application in IIS, which the program never loads. The web SDK leaves it out of a native publish with the
+       same filter: this project uses the plain SDK, which doesn't. -->
+  <Target Name="ExcludeIisModuleFromPublish" AfterTargets="ComputeResolvedFilesToPublishList" BeforeTargets="CopyFilesToPublishDirectory">
+    <ItemGroup>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'aspnetcorev2_inprocess.dll'">
+        <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
 </Project>

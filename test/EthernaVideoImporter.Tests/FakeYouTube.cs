@@ -118,7 +118,7 @@ namespace Etherna.VideoImporter
                     }
                 },
                 responseContext = new { visitorData = "visitor-data" }
-            });
+            }, TestData.ReflectionJsonSerializerOptions);
 
         public void AddUnavailableVideo(string videoId) =>
             watchPages[videoId] = """<html><head></head><body><div id="player"></div></body></html>""";
@@ -227,7 +227,7 @@ namespace Etherna.VideoImporter
                 };
             }
 
-            var playerResponseJson = JsonSerializer.Serialize(playerResponse);
+            var playerResponseJson = JsonSerializer.Serialize(playerResponse, TestData.ReflectionJsonSerializerOptions);
             playerResponses[videoId] = playerResponseJson;
             watchPages[videoId] =
                 $"""

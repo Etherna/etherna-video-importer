@@ -113,7 +113,7 @@ namespace Etherna.VideoImporter.Services
                 throw new InvalidOperationException("Must exist a parent directory")).OriginalUri;
 
             // Parse json video list.
-            var jsonVideosMetadataDto = JsonSerializer.Deserialize<List<JsonVideoMetadataDto>>(jsonData) 
+            var jsonVideosMetadataDto = JsonSerializer.Deserialize(jsonData, VideoListJsonSerializerContext.Default.ListJsonVideoMetadataDto)
                 ?? throw new InvalidDataException("Invalid Json metadata");
 
             // Build videos metadata.
