@@ -14,10 +14,10 @@
 
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
+using Etherna.Sdk.Tools.UniversalFiles.Extensions;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
 using Etherna.SwarmSdk;
-using Etherna.SwarmSdk.Manifest;
 using Etherna.SwarmSdk.Models;
 using Etherna.SwarmSdk.Stores;
 using Etherna.VideoImporter.Models.Domain.Directories;
@@ -98,8 +98,7 @@ namespace Etherna.VideoImporter.Services
             ArgumentNullException.ThrowIfNull(mainFileUri);
 
             var mainFileAbsoluteUri = mainFileUri.ToAbsoluteUri();
-            var mainFile = await FileBase.BuildFromUFileAsync(
-                uFileProvider.BuildNewUFile(mainFileAbsoluteUri));
+            var mainFile = await uFileProvider.BuildFileAsync(mainFileAbsoluteUri, swarmAddress, chunkStore);
             var ffProbeResult = await GetVideoInfoAsync(mainFileAbsoluteUri.OriginalUri);
             var duration = TimeSpan.FromTicks((long)(ffProbeResult.Format.Duration * TimeSpan.TicksPerSecond));
             
@@ -107,9 +106,6 @@ namespace Etherna.VideoImporter.Services
             var masterFileDirectory = mainFileUri.TryGetParentDirectoryAsAbsoluteUri();
             if (masterFileDirectory is null)
                 throw new InvalidOperationException($"Can't get parent directory of {mainFileUri.OriginalUri}");
-
-            if (swarmAddress is not null)
-                mainFile.SwarmReference = await SwarmAddressResolver.ResolveReferenceAsync(swarmAddress.Value, chunkStore);
             
             switch (Path.GetExtension(mainFile.FileName).ToLowerInvariant())
             {
@@ -345,8 +341,7 @@ namespace Etherna.VideoImporter.Services
                     List<HlsVideoVariant> variants = [];
                     foreach (var varRef in outputVariantRefs)
                     {
-                        var streamPlaylistFile = await FileBase.BuildFromUFileAsync(
-                            uFileProvider.BuildNewUFile(new BasicUUri(varRef.filePath, UUriKind.LocalAbsolute)));
+                        var streamPlaylistFile = await uFileProvider.BuildLocalFileAsync(varRef.filePath);
                         variants.Add(await hlsService.ParseVideoVariantFromHlsStreamPlaylistFileAsync(
                             streamPlaylistFile,
                             null,
@@ -357,9 +352,8 @@ namespace Etherna.VideoImporter.Services
                     return new HlsVideoEncoding(
                         duration,
                         outputDirectory,
-                        await FileBase.BuildFromUFileAsync(uFileProvider.BuildNewUFile(new BasicUUri(
-                            masterPlaylistPath ?? throw new InvalidOperationException("Master playlist path can't be null here"),
-                            UUriKind.LocalAbsolute))),
+                        await uFileProvider.BuildLocalFileAsync(
+                            masterPlaylistPath ?? throw new InvalidOperationException("Master playlist path can't be null here")),
                         variants.ToArray());
                 }
                 case VideoType.Mp4:
@@ -367,8 +361,7 @@ namespace Etherna.VideoImporter.Services
                     List<SingleFileVideoVariant> variants = [];
                     foreach (var varRef in outputVariantRefs)
                     {
-                        var variantFile = await FileBase.BuildFromUFileAsync(
-                            uFileProvider.BuildNewUFile(new BasicUUri(varRef.filePath, UUriKind.LocalAbsolute)));
+                        var variantFile = await uFileProvider.BuildLocalFileAsync(varRef.filePath);
                         variants.Add(new SingleFileVideoVariant(variantFile, varRef.height, varRef.width));
                     }
                     return new Mp4VideoEncoding(
