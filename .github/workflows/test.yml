@@ -38,13 +38,19 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      # The tests that run FFmpeg are skipped where it is not installed: without it the job would be
-      # green on a suite that did not test the encoding. The version commands fail the step if it is missing.
+      # The tests that run FFmpeg are skipped where it is missing or older than 9, which the importer requires:
+      # without it the job would be green on a suite that did not test the encoding. The check fails the step.
+      # apt has FFmpeg 8: on Linux it is the static release build of BtbN, the newest 9.
       - name: Install FFmpeg on Linux
         if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          gh release download latest --repo BtbN/FFmpeg-Builds \
+            --pattern 'ffmpeg-n9.*-latest-linux64-gpl-9.*.tar.xz' --output "$RUNNER_TEMP/ffmpeg.tar.xz"
+          mkdir "$RUNNER_TEMP/ffmpeg"
+          tar -xJf "$RUNNER_TEMP/ffmpeg.tar.xz" -C "$RUNNER_TEMP/ffmpeg" --strip-components 1
+          echo "$RUNNER_TEMP/ffmpeg/bin" >> "$GITHUB_PATH"
 
       - name: Install FFmpeg on Windows
         if: runner.os == 'Windows'
@@ -59,6 +65,10 @@ jobs:
         run: |
           ffmpeg -version
           ffprobe -version
+          for binary in ffmpeg ffprobe; do
+            major=$("$binary" -version | awk '/^libavformat/ { print $2 + 0; exit }')
+            (( major >= 63 )) || { echo "$binary is older than FFmpeg 9 (libavformat $major)" >&2; exit 1; }
+          done
 
       - name: Build with dotnet
         run: dotnet build EthernaVideoImporter.sln --configuration Release
