@@ -52,13 +52,23 @@ namespace Etherna.VideoImporter.Services
         private readonly Dictionary<int, int> HlsBitrateByArea;
         private const string HlsMasterPlaylistName = "master.m3u8";
         private const string HlsStreamPlaylistName = "playlist.m3u8";
+        [GeneratedRegex(@"^libavformat\s+(?<major>\d+)\.", RegexOptions.Multiline)]
+        private static partial Regex LibavformatVersionRegex();
         public const int MaxReportedOutputLines = 1000;
+
+        /// <summary>
+        /// The major version of the libavformat of FFmpeg 9, the minimum required: the first one whose HLS muxer
+        /// writes the CODECS attribute of an AV1 variant
+        /// </summary>
+        public const int MinLibavformatMajorVersion = 63;
 
         /// <summary>
         /// The quantizer of the jpeg of a thumbnail, from 2 (the best) to 31: 6 gives about the size of a jpeg of
         /// quality 75
         /// </summary>
         private const int ThumbnailJpegQuantizer = 6;
+        [GeneratedRegex(@"^\S+ version (?<version>\S+)")]
+        private static partial Regex VersionRegex();
 
         // Fields.
         private readonly IReadOnlyChunkStore chunkStore;
@@ -498,22 +508,22 @@ namespace Etherna.VideoImporter.Services
         }
 
         public async Task<string> GetFFmpegBinaryPathAsync() =>
-            ffMpegBinaryPath ??=
+            ffMpegBinaryPath ??= await VerifyBinaryVersionAsync(
                 await TryFindBinaryPathAsync(
                      options.CustomFFmpegFolderPath,
                      CommonConsts.DefaultFFmpegFolder,
                      CommonConsts.FFmpegBinaryName,
                      "-version") ??
-                throw new InvalidOperationException($"{CommonConsts.FFmpegBinaryName} not found");
+                throw new InvalidOperationException($"{CommonConsts.FFmpegBinaryName} not found"));
 
         public async Task<string> GetFFprobeBinaryPathAsync() =>
-            ffProbeBinaryPath ??=
+            ffProbeBinaryPath ??= await VerifyBinaryVersionAsync(
                 await TryFindBinaryPathAsync(
                     options.CustomFFmpegFolderPath,
                     CommonConsts.DefaultFFmpegFolder,
                     CommonConsts.FFprobeBinaryName,
                     "-version") ??
-                throw new InvalidOperationException($"{CommonConsts.FFprobeBinaryName} not found");
+                throw new InvalidOperationException($"{CommonConsts.FFprobeBinaryName} not found"));
 
         public string GetH264BitrateArg(int height, int width)
         {
@@ -566,6 +576,15 @@ namespace Etherna.VideoImporter.Services
             ffProbeResult.Streams = new[] { ffProbeResult.Streams.OrderByDescending(s => s.Height).First() };
 
             return ffProbeResult;
+        }
+
+        /// <summary>
+        /// The major version of libavformat in the output of -version of FFmpeg or FFprobe, null when it is missing
+        /// </summary>
+        internal static int? TryReadLibavformatMajorVersion(string versionOutput)
+        {
+            var match = LibavformatVersionRegex().Match(versionOutput);
+            return match.Success ? int.Parse(match.Groups["major"].Value, CultureInfo.InvariantCulture) : null;
         }
 
         // Helpers.
@@ -741,6 +760,40 @@ namespace Etherna.VideoImporter.Services
 
             // Not found.
             return null;
+        }
+
+        /// <summary>
+        /// Refuse a binary older than FFmpeg 9. The version is the one of its libavformat, since a build from git
+        /// reports no release number
+        /// </summary>
+        /// <param name="binaryPath">The binary of FFmpeg or FFprobe</param>
+        /// <returns>The binary</returns>
+        private static async Task<string> VerifyBinaryVersionAsync(string binaryPath)
+        {
+            CommandResult result;
+            try
+            {
+                result = await Command.Run(binaryPath, "-version").Task;
+            }
+            catch (Win32Exception e)
+            {
+                throw new InvalidOperationException($"Can't run {binaryPath}", e);
+            }
+
+            if (!result.Success)
+                throw new InvalidOperationException(
+                    $"{binaryPath} -version failed with exit code {result.ExitCode}: {result.StandardError}");
+
+            if (TryReadLibavformatMajorVersion(result.StandardOutput) is not { } majorVersion ||
+                majorVersion < MinLibavformatMajorVersion)
+            {
+                var versionMatch = VersionRegex().Match(result.StandardOutput);
+                throw new InvalidOperationException(
+                    $"FFmpeg 9 or newer is required, {binaryPath} is version " +
+                    (versionMatch.Success ? versionMatch.Groups["version"].Value : "unknown"));
+            }
+
+            return binaryPath;
         }
 
         /// <summary>

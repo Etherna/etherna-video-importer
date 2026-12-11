@@ -34,6 +34,34 @@ namespace Etherna.VideoImporter.Services
 {
     public sealed class FFmpegServiceTest : IClassFixture<FFmpegSamplesFixture>, IDisposable
     {
+        // Consts.
+        /// <summary>The start of the output of -version of FFmpeg 8.0.1, as Ubuntu 26.04 installs it</summary>
+        private const string FFmpeg8VersionOutput =
+            """
+            ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers
+            libavutil      60.  8.100 / 60.  8.100
+            libavcodec     62. 11.100 / 62. 11.100
+            libavformat    62.  3.100 / 62.  3.100
+            """;
+
+        /// <summary>The start of the output of -version of FFmpeg 9.1</summary>
+        private const string FFmpeg9VersionOutput =
+            """
+            ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers
+            libavutil      61.  4.100 / 61.  4.100
+            libavcodec     63. 12.100 / 63. 12.100
+            libavformat    63. 16.100 / 63. 16.100
+            """;
+
+        /// <summary>The start of the output of -version of a build of FFmpeg 9 from git, with no release number</summary>
+        private const string FFmpegGitBuildVersionOutput =
+            """
+            ffmpeg version N-122891-g5f0c1f3a7b Copyright (c) 2000-2026 the FFmpeg developers
+            libavutil      61.  5.100 / 61.  5.100
+            libavcodec     63. 14.100 / 63. 14.100
+            libavformat    63. 18.100 / 63. 18.100
+            """;
+
         // Fields.
         private readonly Mock<IIoService> ioServiceMock = new();
         private readonly FFmpegSamplesFixture samples;
@@ -729,14 +757,17 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public async Task GetBinaryPathAsync_ReturnsTheBinaryOfTheCustomFolder(bool isFFmpeg)
+        [InlineData(true, FFmpeg9VersionOutput)]
+        [InlineData(false, FFmpeg9VersionOutput)]
+        [InlineData(true, FFmpegGitBuildVersionOutput)]
+        [UnsupportedOSPlatform("windows")]
+        public async Task GetBinaryPathAsync_ReturnsTheBinaryOfTheCustomFolder(bool isFFmpeg, string versionOutput)
         {
+            Assert.SkipWhen(OperatingSystem.IsWindows(), "The FFmpeg of this test is a shell script");
+
             // Setup.
             var binaryName = isFFmpeg ? CommonConsts.FFmpegBinaryName : CommonConsts.FFprobeBinaryName;
-            var binaryPath = tempDirectory.GetPath(binaryName);
-            await File.WriteAllTextAsync(binaryPath, "not a real binary", TestContext.Current.CancellationToken);
+            var binaryPath = WriteBinaryScript(binaryName, versionOutput, "");
             var ffMpegService = BuildFFmpegService(tempDirectory.DirPath);
 
             // Action.
@@ -746,6 +777,27 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             Assert.Equal(binaryPath, result);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        [UnsupportedOSPlatform("windows")]
+        public async Task GetBinaryPathAsync_ThrowsWhenTheBinaryIsOlderThanFFmpeg9(bool isFFmpeg)
+        {
+            Assert.SkipWhen(OperatingSystem.IsWindows(), "The FFmpeg of this test is a shell script");
+
+            // Setup.
+            var binaryName = isFFmpeg ? CommonConsts.FFmpegBinaryName : CommonConsts.FFprobeBinaryName;
+            var binaryPath = WriteBinaryScript(binaryName, FFmpeg8VersionOutput, "");
+            var ffMpegService = BuildFFmpegService(tempDirectory.DirPath);
+
+            // Assert.
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => isFFmpeg ?
+                    ffMpegService.GetFFmpegBinaryPathAsync() :
+                    ffMpegService.GetFFprobeBinaryPathAsync());
+            Assert.Equal($"FFmpeg 9 or newer is required, {binaryPath} is version 8.0.1-3ubuntu2", exception.Message);
         }
 
         [Theory]
@@ -858,9 +910,7 @@ namespace Etherna.VideoImporter.Services
             var errorOutputPath = tempDirectory.GetPath("ffmpeg-output.txt");
             File.WriteAllText(errorOutputPath, errorOutput);
 
-            var ffMpegPath = tempDirectory.GetPath(CommonConsts.FFmpegBinaryName);
-            File.WriteAllText(ffMpegPath, $"#!/bin/sh\ncat '{errorOutputPath}' >&2\n{lastCommand}\n");
-            File.SetUnixFileMode(ffMpegPath, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            WriteBinaryScript(CommonConsts.FFmpegBinaryName, FFmpeg9VersionOutput, $"cat '{errorOutputPath}' >&2\n{lastCommand}");
 
             return BuildFFmpegService(tempDirectory.DirPath);
         }
@@ -908,6 +958,21 @@ namespace Etherna.VideoImporter.Services
                 File.ReadAllText(streamPlaylistPath).Replace(".ts", ".ts?token=abc", StringComparison.Ordinal));
 
             return $"{mainServer.BaseUrl}videos/master.m3u8";
+        }
+
+        /// <summary>
+        /// Write a shell script in place of a binary of FFmpeg: it answers -version with the given output, and runs
+        /// its body for any other command
+        /// </summary>
+        [UnsupportedOSPlatform("windows")]
+        private string WriteBinaryScript(string binaryName, string versionOutput, string body)
+        {
+            var binaryPath = tempDirectory.GetPath(binaryName);
+            File.WriteAllText(
+                binaryPath,
+                $"#!/bin/sh\nif [ \"$1\" = \"-version\" ]; then\ncat <<'EOF'\n{versionOutput}\nEOF\nexit 0\nfi\n{body}\n");
+            File.SetUnixFileMode(binaryPath, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            return binaryPath;
         }
     }
 }
