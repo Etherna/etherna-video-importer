@@ -139,6 +139,36 @@ namespace Etherna.VideoImporter.Services
 
         // Tests.
         [Theory]
+        [InlineData(true, false, true)]
+        [InlineData(false, false, false)]
+        [InlineData(false, true, true)] //in dry run the gateway pins nothing, and answers as when it doesn't find it
+        public async Task FundPinningAsync_WritesWhetherTheVideoIsPinned(bool isVideoFound, bool isDryRun, bool isFunded)
+        {
+            // Setup.
+            var manifestReference = TestData.BuildReference(1);
+            gatewayServiceMock
+                .Setup(g => g.CreatePinAsync(
+                    It.IsAny<SwarmReference>(),
+                    It.IsAny<RedundancyLevel?>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(isVideoFound);
+            var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions { IsDryRun = isDryRun });
+
+            // Action.
+            await videoUploaderService.FundPinningAsync(manifestReference);
+
+            // Assert.
+            //a video not found is an answer: it is not tried again
+            gatewayServiceMock.Verify(
+                g => g.CreatePinAsync(manifestReference, null, It.IsAny<CancellationToken>()),
+                Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Funded video pinning"), isFunded ? Times.Once : Times.Never);
+            ioServiceMock.Verify(
+                io => io.WriteErrorLine("Error funding video pinning: the video was not found"),
+                isFunded ? Times.Never : Times.Once);
+        }
+
+        [Theory]
         [InlineData(ConsoleKey.Y)]
         [InlineData(ConsoleKey.Enter)]
         public async Task UploadVideoAsync_BuysTheBatchWhenTheUserConfirms(ConsoleKey confirmKey)

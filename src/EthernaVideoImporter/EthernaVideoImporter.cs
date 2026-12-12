@@ -205,11 +205,16 @@ namespace Etherna.VideoImporter
                         {
                             case OperationType.Skip:
                                 ioService.WriteLine($"Metadata hasn't changed, skip the import");
+                                var manifestReference = alreadyIndexedVideo.LastValidManifestReference!.Value;
+
+                                //the pin of an uploaded video can be missing: it is required again
+                                if (fundPinning)
+                                    await videoUploaderService.FundPinningAsync(manifestReference);
 
                                 importResult = VideoImportResultSucceeded.Skipped(
                                     sourceMetadata,
                                     alreadyIndexedVideo.Id,
-                                    alreadyIndexedVideo.LastValidManifestReference!.Value);
+                                    manifestReference);
                                 break;
                             
                             case OperationType.UpdateManifest:

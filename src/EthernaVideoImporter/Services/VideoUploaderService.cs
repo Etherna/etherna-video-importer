@@ -62,6 +62,35 @@ namespace Etherna.VideoImporter.Services
         private readonly VideoUploaderServiceOptions options = options.Value;
 
         // Public methods.
+        public async Task FundPinningAsync(SwarmReference videoManifestReference)
+        {
+            for (int i = 0; i < BeeMaxRetry; i++)
+            {
+                try
+                {
+                    //in dry run nothing is pinned, and the gateway answers as when it doesn't find the video
+                    var isVideoFound = await gatewayService.CreatePinAsync(videoManifestReference);
+                    if (isVideoFound || options.IsDryRun)
+                        ioService.WriteLine("Funded video pinning");
+                    else
+                        ioService.WriteErrorLine("Error funding video pinning: the video was not found");
+
+                    break;
+                }
+                catch (Exception e) when (e.FindSessionEnded() is null)
+                {
+                    ioService.WriteErrorLine("Error funding video pinning");
+                    ioService.WriteException(e);
+
+                    if (i + 1 < BeeMaxRetry)
+                    {
+                        ioService.WriteLine("Retry...");
+                        await Task.Delay(UploadRetryTimeSpan);
+                    }
+                }
+            }
+        }
+
         public async Task UploadVideoAsync(
             SourceVideo video,
             bool fundPinning,
@@ -233,30 +262,8 @@ namespace Etherna.VideoImporter.Services
             
             // Fund pinning.
             if (fundPinning)
-            {
-                for (int i = 0; i < BeeMaxRetry; i++)
-                {
-                    try
-                    {
-                        await gatewayService.CreatePinAsync(videoManifestReference);
-                        ioService.WriteLine("Funded video pinning");
-                        
-                        break;
-                    }
-                    catch (Exception e) when (e.FindSessionEnded() is null)
-                    {
-                        ioService.WriteErrorLine("Error funding video pinning");
-                        ioService.WriteException(e);
-            
-                        if (i + 1 < BeeMaxRetry)
-                        {
-                            ioService.WriteLine("Retry...");
-                            await Task.Delay(UploadRetryTimeSpan);
-                        }
-                    }
-                }
-            }
-            
+                await FundPinningAsync(videoManifestReference);
+
             // Fund downloads.
             if (fundDownload)
             {
