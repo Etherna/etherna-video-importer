@@ -25,6 +25,13 @@ namespace Etherna.VideoImporter.Services
     internal interface IVideoUploaderService
     {
         /// <summary>
+        /// Pin a video on the gateway, trying again after a failure: a failure that goes on is written, and doesn't
+        /// fail the video. A video already pinned is pinned again, the gateway records its pin once
+        /// </summary>
+        /// <param name="videoManifestReference">The manifest of the video, pinned with all the files it references</param>
+        public Task FundPinningAsync(SwarmReference videoManifestReference);
+
+        /// <summary>
         /// Start to upload all video data (manifest, video with all available resolutions, thumbnail, index).
         /// </summary>
         /// <param name="video">Video data</param>

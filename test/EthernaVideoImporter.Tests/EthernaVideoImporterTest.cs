@@ -836,6 +836,30 @@ namespace Etherna.VideoImporter
                 Times.Never);
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task RunAsync_PinsAgainASkippedVideoOnlyWhenRequired(bool fundPinning)
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"));
+            SetupIndexedVideos(BuildIndexedVideo("source-1"));
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer, fundPinning: fundPinning);
+
+            // Assert.
+            //its pin can be missing, while the video stays as it is
+            videoUploaderServiceMock.Verify(
+                u => u.FundPinningAsync(ExistingManifestReference),
+                fundPinning ? Times.Once : Times.Never);
+            Assert.Empty(uploadCalls);
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.False(result.IsManifestUploaded);
+            Assert.Equal(ExistingManifestReference, result.Reference);
+        }
+
         [Fact]
         public async Task RunAsync_PropagatesASignInFailure()
         {
