@@ -29,7 +29,17 @@ namespace Etherna.VideoImporter.Models.Domain.Directories
         // Methods.
         public DirectoryInfo CreateDirectory() =>
             Directory.CreateDirectory(DirPath);
-        
+
+        /// <summary>
+        /// Create the directory empty, deleting what it holds when it exists
+        /// </summary>
+        public DirectoryInfo CreateEmptyDirectory()
+        {
+            if (Exists())
+                Delete();
+            return CreateDirectory();
+        }
+
         public void Delete() => Directory.Delete(DirPath, true);
         
         public bool Exists() => Directory.Exists(DirPath);

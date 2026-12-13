@@ -68,9 +68,9 @@ namespace Etherna.VideoImporter.Services
             {
                 try
                 {
-                    //in dry run nothing is pinned, and the gateway answers as when it doesn't find the video
+                    //in dry mode the gateway pins nothing, and answers as when it doesn't find the video
                     var isVideoFound = await gatewayService.CreatePinAsync(videoManifestReference);
-                    if (isVideoFound || options.IsDryRun)
+                    if (isVideoFound || gatewayService.IsDryMode)
                         ioService.WriteLine("Funded video pinning");
                     else
                         ioService.WriteErrorLine("Error funding video pinning: the video was not found");
@@ -102,7 +102,9 @@ namespace Etherna.VideoImporter.Services
             ArgumentNullException.ThrowIfNull(video);
             
             // Create chunks. Do as first thing, also to evaluate required postage batch depth.
-            var chunksDirectory = projectDirectory.ChunksDirectory.CreateDirectory();
+            //every chunk of the directory is uploaded: the ones of an upload a run before didn't complete would be
+            //stamped with a batch that doesn't count them
+            var chunksDirectory = projectDirectory.ChunksDirectory.CreateEmptyDirectory();
             var chunksStore = new LocalDirectoryChunkStore(chunksDirectory.FullName);
             var stampIssuer = new PostageStampIssuer(PostageBatch.MaxDepthInstance);
             
@@ -132,7 +134,7 @@ namespace Etherna.VideoImporter.Services
                 switch (variant)
                 {
                     case HlsVideoVariant hlsVariant:
-                        foreach (var segment in hlsVariant.HlsSegmentFiles)
+                        foreach (var segment in hlsVariant.MediaFiles)
                         {
                             await using var segStream = await segment.ReadToStreamAsync();
                             segment.SwarmReference = await chunkService.WriteDataChunksAsync(
@@ -170,11 +172,15 @@ namespace Etherna.VideoImporter.Services
             
             //new video manifest (at first without batchId. See: https://etherna.atlassian.net/browse/EVMS-8).
             //personal data
+            //the channel and the playlist of a YouTube video are in its source video id, where the published videos
+            //have them
             var personalData = new VideoManifestPersonalData(
                 CommonConsts.ImporterIdentifier,
                 appVersionService.CurrentVersion.ToString(),
-                video.Metadata.SourceName,
-                video.Metadata.BuildSourceVideoId(hasher, video.IndexedSourceVideoId));
+                video.Metadata.PublishedSourceName,
+                video.Metadata.BuildSourceVideoId(hasher, video.IndexedSourceVideoId),
+                sourceChannelId: null,
+                sourcePlaylistId: null);
             
             //video manifest
             //a manifest updating a published one keeps the first creation date of the video
@@ -205,8 +211,8 @@ namespace Etherna.VideoImporter.Services
             var uploadStartDateTime = timeProvider.GetUtcNow();
             for (int retry = 0; totalUploaded < chunkFiles.Length; retry++)
             {
-                // Skip with dry run.
-                if (options.IsDryRun)
+                // Skip with the gateway in dry mode, which would upload nothing.
+                if (gatewayService.IsDryMode)
                     break;
 
                 try

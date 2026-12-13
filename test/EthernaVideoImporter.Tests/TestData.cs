@@ -95,7 +95,8 @@ namespace Etherna.VideoImporter
                 duration ?? TimeSpan.FromSeconds(12),
                 encodingDirectoryPath,
                 masterFile,
-                variants.ToArray());
+                variants.ToArray(),
+                []);
         }
 
         public static IndexedVideo BuildIndexedVideo(

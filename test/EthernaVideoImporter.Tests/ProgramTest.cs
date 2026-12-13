@@ -13,6 +13,8 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Services;
+using Etherna.Sdk.Users.Gateway.Clients;
+using Etherna.Sdk.Users.Gateway.Services;
 using Etherna.SwarmSdk;
 using Etherna.VideoImporter.Options;
 using Microsoft.Extensions.DependencyInjection;
@@ -76,6 +78,10 @@ namespace Etherna.VideoImporter
             var swarmClient = serviceProvider.GetRequiredService<ISwarmClient>();
             Assert.Equal(SwarmClients.Beehive, swarmClient.ApiCompatibility);
             Assert.False(swarmClient.IsDryMode);
+
+            //the gateway service is built only with both its clients in the same mode
+            Assert.False(serviceProvider.GetRequiredService<IEthernaUserGatewayClient>().IsDryMode);
+            Assert.False(serviceProvider.GetRequiredService<IGatewayService>().IsDryMode);
         }
 
         [Theory]
@@ -96,6 +102,10 @@ namespace Etherna.VideoImporter
             Assert.Equal(new Uri("http://localhost:1633/"), swarmClient.NodeUrl);
             Assert.Equal(SwarmClients.Bee, swarmClient.ApiCompatibility);
             Assert.True(swarmClient.IsDryMode);
+
+            //the gateway service is built only with both its clients in the same mode
+            Assert.True(serviceProvider.GetRequiredService<IEthernaUserGatewayClient>().IsDryMode);
+            Assert.True(serviceProvider.GetRequiredService<IGatewayService>().IsDryMode);
         }
 
         [Theory]

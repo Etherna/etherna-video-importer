@@ -49,6 +49,11 @@ namespace Etherna.VideoImporter.Services
         private const int BlurhashImageSide = 32;
         [GeneratedRegex(@"\s*Duration: (?<h>\d+):(?<m>\d{2}):(?<s>\d{2})\.(?<c>\d{2})")]
         private static partial Regex DurationRegex();
+
+        /// <summary>
+        /// The file of a video encoding written in its output directory when it completes
+        /// </summary>
+        public const string EncodingCompletionFileName = "encoding-completion.json";
         private readonly Dictionary<int, int> HlsBitrateByArea;
         private const string HlsMasterPlaylistName = "master.m3u8";
         private const string HlsStreamPlaylistName = "playlist.m3u8";
@@ -154,7 +159,8 @@ namespace Etherna.VideoImporter.Services
                         duration,
                         masterFileDirectory.OriginalUri,
                         null,
-                        [variant]);
+                        [variant],
+                        []);
                 }
                 
                 //mp4
@@ -319,8 +325,6 @@ namespace Etherna.VideoImporter.Services
             VideoType outputType,
             string outputDirectory)
         {
-            Directory.CreateDirectory(outputDirectory);
-            
             // Encode at its own height a source lower than every output one.
             //made even: H.264 takes no odd height with the chroma subsampling of most sources
             if (outputHeights.All(height => height > inputVideoVariant.Height))
@@ -369,75 +373,127 @@ namespace Etherna.VideoImporter.Services
                     throw new InvalidOperationException($"Can't encode to {outputType}");
             }
 
-            ioService.WriteLine($"Encoding variants [{outputVariantRefs.Select(
-                o => o.height.ToString(CultureInfo.InvariantCulture)).Aggregate((a, h) => $"{a}, {h}")}]...");
-
-            // Run FFmpeg command.
-            var command = Command.Run(await GetFFmpegBinaryPathAsync(), args);
-
-            // Print filtered console output, keeping the last of its other lines, and find the duration in them.
-            //the output is read only here: a second reader of the same streams would take a part of the lines
-            var outputReadingTask = Task.Run(() =>
+            // Reuse the encoding of the same command that a run before completed in the output directory, with its
+            // input unchanged.
+            //only a local input is known unchanged, by its size and the time it was last written
+            var inputUri = inputVideoVariant.EntryFile.UUri.ToAbsoluteUri();
+            var inputFile = inputUri.UriKind == UUriKind.LocalAbsolute ? new FileInfo(inputUri.OriginalUri) : null;
+            var completionFilePath = Path.Combine(outputDirectory, EncodingCompletionFileName);
+            EncodingCompletionDto? completion = null;
+            if (inputFile is not null && File.Exists(completionFilePath))
             {
-                TimeSpan? duration = null;
-                Queue<string> lastLines = new();
-                var omittedLinesCount = 0L;
-
-                /*
-                 * WTF! It works as an async method.
-                 * The enumerable is built on top of a "while(true)" that ends when the process is stopped.
-                 */
-                foreach (var line in command.GetOutputAndErrorLines())
+                //a completion that can't be read is not one
+                try
                 {
-                    var trimmedLine = line.TrimStart();
-                    if (trimmedLine.StartsWith("frame=", StringComparison.InvariantCulture))
-                    {
-                        ioService.WriteProgress(trimmedLine);
-                        continue;
-                    }
+                    completion = JsonSerializer.Deserialize(
+                        await File.ReadAllTextAsync(completionFilePath),
+                        EncodingCompletionJsonSerializerContext.Default.EncodingCompletionDto);
+                }
+                catch (JsonException) { }
+            }
 
-                    //an output that grows with the video, as a warning at each frame, doesn't fill the memory
-                    lastLines.Enqueue(line);
-                    if (lastLines.Count > MaxReportedOutputLines)
-                    {
-                        lastLines.Dequeue();
-                        omittedLinesCount++;
-                    }
+            var outputHeightsText = outputVariantRefs.Select(o => o.height.ToString(CultureInfo.InvariantCulture))
+                .Aggregate((a, h) => $"{a}, {h}");
+            TimeSpan duration;
+            if (completion is not null &&
+                completion.Args.SequenceEqual(args) &&
+                completion.InputLastWriteTimeUtc == inputFile!.LastWriteTimeUtc &&
+                completion.InputLength == inputFile.Length)
+            {
+                ioService.WriteLine($"Variants [{outputHeightsText}] already encoded by a run before");
+                duration = completion.Duration;
+            }
+            else
+            {
+                //the files of an encoding not completed, or of another one, are not kept: FFmpeg doesn't overwrite them
+                if (Directory.Exists(outputDirectory))
+                    Directory.Delete(outputDirectory, true);
+                Directory.CreateDirectory(outputDirectory);
 
-                    if (duration is null)
+                ioService.WriteLine($"Encoding variants [{outputHeightsText}]...");
+
+                // Run FFmpeg command.
+                var command = Command.Run(await GetFFmpegBinaryPathAsync(), args);
+
+                // Print filtered console output, keeping the last of its other lines, and find the duration in them.
+                //the output is read only here: a second reader of the same streams would take a part of the lines
+                var outputReadingTask = Task.Run(() =>
+                {
+                    TimeSpan? duration = null;
+                    Queue<string> lastLines = new();
+                    var omittedLinesCount = 0L;
+
+                    /*
+                     * WTF! It works as an async method.
+                     * The enumerable is built on top of a "while(true)" that ends when the process is stopped.
+                     */
+                    foreach (var line in command.GetOutputAndErrorLines())
                     {
-                        var durationMatch = DurationRegex().Match(trimmedLine);
-                        if (durationMatch.Success)
+                        var trimmedLine = line.TrimStart();
+                        if (trimmedLine.StartsWith("frame=", StringComparison.InvariantCulture))
                         {
-                            //FFmpeg writes the hours without a limit, a TimeSpan reads them up to 23
-                            duration = TimeSpan.FromHours(
-                                int.Parse(durationMatch.Groups["h"].Value, CultureInfo.InvariantCulture),
-                                long.Parse(durationMatch.Groups["m"].Value, CultureInfo.InvariantCulture),
-                                long.Parse(durationMatch.Groups["s"].Value, CultureInfo.InvariantCulture),
-                                long.Parse(durationMatch.Groups["c"].Value, CultureInfo.InvariantCulture) * 10);
+                            ioService.WriteProgress(trimmedLine);
+                            continue;
+                        }
+
+                        //an output that grows with the video, as a warning at each frame, doesn't fill the memory
+                        lastLines.Enqueue(line);
+                        if (lastLines.Count > MaxReportedOutputLines)
+                        {
+                            lastLines.Dequeue();
+                            omittedLinesCount++;
+                        }
+
+                        if (duration is null)
+                        {
+                            var durationMatch = DurationRegex().Match(trimmedLine);
+                            if (durationMatch.Success)
+                            {
+                                //FFmpeg writes the hours without a limit, a TimeSpan reads them up to 23
+                                duration = TimeSpan.FromHours(
+                                    int.Parse(durationMatch.Groups["h"].Value, CultureInfo.InvariantCulture),
+                                    long.Parse(durationMatch.Groups["m"].Value, CultureInfo.InvariantCulture),
+                                    long.Parse(durationMatch.Groups["s"].Value, CultureInfo.InvariantCulture),
+                                    long.Parse(durationMatch.Groups["c"].Value, CultureInfo.InvariantCulture) * 10);
+                            }
                         }
                     }
-                }
 
-                return (duration, lastLines, omittedLinesCount);
-            });
+                    return (duration, lastLines, omittedLinesCount);
+                });
 
-            // Waiting until end and stop console output.
-            //the command can end before its output is read: what the reading finds is known when it ends
-            var result = await WaitInterruptibleCommandAsync(command);
-            var output = await outputReadingTask;
+                // Waiting until end and stop console output.
+                //the command can end before its output is read: what the reading finds is known when it ends
+                var result = await WaitInterruptibleCommandAsync(command);
+                var output = await outputReadingTask;
 
-            // Validate result.
-            if (!result.Success)
-                throw new InvalidOperationException(
-                    $"Command failed with exit code {result.ExitCode}: {string.Join(
-                        Environment.NewLine,
-                        output.omittedLinesCount == 0 ?
-                            output.lastLines :
-                            output.lastLines.Prepend($"[first lines omitted: {output.omittedLinesCount}]"))}");
+                // Validate result.
+                if (!result.Success)
+                    throw new InvalidOperationException(
+                        $"Command failed with exit code {result.ExitCode}: {string.Join(
+                            Environment.NewLine,
+                            output.omittedLinesCount == 0 ?
+                                output.lastLines :
+                                output.lastLines.Prepend($"[first lines omitted: {output.omittedLinesCount}]"))}");
 
-            var duration = output.duration ??
-                throw new InvalidOperationException($"Didn't identify duration from ffmpeg outputs");
+                duration = output.duration ??
+                    throw new InvalidOperationException($"Didn't identify duration from ffmpeg outputs");
+
+                // Complete the encoding, for the next run.
+                //written last: an output without its completion was not completed
+                if (inputFile is not null)
+                    await File.WriteAllTextAsync(
+                        completionFilePath,
+                        JsonSerializer.Serialize(
+                            new EncodingCompletionDto
+                            {
+                                Args = args.ToArray(),
+                                Duration = duration,
+                                InputLastWriteTimeUtc = inputFile.LastWriteTimeUtc,
+                                InputLength = inputFile.Length
+                            },
+                            EncodingCompletionJsonSerializerContext.Default.EncodingCompletionDto));
+            }
 
             switch (outputType)
             {
@@ -461,7 +517,8 @@ namespace Etherna.VideoImporter.Services
                         outputDirectory,
                         await uFileProvider.BuildLocalFileAsync(
                             masterPlaylistPath ?? throw new InvalidOperationException("Master playlist path can't be null here")),
-                        variants.ToArray());
+                        variants.ToArray(),
+                        []);
                 }
                 case VideoType.Mp4:
                 {
@@ -491,10 +548,12 @@ namespace Etherna.VideoImporter.Services
             var outputThumbnailFilePath = Path.Combine(
                 projectDirectory.DirPath,
                 $"input_{inputVideoVariant.Width}x{inputVideoVariant.Height}.jpg");
+            //the frame a run before extracted is overwritten
             var args = new[] {
                 "-i", inputVideoVariant.EntryFile.UUri.ToAbsoluteUri().OriginalUri,
                 "-vf", "select='eq(pict_type\\,I)',random",
                 "-vframes", "1",
+                "-y",
                 outputThumbnailFilePath
             };
             var result = await WaitInterruptibleCommandAsync(

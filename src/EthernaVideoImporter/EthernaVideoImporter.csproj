@@ -42,8 +42,8 @@
   <ItemGroup>
     <PackageReference Include="Blurhash.Core" Version="4.2.1" />
     <PackageReference Include="Etherna.CliHelper" Version="0.2.0-alpha.78" />
-    <PackageReference Include="Etherna.Sdk.Users.Gateway" Version="0.4.0-alpha.297" />
-    <PackageReference Include="Etherna.Sdk.Users.Index" Version="0.4.0-alpha.297" />
+    <PackageReference Include="Etherna.Sdk.Users.Gateway" Version="0.4.0-alpha.320" />
+    <PackageReference Include="Etherna.Sdk.Users.Index" Version="0.4.0-alpha.320" />
     <PackageReference Include="Etherna.YoutubeDownloader.Converter" Version="6.6.5" />
     <PackageReference Include="GitVersion.MsBuild" Version="7.0.1">
       <PrivateAssets>all</PrivateAssets>
@@ -57,15 +57,13 @@
     <None Include="..\..\README.md" />
   </ItemGroup>
 
-  <!-- Three assemblies raise trim warnings that can't be solved from this project, and the warnings are errors here.
+  <!-- Two assemblies raise trim warnings that can't be solved from this project, and the warnings are errors here.
        Microsoft.Extensions.Caching.Hybrid, asked by Duende.AccessTokenManagement, registers a json serializer based on
-       reflection, which the sign in and the token refresh of the program never reach. M3U8Parser, which the SDK
-       parses the HLS playlists with, reads its own types by reflection: the SDK keeps the assembly whole in a native
-       executable, so it parses there. MedallionShell creates by reflection the exceptions of its checks on its
-       arguments and on its state, which fail only on a misuse of the library. The warnings of those assemblies alone
-       are collapsed into IL2104 and IL3053, and these two are silenced: with TrimmerSingleWarn false no other assembly
-       raises them. IL2026 escapes the collapse, so it is silenced for the native compiler only: the analyzers of the
-       build keep raising it on the code of the program. -->
+       reflection, which the sign in and the token refresh of the program never reach. MedallionShell creates by
+       reflection the exceptions of its checks on its arguments and on its state, which fail only on a misuse of the
+       library. The warnings of those assemblies alone are collapsed into IL2104 and IL3053, and these two are
+       silenced: with TrimmerSingleWarn false no other assembly raises them. IL2026 escapes the collapse, so it is
+       silenced for the native compiler only: the analyzers of the build keep raising it on the code of the program. -->
   <PropertyGroup>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <NoWarn>$(NoWarn);IL2104;IL3053</NoWarn>
@@ -74,7 +72,7 @@
   <Target Name="ExemptAssembliesFromTrimWarnings" BeforeTargets="WriteIlcRspFileForCompilation;PrepareForILLink">
     <ItemGroup>
       <IlcArg Include="--nowarn:IL2026" />
-      <ManagedAssemblyToLink Condition="'%(Filename)' == 'M3U8Parser' Or '%(Filename)' == 'MedallionShell' Or '%(Filename)' == 'Microsoft.Extensions.Caching.Hybrid'">
+      <ManagedAssemblyToLink Condition="'%(Filename)' == 'MedallionShell' Or '%(Filename)' == 'Microsoft.Extensions.Caching.Hybrid'">
         <TrimmerSingleWarn>true</TrimmerSingleWarn>
       </ManagedAssemblyToLink>
     </ItemGroup>

@@ -22,6 +22,11 @@ namespace Etherna.VideoImporter.Services
     internal interface IVideoProvider
     {
         // Properties.
+        /// <summary>
+        /// The source name that the personal data of its published videos give. Only a provider with a logic of its
+        /// own gives one: a video without a source name is of no specific provider
+        /// </summary>
+        string? PublishedSourceName { get; }
         string SourceName { get; }
 
         // Methods.
@@ -38,8 +43,9 @@ namespace Etherna.VideoImporter.Services
 
         /// <summary>
         /// True when a published video with this source name is of the provider, to be recognized and owned by its
-        /// sources. A source name is needed only to tell apart the providers with a logic of their own
+        /// sources. A source name is needed only to tell apart the providers with a logic of their own. A published
+        /// video without a source name is of no specific provider
         /// </summary>
-        bool HasSourceName(string sourceProviderName);
+        bool HasSourceName(string? sourceProviderName);
     }
 }

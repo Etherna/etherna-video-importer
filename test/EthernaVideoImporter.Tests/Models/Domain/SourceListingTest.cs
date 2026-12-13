@@ -46,7 +46,9 @@ namespace Etherna.VideoImporter.Models.Domain
                 CommonConsts.ImporterIdentifier,
                 "0.4.0.0",
                 sourceProviderName,
-                "source-video-id");
+                "source-video-id",
+                null,
+                null);
 
             // Action.
             var result = sourceListing.Owns(personalData);
@@ -56,15 +58,16 @@ namespace Etherna.VideoImporter.Models.Domain
         }
 
         [Theory]
-        [InlineData(",\"srcVId\":\"\"")]
-        [InlineData("")]
-        public void Owns_IsFalseForAVideoWithoutASourceVideoId(string sourceVideoIdField)
+        [InlineData("{\"v\":\"1\",\"cliName\":\"{client}\",\"cliV\":\"0.4.0.0\",\"srcName\":\"test-source\",\"srcVId\":\"\"}")]
+        [InlineData("{\"v\":\"2\",\"cn\":\"{client}\",\"cv\":\"0.4.0.0\",\"sn\":\"test-source\",\"sid\":\"\"}")]
+        [InlineData("{\"v\":\"2\",\"cn\":\"{client}\",\"cv\":\"0.4.0.0\",\"sn\":\"test-source\"}")]
+        public void Owns_IsFalseForAVideoWithoutASourceVideoId(string rawPersonalData)
         {
             // Setup.
-            //the personal data as read from a manifest, also with no source video id at all
+            //the personal data as read from a manifest, also with no source video id at all, as only version 2 allows
             var sourceListing = new SourceListing(videoProviderMock.Object, []);
             Assert.True(VideoManifestPersonalData.TryDeserialize(
-                $"{{\"v\":\"1\",\"cliName\":\"{CommonConsts.ImporterIdentifier}\",\"cliV\":\"0.4.0.0\",\"srcName\":\"test-source\"{sourceVideoIdField}}}",
+                rawPersonalData.Replace("{client}", CommonConsts.ImporterIdentifier, StringComparison.Ordinal),
                 out var personalData));
             Assert.Equal("test-source", personalData.SourceProviderName);
 

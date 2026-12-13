@@ -59,7 +59,7 @@ namespace Etherna.VideoImporter.Extensions
                     "{id:source-id}");
             var indexedVideo = TestData.BuildIndexedVideo(
                 "index-id",
-                new VideoManifestPersonalData(CommonConsts.ImporterIdentifier, "0.4.0", "test-source", indexedSourceVideoId),
+                new VideoManifestPersonalData(CommonConsts.ImporterIdentifier, "0.4.0", "test-source", indexedSourceVideoId, null, null),
                 Title,
                 Description);
 
@@ -110,7 +110,7 @@ namespace Etherna.VideoImporter.Extensions
             // Setup.
             var indexedVideo = TestData.BuildIndexedVideo(
                 "index-id",
-                new VideoManifestPersonalData(CommonConsts.ImporterIdentifier, "0.4.0", "test-source", SourceId),
+                new VideoManifestPersonalData(CommonConsts.ImporterIdentifier, "0.4.0", "test-source", SourceId, null, null),
                 Title,
                 Description);
 
@@ -205,6 +205,8 @@ namespace Etherna.VideoImporter.Extensions
                 CommonConsts.ImporterIdentifier,
                 "0.4.0",
                 "test-source",
-                hasher.ComputeHash(sourceId).ToHex());
+                hasher.ComputeHash(sourceId).ToHex(),
+                null,
+                null);
     }
 }

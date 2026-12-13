@@ -50,6 +50,7 @@ namespace Etherna.VideoImporter
         IIoService ioService,
         IOptions<EthernaVideoImporterOptions> options,
         IResultReporterService resultReporterService,
+        TimeProvider timeProvider,
         IVideoManifestService videoManifestService,
         IVideoMappingService videoMappingService,
         IVideoUploaderService videoUploaderService)
@@ -104,10 +105,12 @@ namespace Etherna.VideoImporter
             ioService.WriteLine($"User {userName} authenticated");
             
             // Create workspace.
+            //the work on a video that a run doesn't import is kept there for the next one, for a while
             var workingDirectory = new WorkingDirectory(
                 options.CustomWorkingDirectory ??
-                Path.Combine(Path.GetTempPath(), "etherna-importer"));
+                WorkingDirectory.BuildDefaultDirPath(Environment.GetEnvironmentVariable));
             workingDirectory.CreateDirectory();
+            DeleteExpiredProjectDirectories(workingDirectory);
 
             // Get videos info.
             ioService.WriteLine($"Get videos metadata from {videoProvider.SourceName}");
@@ -120,7 +123,9 @@ namespace Etherna.VideoImporter
             // Get information from etherna index.
             ioService.WriteLine("Reading user videos from etherna index... (it may take a while)");
 
-            var userVideosOnIndex = await ethernaIndexClient.GetAllVideosByOwnerAsync(userEthAddress);
+            var userVideosOnIndex = await ethernaIndexClient.GetAllVideosByOwnerAsync(
+                userEthAddress,
+                cancellationToken: cancellationToken);
             var ethernaIndexParameters = await ethernaIndexClient.GetIndexParametersAsync(cancellationToken);
 
             ioService.WriteLine($"Found {userVideosOnIndex.Length} videos already published on etherna index");
@@ -137,12 +142,27 @@ namespace Etherna.VideoImporter
                 cancellationToken.ThrowIfCancellationRequested();
 
                 VideoImportResultBase? importResult = null;
-                var projectDirectory = workingDirectory.NewProjectDirectory();
+                var projectDirectory = workingDirectory.GetProjectDirectory(sourceMetadata, hasher);
+                IDisposable? projectDirectoryLock = null;
 
                 try
                 {
                     ioService.WriteLine("===============================", false);
                     ioService.WriteLine($"Processing video #{i + 1} of #{totalSourceVideo}. Source Id: {sourceMetadata.SourceId}");
+
+                    // Take the directory of the video, with the work a run before left in it.
+                    //another run working on the same video would spoil its files
+                    try
+                    {
+                        projectDirectoryLock = projectDirectory.Lock();
+                    }
+                    catch (IOException e)
+                    {
+                        throw new InvalidOperationException(
+                            $"Unable to take the directory \"{projectDirectory.DirPath}\" of the video: another run may be importing it",
+                            e);
+                    }
+                    Directory.SetLastWriteTimeUtc(projectDirectory.DirPath, timeProvider.GetUtcNow().UtcDateTime);
 
                     // Search already uploaded video. Compare the personal data of its manifest with the source video.
                     var alreadyIndexedVideo = userVideosOnIndex.FirstOrDefault(
@@ -278,16 +298,26 @@ namespace Etherna.VideoImporter
                 }
                 finally
                 {
-                    try
+                    projectDirectoryLock?.Dispose();
+
+                    //the work on a video not imported is kept for the next run, and a directory taken by another run
+                    //is left to it
+                    if (projectDirectoryLock is not null)
                     {
-                        if (projectDirectory.Exists())
-                            projectDirectory.Delete();
-                    }
-                    catch (Exception e)
-                    {
-                        ioService.WriteException(e);
-                        ioService.WriteErrorLine(
-                            $"Warning: unable to delete some files in \"{projectDirectory.DirPath}\".");
+                        try
+                        {
+                            if (importResult is not VideoImportResultSucceeded && projectDirectory.HoldsWork())
+                                ioService.WriteLine(
+                                    $"The work on the video is kept for the next run, in \"{projectDirectory.DirPath}\"");
+                            else
+                                projectDirectory.Delete();
+                        }
+                        catch (Exception e)
+                        {
+                            ioService.WriteException(e);
+                            ioService.WriteErrorLine(
+                                $"Warning: unable to delete some files in \"{projectDirectory.DirPath}\".");
+                        }
                     }
                 }
                 
@@ -393,6 +423,41 @@ namespace Etherna.VideoImporter
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Delete the directories of the videos that no run took for their lifetime, but the ones another run has
+        /// taken now. A directory that can't be deleted is left, with a warning
+        /// </summary>
+        private void DeleteExpiredProjectDirectories(WorkingDirectory workingDirectory)
+        {
+            var expirationTime = timeProvider.GetUtcNow() - WorkingDirectory.ProjectDirectoryLifetime;
+            foreach (var projectDirectory in workingDirectory.GetAllProjectDirectories())
+            {
+                if (Directory.GetLastWriteTimeUtc(projectDirectory.DirPath) >= expirationTime.UtcDateTime)
+                    continue;
+
+                //the directory that another run has taken can't be taken again
+                try
+                {
+                    projectDirectory.Lock().Dispose();
+                }
+                catch (IOException)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    projectDirectory.Delete();
+                }
+                catch (Exception e)
+                {
+                    ioService.WriteException(e);
+                    ioService.WriteErrorLine(
+                        $"Warning: unable to delete the expired directory \"{projectDirectory.DirPath}\".");
+                }
+            }
         }
 
         private async Task FetchSourceMetadataAsync(VideoMetadataBase sourceMetadata)

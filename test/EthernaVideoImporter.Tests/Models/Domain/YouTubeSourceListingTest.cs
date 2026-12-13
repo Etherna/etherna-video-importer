@@ -51,7 +51,9 @@ namespace Etherna.VideoImporter.Models.Domain
                 CommonConsts.ImporterIdentifier,
                 "0.4.0.0",
                 "json",
-                $"{{id:dQw4w9WgXcQ,c:{ChannelX}}}"));
+                $"{{id:dQw4w9WgXcQ,c:{ChannelX}}}",
+                null,
+                null));
 
             // Assert.
             Assert.False(result);
@@ -136,7 +138,7 @@ namespace Etherna.VideoImporter.Models.Domain
 
         // Helpers.
         private static VideoManifestPersonalData BuildPersonalData(string sourceVideoId) =>
-            new(CommonConsts.ImporterIdentifier, "0.4.0.0", "youtube", sourceVideoId);
+            new(CommonConsts.ImporterIdentifier, "0.4.0.0", "youtube", sourceVideoId, null, null);
 
         private YouTubeSourceListing BuildSourceListing(
             string[]? channelIds = null,

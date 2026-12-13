@@ -295,7 +295,8 @@ namespace Etherna.VideoImporter.Services
             var sourceMetadata = new TestVideoMetadata(
                 videoProviderMock.Object,
                 "source-1",
-                isSourceOfHandler: personalData => personalData.SourceVideoId.StartsWith("{id:source-1,", StringComparison.Ordinal));
+                isSourceOfHandler: personalData =>
+                    personalData.SourceVideoId?.StartsWith("{id:source-1,", StringComparison.Ordinal) == true);
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.
@@ -668,7 +669,9 @@ namespace Etherna.VideoImporter.Services
                     clientName,
                     "0.4.0",
                     sourceProviderName,
-                    sourceVideoId ?? hasher.ComputeHash(sourceId).ToHex()),
+                    sourceVideoId ?? hasher.ComputeHash(sourceId).ToHex(),
+                    null,
+                    null),
                 "title",
                 "description",
                 manifestReferenceSeed is null ? (SwarmReference?)null : TestData.BuildReference(manifestReferenceSeed.Value));

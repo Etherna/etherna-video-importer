@@ -53,6 +53,7 @@ namespace Etherna.VideoImporter.Models.Domain
             get => _duration ?? throw new InvalidOperationException("Duration is not fetched");
             protected set => _duration = value;
         }
+        public string? PublishedSourceName => videoProvider.PublishedSourceName;
         public abstract string SourceId { get; }
         public string SourceName => videoProvider.SourceName;
         public abstract IEnumerable<string> SourceOldIds { get; }

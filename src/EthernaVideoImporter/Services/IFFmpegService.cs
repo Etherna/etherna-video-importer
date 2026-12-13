@@ -47,6 +47,15 @@ namespace Etherna.VideoImporter.Services
             int[] outputWidths,
             string outputDirectory);
 
+        /// <summary>
+        /// Encode a video variant at each height. The encoding of the same command that completed in the output
+        /// directory is taken as it is, when its input is a local file not written since; else what the directory
+        /// holds is deleted, and the video encoded
+        /// </summary>
+        /// <param name="inputVideoVariant">The variant to encode</param>
+        /// <param name="outputHeights">The height of each variant</param>
+        /// <param name="outputType">The type of the encoding</param>
+        /// <param name="outputDirectory">The directory of the encoding, all of its own</param>
         Task<VideoEncodingBase> EncodeVideoAsync(
             VideoVariantBase inputVideoVariant,
             int[] outputHeights,
