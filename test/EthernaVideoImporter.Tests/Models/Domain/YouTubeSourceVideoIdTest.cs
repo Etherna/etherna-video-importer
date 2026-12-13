@@ -37,7 +37,9 @@ namespace Etherna.VideoImporter.Models.Domain
                 CommonConsts.ImporterIdentifier,
                 "0.10.10.100",
                 "youtube",
-                sourceVideoId.ToString()).Serialize();
+                sourceVideoId.ToString(),
+                null,
+                null).Serialize();
 
             // Assert.
             Assert.InRange(personalData.Length, 0, 200);

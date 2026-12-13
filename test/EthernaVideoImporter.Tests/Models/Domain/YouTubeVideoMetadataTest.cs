@@ -114,7 +114,9 @@ namespace Etherna.VideoImporter.Models.Domain
                 CommonConsts.ImporterIdentifier,
                 "0.3.12.0",
                 "youtube",
-                hasher.ComputeHash(VideoId).ToHex());
+                hasher.ComputeHash(VideoId).ToHex(),
+                null,
+                null);
 
             // Action.
             var result = metadata.IsSourceOf(personalData, hasher);
@@ -140,7 +142,9 @@ namespace Etherna.VideoImporter.Models.Domain
                 CommonConsts.ImporterIdentifier,
                 "0.4.0.0",
                 sourceProviderName,
-                sourceVideoId);
+                sourceVideoId,
+                null,
+                null);
 
             // Action.
             var result = metadata.IsSourceOf(personalData, hasher);

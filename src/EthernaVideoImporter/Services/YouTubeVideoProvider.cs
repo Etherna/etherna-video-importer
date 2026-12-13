@@ -42,6 +42,7 @@ namespace Etherna.VideoImporter.Services
         private readonly YouTubeVideoProviderOptions options = options.Value;
 
         // Properties.
+        public string PublishedSourceName => Name;
         public string SourceName => Name;
 
         // Methods.
@@ -112,7 +113,7 @@ namespace Etherna.VideoImporter.Services
                 playlistIds);
         }
 
-        public bool HasSourceName(string sourceProviderName) => sourceProviderName == SourceName;
+        public bool HasSourceName(string? sourceProviderName) => sourceProviderName == SourceName;
 
         // Helpers.
         private async Task<IEnumerable<YouTubeVideoMetadata>> GetVideosMetadataFromChannelAsync(

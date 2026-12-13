@@ -54,11 +54,12 @@ namespace Etherna.VideoImporter.Services
                 return [];
 
             ioService.WriteLine($"Encoding subtitles [{string.Join(", ", subtitleTracks.Select(t => t.Language.Name))}]...");
-            
+
+            //the subtitles a run before encoded are encoded again
             var encodedSubFiles = await ffMpegService.EncodeSubtitlesFromSourceVariantAsync(
                 sourceVariant,
                 subtitleTracks,
-                encodedDirectory.SubtitlesDir.CreateDirectory().FullName);
+                encodedDirectory.SubtitlesDir.CreateEmptyDirectory().FullName);
             
             ioService.WriteLine($"Encoded subtitles");
 
@@ -71,10 +72,11 @@ namespace Etherna.VideoImporter.Services
         {
             ArgumentNullException.ThrowIfNull(sourceThumbnailUri);
 
+            //the thumbnails a run before encoded are encoded again
             return ffMpegService.EncodeThumbnailsAsync(
                 sourceThumbnailUri,
                 ThumbnailHeightResolutions,
-                encodedDirectory.ThumbnailDir.CreateDirectory().FullName);
+                encodedDirectory.ThumbnailDir.CreateEmptyDirectory().FullName);
         }
 
         public Task<VideoEncodingBase> EncodeVideoAsync(

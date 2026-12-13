@@ -30,6 +30,7 @@ using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Services;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using System;
 using System.Collections.Generic;
@@ -77,6 +78,7 @@ namespace Etherna.VideoImporter
         private readonly List<VideoImportResultBase> reportedResults = [];
         private readonly Mock<IResultReporterService> resultReporterServiceMock = new();
         private readonly TempDirectory tempDirectory = new();
+        private readonly FakeTimeProvider timeProvider = new();
         private readonly IUFileProvider uFileProvider = TestData.BuildUFileProvider();
         private readonly List<UploadCall> uploadCalls = [];
         private readonly Mock<IVideoManifestService> videoManifestServiceMock = new();
@@ -251,32 +253,29 @@ namespace Etherna.VideoImporter
         }
 
         [Fact]
-        public async Task RunAsync_DeletesTheProjectDirectoryOfEveryVideo()
+        public async Task RunAsync_DeletesTheDirectoriesOfTheVideosNotTakenForTheirLifetime()
         {
             // Setup.
-            SetupSourceVideos(BuildSourceMetadata("source-1"), BuildSourceMetadata("source-2"));
-            videoProviderMock
-                .Setup(p => p.BuildVideoFromMetadataAsync(
-                    It.Is<VideoMetadataBase>(m => m.SourceId == "source-2"),
-                    It.IsAny<ProjectDirectory>()))
-                .Returns((VideoMetadataBase _, ProjectDirectory projectDirectory) =>
-                {
-                    projectDirectory.CreateDirectory();
-                    File.WriteAllText(Path.Combine(projectDirectory.DirPath, "partial-download"), "content");
-                    return Task.FromException<SourceVideo>(new InvalidOperationException("download failed"));
-                });
+            SetupSourceVideos();
+            var workingDirectory = new WorkingDirectory(workingDirectoryPath);
+            var now = timeProvider.GetUtcNow().UtcDateTime;
+            var expiredDirectory = CreateProjectDirectory(workingDirectory, "expired", now.AddDays(-8));
+            var keptDirectory = CreateProjectDirectory(workingDirectory, "kept", now.AddDays(-6));
+            var takenDirectory = workingDirectory.GetProjectDirectory("taken");
             var importer = BuildImporter();
 
             // Action.
-            await RunAsync(importer);
+            //another run took a directory before its lifetime, and has it now
+            using (takenDirectory.Lock())
+            {
+                Directory.SetLastWriteTimeUtc(takenDirectory.DirPath, now.AddDays(-8));
+                await RunAsync(importer);
+            }
 
             // Assert.
-            var uploadCall = Assert.Single(uploadCalls);
-            Assert.True(uploadCall.ProjectDirectoryExisted);
-            Assert.StartsWith(workingDirectoryPath, uploadCall.ProjectDirectory.DirPath, StringComparison.Ordinal);
-
-            Assert.True(Directory.Exists(workingDirectoryPath));
-            Assert.Empty(Directory.GetFileSystemEntries(workingDirectoryPath));
+            Assert.False(expiredDirectory.Exists());
+            Assert.True(keptDirectory.Exists());
+            Assert.True(takenDirectory.Exists());
         }
 
         [Fact]
@@ -333,6 +332,38 @@ namespace Etherna.VideoImporter
                 Times.Never);
             Assert.Empty(uploadCalls);
             Assert.IsType<VideoImportResultFailed>(Assert.Single(reportedResults));
+        }
+
+        [Fact]
+        public async Task RunAsync_FailsAVideoWhoseDirectoryIsTakenByAnotherRun()
+        {
+            // Setup.
+            var sourceMetadata = BuildSourceMetadata("source-1");
+            SetupSourceVideos(sourceMetadata);
+            var projectDirectory = new WorkingDirectory(workingDirectoryPath).GetProjectDirectory(sourceMetadata, hasher);
+            var importer = BuildImporter();
+
+            // Action.
+            using (projectDirectory.Lock())
+            {
+                await File.WriteAllTextAsync(
+                    Path.Combine(projectDirectory.DirPath, "other-run-work"),
+                    "content",
+                    TestContext.Current.CancellationToken);
+                await RunAsync(importer);
+            }
+
+            // Assert.
+            //the directory and the work of the other run are left to it
+            var result = Assert.IsType<VideoImportResultFailed>(Assert.Single(reportedResults));
+            Assert.Equal(
+                $"Unable to take the directory \"{projectDirectory.DirPath}\" of the video: another run may be importing it",
+                result.Exception?.Message);
+            Assert.Empty(uploadCalls);
+            Assert.True(File.Exists(Path.Combine(projectDirectory.DirPath, "other-run-work")));
+            ioServiceMock.Verify(
+                io => io.WriteLine(It.Is<string>(s => s.StartsWith("The work on the video is kept", StringComparison.Ordinal))),
+                Times.Never);
         }
 
         [Fact]
@@ -754,7 +785,10 @@ namespace Etherna.VideoImporter
             Assert.Equal(UploadedManifestReference, result.Reference);
             Assert.Same(sourceMetadata, result.SourceMetadata);
 
-            ethernaIndexClientMock.Verify(c => c.GetAllVideosByOwnerAsync(UserEthAddress, null), Times.Once);
+            //the listing of the index stops with the run
+            ethernaIndexClientMock.Verify(
+                c => c.GetAllVideosByOwnerAsync(UserEthAddress, null, TestContext.Current.CancellationToken),
+                Times.Once);
 
             //a run where everything succeeds records nothing
             Assert.Equal(ImportOutcome.SuccessExitCode, importOutcome.ExitCode);
@@ -834,6 +868,47 @@ namespace Etherna.VideoImporter
             videoProviderMock.Verify(
                 p => p.BuildVideoFromMetadataAsync(secondMetadata, It.IsAny<ProjectDirectory>()),
                 Times.Never);
+        }
+
+        [Fact]
+        public async Task RunAsync_KeepsTheWorkOnlyOfTheVideosNotImported()
+        {
+            // Setup.
+            var importedMetadata = BuildSourceMetadata("imported");
+            var failedMetadata = BuildSourceMetadata("failed");
+            var refusedMetadata = BuildSourceMetadata("refused", "A title longer than twenty chars");
+            SetupSourceVideos(importedMetadata, failedMetadata, refusedMetadata);
+            videoProviderMock
+                .Setup(p => p.BuildVideoFromMetadataAsync(failedMetadata, It.IsAny<ProjectDirectory>()))
+                .Returns((VideoMetadataBase _, ProjectDirectory projectDirectory) =>
+                {
+                    File.WriteAllText(Path.Combine(projectDirectory.DirPath, "partial-download"), "content");
+                    return Task.FromException<SourceVideo>(new InvalidOperationException("download failed"));
+                });
+            var workingDirectory = new WorkingDirectory(workingDirectoryPath);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            //every video is imported in its own directory
+            var uploadCall = Assert.Single(uploadCalls);
+            Assert.True(uploadCall.ProjectDirectoryExisted);
+            Assert.Equal(
+                workingDirectory.GetProjectDirectory(importedMetadata, hasher).DirPath,
+                uploadCall.ProjectDirectory.DirPath);
+
+            //the work on a video that is not imported is kept, when it did something
+            var failedDirectory = workingDirectory.GetProjectDirectory(failedMetadata, hasher);
+            Assert.Equal([failedDirectory.DirPath], workingDirectory.GetAllProjectDirectories().Select(d => d.DirPath));
+            Assert.True(File.Exists(Path.Combine(failedDirectory.DirPath, "partial-download")));
+            ioServiceMock.Verify(
+                io => io.WriteLine($"The work on the video is kept for the next run, in \"{failedDirectory.DirPath}\""),
+                Times.Once);
+            ioServiceMock.Verify(
+                io => io.WriteLine(It.Is<string>(s => s.StartsWith("The work on the video is kept", StringComparison.Ordinal))),
+                Times.Once);
         }
 
         [Theory]
@@ -978,6 +1053,39 @@ namespace Etherna.VideoImporter
             // Assert.
             Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
             cleanerVideoServiceMock.VerifyNoOtherCalls();
+        }
+
+        [Fact]
+        public async Task RunAsync_RenewsTheLifetimeOfTheDirectoryOfAVideoItTakes()
+        {
+            // Setup.
+            var sourceMetadata = BuildSourceMetadata("source-1");
+            SetupSourceVideos(sourceMetadata);
+            videoProviderMock
+                .Setup(p => p.BuildVideoFromMetadataAsync(sourceMetadata, It.IsAny<ProjectDirectory>()))
+                .ThrowsAsync(new InvalidOperationException("download failed"));
+            var projectDirectory = new WorkingDirectory(workingDirectoryPath).GetProjectDirectory(sourceMetadata, hasher);
+
+            //the work of a run stopped 6 days ago, with its lock: a run taking the directory again writes nothing in it
+            projectDirectory.CreateDirectory();
+            await File.WriteAllTextAsync(
+                Path.Combine(projectDirectory.DirPath, "previous-work"),
+                "content",
+                TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(
+                Path.Combine(projectDirectory.DirPath, ProjectDirectory.LockFileName),
+                "",
+                TestContext.Current.CancellationToken);
+            Directory.SetLastWriteTimeUtc(projectDirectory.DirPath, timeProvider.GetUtcNow().UtcDateTime.AddDays(-6));
+
+            // Action.
+            //the second run comes after the lifetime of the work, but not of the take of the first run
+            await RunAsync(BuildImporter());
+            timeProvider.Advance(TimeSpan.FromDays(2));
+            await RunAsync(BuildImporter());
+
+            // Assert.
+            Assert.True(File.Exists(Path.Combine(projectDirectory.DirPath, "previous-work")));
         }
 
         [Theory]
@@ -1228,6 +1336,7 @@ namespace Etherna.VideoImporter
                     CustomWorkingDirectory = workingDirectoryPath
                 }),
                 resultReporterServiceMock.Object,
+                timeProvider,
                 videoManifestServiceMock.Object,
                 videoMappingServiceMock.Object,
                 videoUploaderServiceMock.Object);
@@ -1243,7 +1352,9 @@ namespace Etherna.VideoImporter
                     CommonConsts.ImporterIdentifier,
                     clientVersion,
                     sourceProviderName,
-                    sourceVideoId ?? hasher.ComputeHash(sourceId).ToHex()),
+                    sourceVideoId ?? hasher.ComputeHash(sourceId).ToHex(),
+                    null,
+                    null),
                 "title",
                 "description",
                 ExistingManifestReference,
@@ -1273,6 +1384,20 @@ namespace Etherna.VideoImporter
                 [],
                 [await TestData.CreateThumbnailFileAsync(uFileProvider, Path.Combine(directoryPath, "thumb.jpg"), 64, 36)],
                 TestData.BuildMp4VideoEncoding(uFileProvider, Path.Combine(directoryPath, "video"), [(720, 1280)]));
+        }
+
+        /// <summary>
+        /// Create the directory of a video holding some work, taken by a run the last time at the given time
+        /// </summary>
+        private static ProjectDirectory CreateProjectDirectory(
+            WorkingDirectory workingDirectory,
+            string dirName,
+            DateTime lastUseTimeUtc)
+        {
+            var projectDirectory = workingDirectory.GetProjectDirectory(dirName);
+            projectDirectory.EncodedDirectory.CreateDirectory();
+            Directory.SetLastWriteTimeUtc(projectDirectory.DirPath, lastUseTimeUtc);
+            return projectDirectory;
         }
 
         private string GetSummary() =>
@@ -1323,7 +1448,7 @@ namespace Etherna.VideoImporter
         private IndexedVideo[] SetupIndexedVideos(params IndexedVideo[] indexedVideos)
         {
             ethernaIndexClientMock
-                .Setup(c => c.GetAllVideosByOwnerAsync(UserEthAddress, null))
+                .Setup(c => c.GetAllVideosByOwnerAsync(UserEthAddress, null, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(indexedVideos);
             return indexedVideos;
         }

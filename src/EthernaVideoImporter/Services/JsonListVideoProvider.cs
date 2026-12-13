@@ -41,6 +41,10 @@ namespace Etherna.VideoImporter.Services
         private readonly JsonListVideoProviderOptions options = options.Value;
 
         // Properties.
+        /// <summary>
+        /// The json list adds no logic of its own: its videos are published without a source name
+        /// </summary>
+        public string? PublishedSourceName => null;
         public string SourceName => "json";
 
         // Methods.
@@ -183,14 +187,11 @@ namespace Etherna.VideoImporter.Services
 
         /// <summary>
         /// The json list is the format managed by the user, and adds no logic: a published video is of the list when
-        /// its source name is not of a provider with a logic of its own, and the name the list writes, <c>json</c>,
-        /// tells nothing more. Today it takes the videos published by the Devcon importer too (<c>devcon</c>)
+        /// its source name is not of a provider with a logic of its own, or when it has none, as the list publishes
+        /// its videos. The name the list wrote before, <c>json</c>, tells nothing more. Today it takes the videos
+        /// published by the Devcon importer too (<c>devcon</c>)
         /// </summary>
-        public bool HasSourceName(string sourceProviderName) => sourceProviderName switch
-        {
-            YouTubeVideoProvider.Name => false,
-            _ => true
-        };
+        public bool HasSourceName(string? sourceProviderName) => sourceProviderName != YouTubeVideoProvider.Name;
 
         // Helpers.
         /// <summary>

@@ -36,7 +36,6 @@ namespace Etherna.VideoImporter.Utilities
     {
         // Consts.
         private const string VideoId = "dQw4w9WgXcQ";
-        private const string VideoUrl = "https://www.youtube.com/watch?v=" + VideoId;
 
         // Fields.
         private readonly FakeYouTube fakeYouTube = new();
@@ -52,7 +51,7 @@ namespace Etherna.VideoImporter.Utilities
         public YoutubeDownloaderTest(FFmpegSamplesFixture samples)
         {
             this.samples = samples;
-            projectDirectory = new WorkingDirectory(tempDirectory.DirPath).NewProjectDirectory();
+            projectDirectory = new WorkingDirectory(tempDirectory.DirPath).GetProjectDirectory("video");
 
             //the video is downloaded, muxed and encoded by the real services
             var ffMpegService = new FFmpegService(
@@ -96,10 +95,35 @@ namespace Etherna.VideoImporter.Utilities
 
             // Assert.
             //the video stream is downloaded alone, and encoded as the video it is
-            Assert.True(File.Exists(Path.Combine(projectDirectory.DirPath, "input_640x360.mp4")));
+            Assert.True(File.Exists(Path.Combine(projectDirectory.DirPath, $"input_{VideoId}_640x360.mp4")));
             var videoEncoding = Assert.IsType<HlsVideoEncoding>(video.VideoEncoding);
             Assert.InRange(videoEncoding.Duration.TotalSeconds, 1.9, 2.2);
             Assert.Equal([(360, 640)], videoEncoding.Variants.Select(v => (v.Height, v.Width)));
+        }
+
+        [FFmpegFact]
+        public async Task BuildVideoFromMetadataAsync_DownloadsAgainInTheDirectoryOfAnotherVideo()
+        {
+            // Setup.
+            //a video of a json list keeps its id, and its directory, when the list changes its source
+            const string otherVideoId = "jNQXAC9IVRw";
+            AddVideoWithStreams();
+            AddVideoWithStreams(otherVideoId);
+            await youtubeDownloader.BuildVideoFromMetadataAsync(false, BuildMetadata(), projectDirectory);
+            ioServiceMock.Invocations.Clear();
+
+            // Action.
+            await youtubeDownloader.BuildVideoFromMetadataAsync(false, BuildMetadata(otherVideoId), projectDirectory);
+
+            // Assert.
+            //the video of the run before is neither taken as the new one, nor its encoding
+            ioServiceMock.Verify(
+                io => io.WriteProgress(It.Is<string>(s => s.StartsWith("Downloading and mux", StringComparison.Ordinal))),
+                Times.AtLeastOnce);
+            ioServiceMock.Verify(
+                io => io.WriteLine(It.Is<string>(s => s.EndsWith("by a run before", StringComparison.Ordinal))),
+                Times.Never);
+            Assert.True(File.Exists(Path.Combine(projectDirectory.DirPath, $"input_{otherVideoId}_640x360.mp4")));
         }
 
         [FFmpegFact]
@@ -140,7 +164,7 @@ namespace Etherna.VideoImporter.Utilities
             Assert.Contains(fakeYouTube.RequestedUris, u => u.AbsoluteUri == FakeYouTube.GetThumbnailUrl(VideoId));
 
             //the downloaded source stays in the project directory
-            Assert.True(File.Exists(Path.Combine(projectDirectory.DirPath, "input_640x360.mp4")));
+            Assert.True(File.Exists(Path.Combine(projectDirectory.DirPath, $"input_{VideoId}_640x360.mp4")));
         }
 
         [FFmpegFact]
@@ -266,6 +290,37 @@ namespace Etherna.VideoImporter.Utilities
         }
 
         [FFmpegFact]
+        public async Task BuildVideoFromMetadataAsync_ReusesTheVideoDownloadedAndEncodedByARunBefore()
+        {
+            // Setup.
+            //the thumbnail is extracted from the video, and the subtitles too
+            AddVideoWithStreams(withCaptions: true);
+            var firstVideo = await youtubeDownloader.BuildVideoFromMetadataAsync(true, BuildMetadata(), projectDirectory);
+            ioServiceMock.Verify(
+                io => io.WriteProgress(It.Is<string>(s => s.StartsWith("Downloading and mux", StringComparison.Ordinal))),
+                Times.AtLeastOnce);
+            ioServiceMock.Invocations.Clear();
+
+            // Action.
+            var video = await youtubeDownloader.BuildVideoFromMetadataAsync(true, BuildMetadata(), projectDirectory);
+
+            // Assert.
+            //the video is downloaded and encoded once, the thumbnail and the subtitles are made again
+            ioServiceMock.Verify(
+                io => io.WriteProgress(It.Is<string>(s => s.StartsWith("Downloading and mux", StringComparison.Ordinal))),
+                Times.Never);
+            ioServiceMock.Verify(
+                io => io.WriteLine(It.Is<string>(s => s.EndsWith("already downloaded by a run before", StringComparison.Ordinal))),
+                Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Variants [360] already encoded by a run before"), Times.Once);
+            Assert.Equal(
+                firstVideo.VideoEncoding.Variants.Select(v => v.EntryFile.UUri.OriginalUri),
+                video.VideoEncoding.Variants.Select(v => v.EntryFile.UUri.OriginalUri));
+            Assert.Equal(["en", "it"], video.SubtitleFiles.Select(s => s.LanguageCode));
+            Assert.NotEmpty(video.ThumbnailFiles);
+        }
+
+        [FFmpegFact]
         public async Task BuildVideoFromMetadataAsync_ThrowsWhenTheThumbnailCanNotBeDownloaded()
         {
             // Setup.
@@ -333,9 +388,9 @@ namespace Etherna.VideoImporter.Utilities
         }
 
         // Helpers.
-        private void AddVideoWithStreams(bool withCaptions = false, bool withAudio = true) =>
+        private void AddVideoWithStreams(string videoId = VideoId, bool withCaptions = false, bool withAudio = true) =>
             fakeYouTube.AddVideo(
-                VideoId,
+                videoId,
                 "My title",
                 "My description",
                 "My channel",
@@ -347,7 +402,13 @@ namespace Etherna.VideoImporter.Utilities
                     null);
 
         //the texts are given with the video, as a video is built with them: the other data stay to fetch
-        private TestYouTubeVideoMetadata BuildMetadata() =>
-            new(youtubeDownloader, VideoUrl, null, Mock.Of<IVideoProvider>(), "Description", "Title");
+        private TestYouTubeVideoMetadata BuildMetadata(string videoId = VideoId) =>
+            new(
+                youtubeDownloader,
+                "https://www.youtube.com/watch?v=" + videoId,
+                null,
+                Mock.Of<IVideoProvider>(),
+                "Description",
+                "Title");
     }
 }

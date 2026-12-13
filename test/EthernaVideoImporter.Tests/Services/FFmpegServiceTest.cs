@@ -109,7 +109,7 @@ namespace Etherna.VideoImporter.Services
                     ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, tempDirectory.GetPath("encoded")),
                 _ => ffMpegService.ExtractThumbnailAsync(
                     inputVariant,
-                    new WorkingDirectory(tempDirectory.DirPath).NewProjectDirectory())
+                    new WorkingDirectory(tempDirectory.DirPath).GetProjectDirectory("video"))
             };
             var interrupt = await cancelHandler.Task.WaitAsync(
                 TimeSpan.FromSeconds(5),
@@ -131,7 +131,7 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var ffMpegService = BuildFFmpegService();
             var inputVariant = (await DecodeAsync(ffMpegService, samples.VideoPath)).BestVariant;
-            var projectDirectory = new WorkingDirectory(tempDirectory.DirPath).NewProjectDirectory();
+            var projectDirectory = new WorkingDirectory(tempDirectory.DirPath).GetProjectDirectory("video");
             projectDirectory.CreateDirectory();
 
             // Action.
@@ -177,7 +177,7 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal([(720, 1280), (360, 640)], encoding.Variants.Select(v => (v.Height, v.Width)));
             Assert.All(
                 encoding.Variants,
-                v => Assert.NotEmpty(Assert.IsType<HlsVideoVariant>(v).HlsSegmentFiles));
+                v => Assert.NotEmpty(Assert.IsType<HlsVideoVariant>(v).MediaFiles));
         }
 
         [FFmpegFact]
@@ -198,7 +198,7 @@ namespace Etherna.VideoImporter.Services
             var variant = Assert.IsType<HlsVideoVariant>(Assert.Single(encoding.Variants));
             Assert.Equal((360, 640), (variant.Height, variant.Width));
             Assert.Equal("playlist.m3u8", variant.EntryFile.FileName);
-            Assert.NotEmpty(variant.HlsSegmentFiles);
+            Assert.NotEmpty(variant.MediaFiles);
         }
 
         [FFmpegFact]
@@ -250,7 +250,7 @@ namespace Etherna.VideoImporter.Services
                 [$"{mainServer.BaseUrl}videos/720p/0.ts?token=abc", $"{otherServer.BaseUrl}360p/0.ts"],
                 encoding.Variants
                     .Cast<HlsVideoVariant>()
-                    .SelectMany(v => v.HlsSegmentFiles)
+                    .SelectMany(v => v.MediaFiles)
                     .Select(s => s.UUri.OriginalUri));
         }
 
@@ -475,6 +475,63 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal([(238, 320)], result.Variants.Select(v => (v.Height, v.Width)));
         }
 
+        [FFmpegTheory]
+        [InlineData("output heights")]
+        [InlineData("input written")]
+        [InlineData("input size")]
+        [InlineData("encoding not completed")]
+        [InlineData("online input")]
+        public async Task EncodeVideoAsync_EncodesAgainWithoutTheSameEncodingCompletedInTheOutputDirectory(
+            string difference)
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+            using var mainServer = new FakeWebServer();
+            using var otherServer = new FakeWebServer();
+            var sourceFilePath = tempDirectory.GetPath("source.mp4");
+            File.Copy(samples.VideoPath, sourceFilePath);
+            var inputVariant = (difference == "online input" ?
+                await ffMpegService.DecodeVideoEncodingFromUUriAsync(
+                    new BasicUUri(
+                        await PublishOnlineHlsVideoAsync(ffMpegService, mainServer, otherServer),
+                        UUriKind.OnlineAbsolute)) :
+                await DecodeAsync(ffMpegService, sourceFilePath)).BestVariant;
+            var outputDirectory = tempDirectory.GetPath("reused");
+            await ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Hls, outputDirectory);
+            var previousFilePath = Path.Combine(outputDirectory, "previous");
+            await File.WriteAllTextAsync(previousFilePath, "content", TestContext.Current.CancellationToken);
+
+            int[] outputHeights = [360];
+            var sourceLastWriteTime = File.GetLastWriteTimeUtc(sourceFilePath);
+            switch (difference)
+            {
+                case "output heights":
+                    outputHeights = [240];
+                    break;
+                case "input written":
+                    File.SetLastWriteTimeUtc(sourceFilePath, sourceLastWriteTime.AddSeconds(1));
+                    break;
+                case "input size":
+                    await File.AppendAllTextAsync(sourceFilePath, "more", TestContext.Current.CancellationToken);
+                    File.SetLastWriteTimeUtc(sourceFilePath, sourceLastWriteTime);
+                    break;
+                case "encoding not completed":
+                    File.Delete(Path.Combine(outputDirectory, FFmpegService.EncodingCompletionFileName));
+                    break;
+            }
+
+            // Action.
+            var result = await ffMpegService.EncodeVideoAsync(inputVariant, outputHeights, VideoType.Hls, outputDirectory);
+
+            // Assert.
+            //what the output directory held is deleted
+            Assert.False(File.Exists(previousFilePath));
+            Assert.Equal(outputHeights, result.Variants.Select(v => v.Height));
+            ioServiceMock.Verify(
+                io => io.WriteLine(It.Is<string>(s => s.EndsWith("already encoded by a run before", StringComparison.Ordinal))),
+                Times.Never);
+        }
+
         [FFmpegFact]
         public async Task EncodeVideoAsync_EncodesAnOnlineHlsVariant()
         {
@@ -537,9 +594,9 @@ namespace Etherna.VideoImporter.Services
                 Assert.Equal(
                     Path.Combine(outputDirectory, $"{variant.Height}p", "playlist.m3u8"),
                     variant.EntryFile.UUri.OriginalUri);
-                Assert.NotEmpty(variant.HlsSegmentFiles);
+                Assert.NotEmpty(variant.MediaFiles);
                 Assert.All(
-                    variant.HlsSegmentFiles,
+                    variant.MediaFiles,
                     s => Assert.Equal(
                         Path.Combine(outputDirectory, $"{variant.Height}p"),
                         Path.GetDirectoryName(s.UUri.OriginalUri)));
@@ -690,6 +747,33 @@ namespace Etherna.VideoImporter.Services
         }
 
         [FFmpegFact]
+        public async Task EncodeVideoAsync_ReusesTheSameEncodingCompletedInTheOutputDirectory()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+            var sourceFilePath = tempDirectory.GetPath("source.mp4");
+            File.Copy(samples.VideoPath, sourceFilePath);
+            var outputDirectory = tempDirectory.GetPath("reused");
+            var encoding = await EncodeAsync(ffMpegService, sourceFilePath, VideoType.Hls, [720, 360], outputDirectory);
+            var previousFilePath = Path.Combine(outputDirectory, "previous");
+            await File.WriteAllTextAsync(previousFilePath, "content", TestContext.Current.CancellationToken);
+
+            // Action.
+            var result = await EncodeAsync(ffMpegService, sourceFilePath, VideoType.Hls, [720, 360], outputDirectory);
+
+            // Assert.
+            //FFmpeg doesn't run: the output directory is as it was, and the encoding is the one it holds
+            Assert.True(File.Exists(previousFilePath));
+            ioServiceMock.Verify(io => io.WriteLine("Variants [720, 360] already encoded by a run before"), Times.Once);
+            var hlsEncoding = Assert.IsType<HlsVideoEncoding>(result);
+            Assert.Equal(encoding.Duration, hlsEncoding.Duration);
+            Assert.Equal(Path.Combine(outputDirectory, "master.m3u8"), hlsEncoding.MasterFile?.UUri.OriginalUri);
+            Assert.Equal(
+                encoding.Variants.Select(v => (v.Height, v.Width, v.EntryFile.UUri.OriginalUri, v.TotalByteSize)),
+                hlsEncoding.Variants.Select(v => (v.Height, v.Width, v.EntryFile.UUri.OriginalUri, v.TotalByteSize)));
+        }
+
+        [FFmpegFact]
         public async Task EncodeVideoAsync_ThrowsWhenFFmpegFails()
         {
             // Setup.
@@ -740,7 +824,7 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var ffMpegService = BuildFFmpegService();
             var inputVariant = (await DecodeAsync(ffMpegService, samples.VideoPath)).BestVariant;
-            var projectDirectory = new WorkingDirectory(tempDirectory.DirPath).NewProjectDirectory();
+            var projectDirectory = new WorkingDirectory(tempDirectory.DirPath).GetProjectDirectory("video");
             projectDirectory.CreateDirectory();
 
             // Action.

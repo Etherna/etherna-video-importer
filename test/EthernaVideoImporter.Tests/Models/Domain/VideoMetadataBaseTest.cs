@@ -149,7 +149,9 @@ namespace Etherna.VideoImporter.Models.Domain
                 CommonConsts.ImporterIdentifier,
                 "0.4.0.0",
                 "test-source",
-                "current-id");
+                "current-id",
+                null,
+                null);
 
             // Action.
             var result = metadata.IsSourceOf(personalData, hasher);
@@ -174,7 +176,9 @@ namespace Etherna.VideoImporter.Models.Domain
                 CommonConsts.ImporterIdentifier,
                 "0.4.0.0",
                 sourceProviderName,
-                hasher.ComputeHash(hashedSourceId).ToHex());
+                hasher.ComputeHash(hashedSourceId).ToHex(),
+                null,
+                null);
 
             // Action.
             var result = metadata.IsSourceOf(personalData, hasher);
@@ -198,6 +202,17 @@ namespace Etherna.VideoImporter.Models.Domain
             // Assert.
             Assert.False(metadata.IsDataFetched);
             Assert.Equal(expectedIsTextFetched, metadata.IsTextFetched);
+        }
+
+        [Fact]
+        public void PublishedSourceName_IsTheOneOfTheVideoProvider()
+        {
+            // Setup.
+            videoProviderMock.SetupGet(p => p.PublishedSourceName).Returns("test-published-source");
+            var metadata = new TestVideoMetadata(videoProviderMock.Object, "id");
+
+            // Assert.
+            Assert.Equal("test-published-source", metadata.PublishedSourceName);
         }
 
         [Fact]

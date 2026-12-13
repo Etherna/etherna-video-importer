@@ -93,6 +93,26 @@ namespace Etherna.VideoImporter.Models.Domain.Directories
         }
 
         [Fact]
+        public void CreateEmptyDirectory_CreatesTheDirectoryWithoutWhatItHeld()
+        {
+            // Setup.
+            using var tempDirectory = new TempDirectory();
+            var directory = new TestDirectory(tempDirectory.GetPath("child"));
+            directory.CreateDirectory();
+            Directory.CreateDirectory(Path.Combine(directory.DirPath, "nested"));
+            File.WriteAllText(Path.Combine(directory.DirPath, "file.txt"), "content");
+            var missingDirectory = new TestDirectory(tempDirectory.GetPath("missing"));
+
+            // Action.
+            directory.CreateEmptyDirectory();
+            missingDirectory.CreateEmptyDirectory();
+
+            // Assert.
+            Assert.Empty(Directory.EnumerateFileSystemEntries(directory.DirPath));
+            Assert.True(missingDirectory.Exists());
+        }
+
+        [Fact]
         public void Delete_RemovesTheDirectoryWithItsContent()
         {
             // Setup.

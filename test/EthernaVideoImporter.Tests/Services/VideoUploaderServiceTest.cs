@@ -49,8 +49,8 @@ namespace Etherna.VideoImporter.Services
         private static readonly Version CurrentVersion = new(0, 4, 0, 0);
         private const string NewIndexId = "new-index-id";
         private static readonly string OwnerAddress = TestData.OwnerAddress.ToString();
+        private const string PublishedSourceName = "test-published-source";
         private const string SourceId = "source-id";
-        private const string SourceName = "test-source";
 
         // Fields.
         private readonly Mock<IAppVersionService> appVersionServiceMock = new();
@@ -70,7 +70,7 @@ namespace Etherna.VideoImporter.Services
         // Constructor and dispose.
         public VideoUploaderServiceTest()
         {
-            projectDirectory = new WorkingDirectory(tempDirectory.DirPath).NewProjectDirectory();
+            projectDirectory = new WorkingDirectory(tempDirectory.DirPath).GetProjectDirectory("video");
             videoManifestService = new VideoManifestService(chunkService);
 
             appVersionServiceMock.SetupGet(s => s.CurrentVersion).Returns(CurrentVersion);
@@ -132,7 +132,7 @@ namespace Etherna.VideoImporter.Services
             gatewayServiceMock
                 .Setup(g => g.GetChainStateAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ChainState(1, 1, BzzValue.FromPlurDecimal(24000), BzzValue.FromInt32(0), 12));
-            videoProviderMock.SetupGet(p => p.SourceName).Returns(SourceName);
+            videoProviderMock.SetupGet(p => p.PublishedSourceName).Returns(PublishedSourceName);
         }
 
         public void Dispose() => tempDirectory.Dispose();
@@ -141,8 +141,8 @@ namespace Etherna.VideoImporter.Services
         [Theory]
         [InlineData(true, false, true)]
         [InlineData(false, false, false)]
-        [InlineData(false, true, true)] //in dry run the gateway pins nothing, and answers as when it doesn't find it
-        public async Task FundPinningAsync_WritesWhetherTheVideoIsPinned(bool isVideoFound, bool isDryRun, bool isFunded)
+        [InlineData(false, true, true)] //in dry mode the gateway pins nothing, and answers as when it doesn't find it
+        public async Task FundPinningAsync_WritesWhetherTheVideoIsPinned(bool isVideoFound, bool isDryMode, bool isFunded)
         {
             // Setup.
             var manifestReference = TestData.BuildReference(1);
@@ -152,7 +152,8 @@ namespace Etherna.VideoImporter.Services
                     It.IsAny<RedundancyLevel?>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(isVideoFound);
-            var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions { IsDryRun = isDryRun });
+            gatewayServiceMock.SetupGet(g => g.IsDryMode).Returns(isDryMode);
+            var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
             await videoUploaderService.FundPinningAsync(manifestReference);
@@ -325,8 +326,10 @@ namespace Etherna.VideoImporter.Services
                 new VideoManifestPersonalData(
                     CommonConsts.ImporterIdentifier,
                     "0.4.0.0",
-                    SourceName,
-                    hasher.ComputeHash(SourceId).ToHex()),
+                    PublishedSourceName,
+                    hasher.ComputeHash(SourceId).ToHex(),
+                    null,
+                    null),
                 manifest.PersonalData);
 
             Assert.Equal(
@@ -598,7 +601,9 @@ namespace Etherna.VideoImporter.Services
         public async Task UploadVideoAsync_SkipsUploadAndIndexInDryRun()
         {
             // Setup.
+            //--dry puts the gateway service in dry mode, and the index writes read it from the options
             var video = await BuildHlsVideoAsync();
+            gatewayServiceMock.SetupGet(g => g.IsDryMode).Returns(true);
             var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions
             {
                 AcceptPurchaseOfAllBatches = true,
@@ -760,6 +765,44 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
+        public async Task UploadVideoAsync_UploadsNoChunkThatAnUploadBeforeLeft()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var leftChunkReference = await chunkService.WriteDataChunksAsync(
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.CreateDirectory().FullName),
+                "left by a run before"u8.ToArray(),
+                cancellationToken: TestContext.Current.CancellationToken);
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            //the batch is bought for the chunks of the video alone
+            await VerifyAllChunksUploadedAsync();
+            Assert.DoesNotContain(
+                uploadedChunkBatches.SelectMany(b => b.Chunks),
+                c => c.Hash == leftChunkReference.Hash);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_UploadsNoChunkWithTheGatewayInDryMode()
+        {
+            // Setup.
+            //the gateway in dry mode alone, without the option of the index: the chunks follow the gateway
+            var video = await BuildHlsVideoAsync();
+            gatewayServiceMock.SetupGet(g => g.IsDryMode).Returns(true);
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            Assert.Empty(uploadedChunkBatches);
+        }
+
+        [Fact]
         public async Task UploadVideoAsync_UploadsAnMp4Video()
         {
             // Setup.
@@ -843,7 +886,7 @@ namespace Etherna.VideoImporter.Services
                 false,
                 false,
                 OwnerAddress,
-                new WorkingDirectory(tempDirectory.GetPath("update")).NewProjectDirectory(),
+                new WorkingDirectory(tempDirectory.GetPath("update")).GetProjectDirectory("video"),
                 FakeSwarm.BoughtBatchId);
 
             // Assert.
@@ -1005,7 +1048,7 @@ namespace Etherna.VideoImporter.Services
             {
                 yield return variant.EntryFile;
                 if (variant is HlsVideoVariant hlsVariant)
-                    foreach (var segment in hlsVariant.HlsSegmentFiles)
+                    foreach (var segment in hlsVariant.MediaFiles)
                         yield return segment;
             }
             foreach (var thumbnail in video.ThumbnailFiles)

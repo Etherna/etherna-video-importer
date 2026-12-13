@@ -78,6 +78,7 @@ namespace Etherna.VideoImporter.Utilities
                 audioOnlyStreamInfo,
                 videoOnlyStreamInfo,
                 subtitleTracks,
+                videoMetadata.YoutubeId,
                 projectDirectory);
 
             // Encode video variants.
@@ -155,44 +156,54 @@ namespace Etherna.VideoImporter.Utilities
             IAudioStreamInfo? audioOnlyStream,
             IVideoStreamInfo videoOnlyStream,
             ClosedCaptionTrackInfo[] closedCaptionTracks,
+            string youtubeId,
             ProjectDirectory projectDirectory)
         {
-            var videoFileName = $"input_{videoOnlyStream.VideoResolution}.{videoOnlyStream.Container}";
+            //named after its YouTube video: a video of a json list keeps its directory when the list changes its source
+            var videoFileName = $"input_{youtubeId}_{videoOnlyStream.VideoResolution}.{videoOnlyStream.Container}";
             var videoFilePath = Path.Combine(projectDirectory.DirPath, videoFileName);
             var videoQualityLabel = videoOnlyStream.VideoQuality.Label;
             IStreamInfo[] streams = audioOnlyStream is null ? [videoOnlyStream] : [audioOnlyStream, videoOnlyStream];
 
-            // Download video.
-            projectDirectory.CreateDirectory();
-            for (int i = 0; i <= CommonConsts.DownloadMaxRetry; i++)
+            // Download video, when a run before didn't download it.
+            //the video is downloaded in a file of its own, named as the video when it is complete
+            if (File.Exists(videoFilePath))
+                ioService.WriteLine($"Video {videoQualityLabel} already downloaded by a run before");
+            else
             {
-                if (i == CommonConsts.DownloadMaxRetry)
-                    throw new InvalidOperationException($"Some errors during download of video");
+                var downloadFilePath = Path.Combine(projectDirectory.DirPath, $"download_{videoFileName}");
+                projectDirectory.CreateDirectory();
+                for (int i = 0; i <= CommonConsts.DownloadMaxRetry; i++)
+                {
+                    if (i == CommonConsts.DownloadMaxRetry)
+                        throw new InvalidOperationException($"Some errors during download of video");
 
-                try
-                {
-                    var downloadStart = timeProvider.GetUtcNow();
-                    await YoutubeClient.Videos.DownloadAsync(
-                        streams,
-                        closedCaptionTracks,
-                        new ConversionRequestBuilder(videoFilePath).SetFFmpegPath(await ffMpegService.GetFFmpegBinaryPathAsync()).Build(),
-                        new Progress<double>(progressStatus =>
-                            PrintProgressLine(
-                                $"Downloading and mux {videoQualityLabel}",
-                                progressStatus,
-                                streams.Sum(stream => stream.Size.MegaBytes),
-                                downloadStart)));
-                    break;
-                }
-                catch (Exception e)
-                {
-                    ioService.WriteException(e);
-                    if (i + 1 < CommonConsts.DownloadMaxRetry)
+                    try
                     {
-                        ioService.WriteProgress("Failed. Retry...");
-                        await Task.Delay(CommonConsts.DownloadTimespanRetry);
+                        var downloadStart = timeProvider.GetUtcNow();
+                        await YoutubeClient.Videos.DownloadAsync(
+                            streams,
+                            closedCaptionTracks,
+                            new ConversionRequestBuilder(downloadFilePath).SetFFmpegPath(await ffMpegService.GetFFmpegBinaryPathAsync()).Build(),
+                            new Progress<double>(progressStatus =>
+                                PrintProgressLine(
+                                    $"Downloading and mux {videoQualityLabel}",
+                                    progressStatus,
+                                    streams.Sum(stream => stream.Size.MegaBytes),
+                                    downloadStart)));
+                        break;
+                    }
+                    catch (Exception e)
+                    {
+                        ioService.WriteException(e);
+                        if (i + 1 < CommonConsts.DownloadMaxRetry)
+                        {
+                            ioService.WriteProgress("Failed. Retry...");
+                            await Task.Delay(CommonConsts.DownloadTimespanRetry);
+                        }
                     }
                 }
+                File.Move(downloadFilePath, videoFilePath);
             }
 
             return await ffMpegService.DecodeVideoEncodingFromUUriAsync(
