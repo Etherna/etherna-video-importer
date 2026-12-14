@@ -62,6 +62,91 @@ namespace Etherna.VideoImporter.Services
         private readonly VideoUploaderServiceOptions options = options.Value;
 
         // Public methods.
+        public async Task CreateContentChunksAsync(
+            SourceVideo video,
+            ProjectDirectory projectDirectory)
+        {
+            ArgumentNullException.ThrowIfNull(projectDirectory);
+            ArgumentNullException.ThrowIfNull(video);
+
+            //every chunk of the directory is uploaded: none stays of another encoding
+            projectDirectory.ChunksDirectory.DeleteIfExists();
+            var chunksStore = new LocalDirectoryChunkStore(
+                projectDirectory.ChunksDirectory.ContentDir.CreateDirectory().FullName);
+
+            //video source files, exclude already uploaded Swarm files
+            if (video.VideoEncoding.MasterFile is { SwarmReference: null })
+            {
+                ioService.WriteLine($"Creating chunks of master playlist in progress...");
+
+                await using var stream = await video.VideoEncoding.MasterFile.ReadToStreamAsync();
+                video.VideoEncoding.MasterFile.SwarmReference = await chunkService.WriteDataChunksAsync(
+                    chunksStore,
+                    stream);
+            }
+            foreach (var variant in video.VideoEncoding.Variants.Where(v => v.EntryFile.SwarmReference is null))
+            {
+                ioService.WriteLine($"Creating chunks of {variant.QualityLabel} video variant in progress...");
+                
+                //common entry file
+                await using var stream = await variant.EntryFile.ReadToStreamAsync();
+                variant.EntryFile.SwarmReference = await chunkService.WriteDataChunksAsync(
+                    chunksStore,
+                    stream);
+                
+                //additional files.
+                switch (variant)
+                {
+                    case HlsVideoVariant hlsVariant:
+                        foreach (var mediaFile in hlsVariant.MediaFiles)
+                        {
+                            await using var mediaStream = await mediaFile.ReadToStreamAsync();
+                            mediaFile.SwarmReference = await chunkService.WriteDataChunksAsync(
+                                chunksStore,
+                                mediaStream);
+                        }
+                        break;
+                    case SingleFileVideoVariant: break;
+                    default: throw new InvalidOperationException();
+                }
+            }
+
+            //audio renditions of an HLS encoding, which its variants share: without them the video is muted
+            if (video.VideoEncoding is HlsVideoEncoding hlsEncoding)
+                foreach (var audioRendition in hlsEncoding.AudioRenditions.Where(r => r.PlaylistFile.SwarmReference is null))
+                {
+                    ioService.WriteLine($"Creating chunks of audio rendition in progress...");
+
+                    foreach (var file in audioRendition.MediaFiles.Prepend(audioRendition.PlaylistFile))
+                    {
+                        await using var stream = await file.ReadToStreamAsync();
+                        file.SwarmReference = await chunkService.WriteDataChunksAsync(
+                            chunksStore,
+                            stream);
+                    }
+                }
+            
+            //thumbnail source files, exclude already uploaded Swarm files 
+            ioService.WriteLine($"Creating chunks of thumbnail in progress...");
+            foreach (var thumbnailFile in video.ThumbnailFiles.Where(f => f.SwarmReference is null))
+            {
+                await using var stream = await thumbnailFile.ReadToStreamAsync();
+                thumbnailFile.SwarmReference = await chunkService.WriteDataChunksAsync(
+                    chunksStore,
+                    stream);
+            }
+            
+            //subtitle source files, exclude already uploaded Swarm files 
+            ioService.WriteLine($"Creating chunks of subtitles in progress...");
+            foreach (var subtitleFile in video.SubtitleFiles.Where(f => f.SwarmReference is null))
+            {
+                await using var stream = await subtitleFile.ReadToStreamAsync();
+                subtitleFile.SwarmReference = await chunkService.WriteDataChunksAsync(
+                    chunksStore,
+                    stream);
+            }
+        }
+
         public async Task FundPinningAsync(SwarmReference videoManifestReference)
         {
             for (int i = 0; i < BeeMaxRetry; i++)
@@ -93,99 +178,30 @@ namespace Etherna.VideoImporter.Services
 
         public async Task UploadVideoAsync(
             SourceVideo video,
+            bool isContentUploaded,
             bool fundPinning,
             bool fundDownload,
             string ownerEthAddress,
             ProjectDirectory projectDirectory,
             PostageBatchId? batchId = null)
         {
+            ArgumentNullException.ThrowIfNull(projectDirectory);
             ArgumentNullException.ThrowIfNull(video);
-            
-            // Create chunks. Do as first thing, also to evaluate required postage batch depth.
-            //every chunk of the directory is uploaded: the ones of an upload a run before didn't complete would be
-            //stamped with a batch that doesn't count them
-            var chunksDirectory = projectDirectory.ChunksDirectory.CreateEmptyDirectory();
-            var chunksStore = new LocalDirectoryChunkStore(chunksDirectory.FullName);
+
+            // Count the chunks of the files, to evaluate required postage batch depth.
+            //from their names, since a run before can have created them
+            List<string> chunkFiles = [];
             var stampIssuer = new PostageStampIssuer(PostageBatch.MaxDepthInstance);
-            
-            //video source files, exclude already uploaded Swarm files
-            if (video.VideoEncoding.MasterFile is { SwarmReference: null })
+            if (!isContentUploaded)
             {
-                ioService.WriteLine($"Creating chunks of master playlist in progress...");
-
-                await using var stream = await video.VideoEncoding.MasterFile.ReadToStreamAsync();
-                video.VideoEncoding.MasterFile.SwarmReference = await chunkService.WriteDataChunksAsync(
-                    chunksStore,
-                    stream,
-                    postageStampIssuer: stampIssuer);
-            }
-            foreach (var variant in video.VideoEncoding.Variants.Where(v => v.EntryFile.SwarmReference is null))
-            {
-                ioService.WriteLine($"Creating chunks of {variant.QualityLabel} video variant in progress...");
-                
-                //common entry file
-                await using var stream = await variant.EntryFile.ReadToStreamAsync();
-                variant.EntryFile.SwarmReference = await chunkService.WriteDataChunksAsync(
-                    chunksStore,
-                    stream,
-                    postageStampIssuer: stampIssuer);
-                
-                //additional files.
-                switch (variant)
+                var contentChunksStore = new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ContentDir.DirPath);
+                foreach (var hash in await contentChunksStore.GetAllHashesAsync())
                 {
-                    case HlsVideoVariant hlsVariant:
-                        foreach (var mediaFile in hlsVariant.MediaFiles)
-                        {
-                            await using var mediaStream = await mediaFile.ReadToStreamAsync();
-                            mediaFile.SwarmReference = await chunkService.WriteDataChunksAsync(
-                                chunksStore,
-                                mediaStream,
-                                postageStampIssuer: stampIssuer);
-                        }
-                        break;
-                    case SingleFileVideoVariant: break;
-                    default: throw new InvalidOperationException();
+                    chunkFiles.Add(GetChunkFilePath(contentChunksStore, hash));
+                    stampIssuer.IncrementBucketCount(hash);
                 }
             }
 
-            //audio renditions of an HLS encoding, which its variants share: without them the video is muted
-            if (video.VideoEncoding is HlsVideoEncoding hlsEncoding)
-                foreach (var audioRendition in hlsEncoding.AudioRenditions.Where(r => r.PlaylistFile.SwarmReference is null))
-                {
-                    ioService.WriteLine($"Creating chunks of audio rendition in progress...");
-
-                    foreach (var file in audioRendition.MediaFiles.Prepend(audioRendition.PlaylistFile))
-                    {
-                        await using var stream = await file.ReadToStreamAsync();
-                        file.SwarmReference = await chunkService.WriteDataChunksAsync(
-                            chunksStore,
-                            stream,
-                            postageStampIssuer: stampIssuer);
-                    }
-                }
-            
-            //thumbnail source files, exclude already uploaded Swarm files 
-            ioService.WriteLine($"Creating chunks of thumbnail in progress...");
-            foreach (var thumbnailFile in video.ThumbnailFiles.Where(f => f.SwarmReference is null))
-            {
-                await using var stream = await thumbnailFile.ReadToStreamAsync();
-                thumbnailFile.SwarmReference = await chunkService.WriteDataChunksAsync(
-                    chunksStore,
-                    stream,
-                    postageStampIssuer: stampIssuer);
-            }
-            
-            //subtitle source files, exclude already uploaded Swarm files 
-            ioService.WriteLine($"Creating chunks of subtitles in progress...");
-            foreach (var subtitleFile in video.SubtitleFiles.Where(f => f.SwarmReference is null))
-            {
-                await using var stream = await subtitleFile.ReadToStreamAsync();
-                subtitleFile.SwarmReference = await chunkService.WriteDataChunksAsync(
-                    chunksStore,
-                    stream,
-                    postageStampIssuer: stampIssuer);
-            }
-            
             //new video manifest (at first without batchId. See: https://etherna.atlassian.net/browse/EVMS-8).
             //personal data
             //the channel and the playlist of a YouTube video are in its source video id, where the published videos
@@ -208,24 +224,26 @@ namespace Etherna.VideoImporter.Services
                 personalData.Serialize(),
                 video.FirstCreatedAt is null ? null : manifestDateTime);
 
+            //the manifest of a run before is not kept: it holds its date, and the metadata the video had
+            var manifestChunksStore = new LocalDirectoryChunkStore(
+                projectDirectory.ChunksDirectory.ManifestDir.CreateEmptyDirectory().FullName);
             var videoManifestReference = await videoManifestService.CreateVideoManifestChunksAsync(
                 videoManifest,
-                chunksDirectory.FullName,
+                manifestChunksStore.DirectoryPath,
                 postageStampIssuer: stampIssuer);
+            chunkFiles.AddRange((await manifestChunksStore.GetAllHashesAsync())
+                .Select(hash => GetChunkFilePath(manifestChunksStore, hash)));
             video.EthernaPermalinkReference = videoManifestReference;
             
             // Create new batch if required.
             batchId ??= await CreatePostageBatchAsync(stampIssuer.Buckets.RequiredPostageBatchDepth);
             
             // Upload chunks. Pin only video manifest hash, if required.
-            var chunkFiles = (await chunksStore.GetAllHashesAsync()).Select(
-                h => Path.Combine(chunksDirectory.FullName, h + LocalDirectoryChunkStore.CacFileExtension)).ToArray();
-            
-            ioService.WriteLine($"Start uploading {chunkFiles.Length} chunks...");
+            ioService.WriteLine($"Start uploading {chunkFiles.Count} chunks...");
             
             int totalUploaded = 0;
             var uploadStartDateTime = timeProvider.GetUtcNow();
-            for (int retry = 0; totalUploaded < chunkFiles.Length; retry++)
+            for (int retry = 0; totalUploaded < chunkFiles.Count; retry++)
             {
                 // Skip with the gateway in dry mode, which would upload nothing.
                 if (gatewayService.IsDryMode)
@@ -235,7 +253,7 @@ namespace Etherna.VideoImporter.Services
                 {
                     var lastUpdateDateTime = timeProvider.GetUtcNow();
                     
-                    while (totalUploaded < chunkFiles.Length)
+                    while (totalUploaded < chunkFiles.Count)
                     {
                         var now = timeProvider.GetUtcNow();
                         if (now - lastUpdateDateTime > TimeSpan.FromSeconds(1))
@@ -243,7 +261,7 @@ namespace Etherna.VideoImporter.Services
                             PrintProgressLine(
                                 "Uploading chunks",
                                 totalUploaded,
-                                chunkFiles.Length,
+                                chunkFiles.Count,
                                 uploadStartDateTime);
                             lastUpdateDateTime = now;
                         }
@@ -373,6 +391,9 @@ namespace Etherna.VideoImporter.Services
             ioService.WriteLine($"Postage batch: {batchId}");
             return batchId;
         }
+
+        private static string GetChunkFilePath(LocalDirectoryChunkStore chunkStore, SwarmHash hash) =>
+            Path.Combine(chunkStore.DirectoryPath, hash + LocalDirectoryChunkStore.CacFileExtension);
 
         private void PrintProgressLine(string message, long uploadedChunks, long totalChunks, DateTimeOffset startDateTime)
         {

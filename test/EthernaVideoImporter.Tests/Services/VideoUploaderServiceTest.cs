@@ -181,7 +181,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService(options);
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             Assert.Single(purchasedBatches);
@@ -200,7 +200,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions());
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             Assert.Single(purchasedBatches);
@@ -221,13 +221,44 @@ namespace Etherna.VideoImporter.Services
             });
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             var (depth, amount) = Assert.Single(purchasedBatches);
             Assert.Equal(PostageBatch.CalculateAmount(BzzValue.FromPlurDecimal(24000), ttl), amount);
             Assert.InRange(depth, PostageBatch.MinDepth, PostageBatch.MaxDepth);
             ioServiceMock.Verify(io => io.ReadKey(), Times.Never);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_BuysABatchWithRoomForTheChunksOfTheFiles()
+        {
+            // Setup.
+            //100 chunks in the same bucket, as their hashes start with the same 16 bits: the batch needs 128 slots a
+            //bucket, while the few chunks of the manifest need far less. In dry mode nothing reads their content
+            var video = await BuildHlsVideoAsync();
+            gatewayServiceMock.SetupGet(g => g.IsDryMode).Returns(true);
+            var videoUploaderService = BuildVideoUploaderService();
+            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            for (var i = 0; i < 100; i++)
+                await File.WriteAllTextAsync(
+                    Path.Combine(
+                        projectDirectory.ChunksDirectory.ContentDir.DirPath,
+                        TestData.BuildReference(i) + LocalDirectoryChunkStore.CacFileExtension),
+                    "",
+                    TestContext.Current.CancellationToken);
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(
+                video,
+                false,
+                false,
+                false,
+                OwnerAddress,
+                projectDirectory);
+
+            // Assert.
+            Assert.Equal(PostageBatch.BucketDepth + 7, Assert.Single(purchasedBatches).Depth);
         }
 
         [Fact]
@@ -240,7 +271,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService(options);
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             Assert.Single(purchasedBatches);
@@ -256,12 +287,12 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
             var manifest = publishedManifest.Manifest;
             Assert.NotNull(manifest);
             Assert.NotNull(manifest.Thumbnail);
@@ -284,12 +315,12 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
             Assert.Equal(TimeSpan.FromSeconds(12), video.VideoEncoding.Duration);
             Assert.Equal(TimeSpan.FromSeconds(12), publishedManifest.Manifest?.Duration);
         }
@@ -303,12 +334,12 @@ namespace Etherna.VideoImporter.Services
             var startDateTime = GetCurrentManifestDateTime();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
             var manifest = publishedManifest.Manifest;
             Assert.NotNull(manifest);
 
@@ -364,8 +395,10 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
+            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
             await videoUploaderService.UploadVideoAsync(
                 video,
+                false,
                 false,
                 false,
                 OwnerAddress,
@@ -395,7 +428,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             //only the chunks of the new manifest are created and uploaded
@@ -419,7 +452,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, true, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, true);
 
             // Assert.
             Assert.Equal(NewIndexId, video.EthernaIndexId);
@@ -438,7 +471,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, fundPinning, fundDownload, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, fundPinning, fundDownload);
 
             // Assert.
             var manifestReference = video.EthernaPermalinkReference!.Value;
@@ -462,13 +495,13 @@ namespace Etherna.VideoImporter.Services
             var startDateTime = GetCurrentManifestDateTime();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             //the new manifest is an update: created when the video was the first time, and updated now
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
             var manifest = publishedManifest.Manifest;
             Assert.NotNull(manifest);
 
@@ -485,7 +518,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             Assert.Equal(NewIndexId, video.EthernaIndexId);
@@ -512,7 +545,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             //the files of the rendition are uploaded with the ones of the variants
@@ -524,7 +557,7 @@ namespace Etherna.VideoImporter.Services
             //its playlist is a source after the variants, without quality: the Dapp plays it as audio only
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
             var manifest = publishedManifest.Manifest;
             Assert.NotNull(manifest);
             Assert.Equal(
@@ -556,7 +589,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             await Assert.ThrowsAsync<ArgumentException>(
-                () => videoUploaderService.UploadVideoAsync(video, true, true, OwnerAddress, projectDirectory));
+                () => UploadAsync(videoUploaderService, video, true, true));
             VerifyNotPublished();
         }
 
@@ -582,7 +615,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             Assert.Equal(2, attempts);
@@ -606,7 +639,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, true, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, true, false);
 
             // Assert.
             gatewayServiceMock.Verify(
@@ -626,7 +659,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             var allFiles = GetAllFiles(video).ToArray();
@@ -649,7 +682,7 @@ namespace Etherna.VideoImporter.Services
             });
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             Assert.Empty(uploadedChunkBatches);
@@ -695,7 +728,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var exception = await Record.ExceptionAsync(
-                () => videoUploaderService.UploadVideoAsync(video, true, true, OwnerAddress, projectDirectory));
+                () => UploadAsync(videoUploaderService, video, true, true));
 
             // Assert.
             //no request of the user can succeed until a new sign in
@@ -714,7 +747,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => videoUploaderService.UploadVideoAsync(video, true, true, OwnerAddress, projectDirectory));
+                () => UploadAsync(videoUploaderService, video, true, true));
             Assert.Equal("Batch purchase denied", exception.Message);
             Assert.Empty(purchasedBatches);
             Assert.Empty(uploadedChunkBatches);
@@ -736,7 +769,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             await Assert.ThrowsAnyAsync<Exception>(
-                () => videoUploaderService.UploadVideoAsync(video, true, true, OwnerAddress, projectDirectory));
+                () => UploadAsync(videoUploaderService, video, true, true));
             gatewayServiceMock.Verify(
                 g => g.ChunksBulkUploadAsync(
                     It.IsAny<SwarmChunk[]>(),
@@ -754,7 +787,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             await Assert.ThrowsAsync<ArgumentNullException>(
-                () => videoUploaderService.UploadVideoAsync(null!, false, false, OwnerAddress, projectDirectory));
+                () => videoUploaderService.UploadVideoAsync(null!, false, false, false, OwnerAddress, projectDirectory));
         }
 
         [Fact]
@@ -766,7 +799,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             Assert.Equal("existing-index-id", video.EthernaIndexId);
@@ -792,7 +825,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             await VerifyAllChunksUploadedAsync();
@@ -803,18 +836,56 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
+        public async Task UploadVideoAsync_UploadsNoChunkOfTheManifestThatAnUploadBeforeLeft()
+        {
+            // Setup.
+            //an upload that fails, then another one of the same chunks with a new title
+            var video = await BuildHlsVideoAsync();
+            var videoUploaderService = BuildVideoUploaderService();
+            await UploadAsync(videoUploaderService, video, false, false);
+            var firstManifestReference = video.EthernaPermalinkReference!.Value;
+            uploadedChunkBatches.Clear();
+            var renamedVideo = new SourceVideo(
+                new TestVideoMetadata(
+                    videoProviderMock.Object,
+                    SourceId,
+                    "New title",
+                    "My description",
+                    TimeSpan.FromSeconds(12)),
+                [],
+                video.ThumbnailFiles.ToArray(),
+                video.VideoEncoding);
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(
+                renamedVideo,
+                false,
+                false,
+                false,
+                OwnerAddress,
+                projectDirectory);
+
+            // Assert.
+            await VerifyAllChunksUploadedAsync();
+            Assert.NotEqual(firstManifestReference, renamedVideo.EthernaPermalinkReference);
+            Assert.DoesNotContain(
+                uploadedChunkBatches.SelectMany(b => b.Chunks),
+                c => c.Hash == firstManifestReference.Hash);
+        }
+
+        [Fact]
         public async Task UploadVideoAsync_UploadsNoChunkThatAnUploadBeforeLeft()
         {
             // Setup.
             var video = await BuildHlsVideoAsync();
             var leftChunkReference = await chunkService.WriteDataChunksAsync(
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.CreateDirectory().FullName),
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ContentDir.CreateDirectory().FullName),
                 "left by a run before"u8.ToArray(),
                 cancellationToken: TestContext.Current.CancellationToken);
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             //the batch is bought for the chunks of the video alone
@@ -834,7 +905,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             Assert.Empty(uploadedChunkBatches);
@@ -852,12 +923,12 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
             Assert.NotNull(publishedManifest.Manifest);
             Assert.Equal(
                 ["sources/mp4/360.mp4", "sources/mp4/720.mp4"],
@@ -899,7 +970,7 @@ namespace Etherna.VideoImporter.Services
                     hlsVideo.SubtitleFiles.ToArray(),
                     hlsVideo.ThumbnailFiles.ToArray(),
                     TestData.BuildMp4VideoEncoding(uFileProvider, tempDirectory.GetPath("mp4"), [(360, 640)]));
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
                 fakeSwarm.ChunkStore);
@@ -921,6 +992,7 @@ namespace Etherna.VideoImporter.Services
             // Action.
             await videoUploaderService.UploadVideoAsync(
                 rebuiltVideo,
+                true,
                 false,
                 false,
                 OwnerAddress,
@@ -974,7 +1046,7 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService(timeProvider: timeProvider);
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             ioServiceMock.Verify(
@@ -999,12 +1071,12 @@ namespace Etherna.VideoImporter.Services
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
-            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+            await UploadAsync(videoUploaderService, video, false, false);
 
             // Assert.
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
             Assert.Equal(
                 "built-from:indexed-source-video-id",
                 publishedManifest.Manifest?.PersonalData?.SourceVideoId);
@@ -1110,10 +1182,31 @@ namespace Etherna.VideoImporter.Services
         private static DateTimeOffset GetCurrentManifestDateTime() =>
             DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
+        /// <summary>
+        /// Upload a video with the chunks of its files
+        /// </summary>
+        private async Task UploadAsync(
+            VideoUploaderService videoUploaderService,
+            SourceVideo video,
+            bool fundPinning,
+            bool fundDownload)
+        {
+            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            await videoUploaderService.UploadVideoAsync(
+                video,
+                false,
+                fundPinning,
+                fundDownload,
+                OwnerAddress,
+                projectDirectory);
+        }
+
         private async Task VerifyAllChunksUploadedAsync()
         {
-            var createdHashes = await new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath)
-                .GetAllHashesAsync();
+            var createdHashes = (await new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ContentDir.DirPath)
+                    .GetAllHashesAsync())
+                .Concat(await new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath)
+                    .GetAllHashesAsync());
             var uploadedHashes = uploadedChunkBatches.SelectMany(b => b.Chunks).Select(c => c.Hash).ToArray();
 
             Assert.NotEmpty(uploadedHashes);

@@ -18,6 +18,12 @@ namespace Etherna.VideoImporter.Models.Domain.Directories
 {
     internal abstract class DirectoryBase(string dirPath)
     {
+        // Consts.
+        /// <summary>
+        /// The name of the receipt that a step of the import leaves in the directory of its files
+        /// </summary>
+        protected const string ReceiptFileName = "receipt.json";
+
         // Constructors.
         protected DirectoryBase(string parentDirPath, string dirName)
             : this(Path.Combine(parentDirPath, dirName))
@@ -35,12 +41,17 @@ namespace Etherna.VideoImporter.Models.Domain.Directories
         /// </summary>
         public DirectoryInfo CreateEmptyDirectory()
         {
-            if (Exists())
-                Delete();
+            DeleteIfExists();
             return CreateDirectory();
         }
 
         public void Delete() => Directory.Delete(DirPath, true);
+
+        public void DeleteIfExists()
+        {
+            if (Exists())
+                Delete();
+        }
         
         public bool Exists() => Directory.Exists(DirPath);
     }

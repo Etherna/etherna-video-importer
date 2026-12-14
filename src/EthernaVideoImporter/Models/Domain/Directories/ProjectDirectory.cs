@@ -24,6 +24,7 @@ namespace Etherna.VideoImporter.Models.Domain.Directories
     internal class ProjectDirectory : DirectoryBase
     {
         // Consts.
+        public const string DownloadReceiptFileName = "download.json";
         public const string LockFileName = ".lock";
 
         // Constructor.
@@ -32,13 +33,34 @@ namespace Etherna.VideoImporter.Models.Domain.Directories
         {
             ChunksDirectory = new(DirPath);
             EncodedDirectory = new(DirPath);
+            SourceDirectory = new(DirPath);
         }
 
         // Properties.
         public ChunksDirectory ChunksDirectory { get; }
+
+        /// <summary>
+        /// The receipt of the download of the video, written when it completes. It is not with the downloaded files,
+        /// which are deleted before the import ends
+        /// </summary>
+        public string DownloadReceiptPath => Path.Combine(DirPath, DownloadReceiptFileName);
         public EncodedDirectory EncodedDirectory { get; }
+        public SourceDirectory SourceDirectory { get; }
 
         // Methods.
+        /// <summary>
+        /// Delete all the work that the directory holds, and leave the lock to the run that has it
+        /// </summary>
+        public void DeleteWork()
+        {
+            //the receipt first: it tells of the other files
+            if (File.Exists(DownloadReceiptPath))
+                File.Delete(DownloadReceiptPath);
+            SourceDirectory.DeleteIfExists();
+            EncodedDirectory.DeleteIfExists();
+            ChunksDirectory.DeleteIfExists();
+        }
+
         /// <summary>
         /// Whether the directory holds some work, beside its lock
         /// </summary>

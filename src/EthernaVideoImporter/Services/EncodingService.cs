@@ -47,10 +47,11 @@ namespace Etherna.VideoImporter.Services
             ioService.WriteLine($"Encoding subtitles [{string.Join(", ", subtitleTracks.Select(t => t.Language.Name))}]...");
 
             //the subtitles a run before encoded are encoded again
+            encodedDirectory.SubtitlesDir.CreateEmptyDirectory();
             var encodedSubFiles = await ffMpegService.EncodeSubtitlesFromSourceVariantAsync(
                 sourceVariant,
                 subtitleTracks,
-                encodedDirectory.SubtitlesDir.CreateEmptyDirectory().FullName);
+                encodedDirectory.SubtitlesDir);
             
             ioService.WriteLine($"Encoded subtitles");
 
@@ -64,10 +65,11 @@ namespace Etherna.VideoImporter.Services
             ArgumentNullException.ThrowIfNull(sourceThumbnailUri);
 
             //the thumbnails a run before encoded are encoded again
+            encodedDirectory.ThumbnailDir.CreateEmptyDirectory();
             return ffMpegService.EncodeThumbnailsAsync(
                 sourceThumbnailUri,
                 ThumbnailHeightResolutions,
-                encodedDirectory.ThumbnailDir.CreateEmptyDirectory().FullName);
+                encodedDirectory.ThumbnailDir);
         }
 
         public Task<VideoEncodingBase> EncodeVideoAsync(
@@ -88,7 +90,7 @@ namespace Etherna.VideoImporter.Services
                 VideoHeightResolutions.OrderDescending()
                                       .ToArray(),
                 outputEncoding,
-                encodedDirectory.VideoDir.CreateDirectory().FullName);
+                encodedDirectory.VideoDir);
 
             foreach (var variant in encodedVideo.Variants)
                 ioService.WriteLine($"Encoded video variant {variant.Width}x{variant.Height}, size: {variant.TotalByteSize} byte");
@@ -98,5 +100,7 @@ namespace Etherna.VideoImporter.Services
 
             return encodedVideo;
         }
+
+        public string[] GetVideoEncodingSettings() => ffMpegService.GetHlsEncodingSettings(VideoHeightResolutions);
     }
 }

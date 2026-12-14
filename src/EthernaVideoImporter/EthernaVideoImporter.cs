@@ -49,6 +49,7 @@ namespace Etherna.VideoImporter
         ImportOutcome importOutcome,
         IIoService ioService,
         IOptions<EthernaVideoImporterOptions> options,
+        IReceiptService receiptService,
         IResultReporterService resultReporterService,
         TimeProvider timeProvider,
         IVideoManifestService videoManifestService,
@@ -261,10 +262,31 @@ namespace Etherna.VideoImporter
                     //else, full upload the new video on etherna
                     if(importResult is null)
                     {
-                        // Get and encode video from source.
-                        var video = await videoProvider.BuildVideoFromMetadataAsync(
+                        // Get and encode video from source, and create the chunks of its files.
+                        //the steps that a run before completed are not made again, but for a better quality of the video
+                        if (await videoProvider.IsBetterQualityAvailableAsync(sourceMetadata, projectDirectory))
+                            projectDirectory.DeleteWork();
+                        var sourceState = videoProvider.TryGetSourceState(sourceMetadata);
+                        var video = await receiptService.TryGetVideoInChunksAsync(
                             sourceMetadata,
+                            sourceState,
                             projectDirectory);
+                        if (video is null)
+                        {
+                            video = await receiptService.TryGetEncodedVideoAsync(
+                                sourceMetadata,
+                                sourceState,
+                                projectDirectory);
+                            if (video is null)
+                            {
+                                await videoProvider.DownloadVideoAsync(sourceMetadata, projectDirectory);
+                                video = await videoProvider.EncodeVideoAsync(sourceMetadata, projectDirectory);
+                                await receiptService.CompleteEncodingAsync(video, sourceState, projectDirectory);
+                            }
+
+                            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+                            await receiptService.CompleteContentChunksAsync(video, sourceState, projectDirectory);
+                        }
                         video.EthernaIndexId = alreadyIndexedVideo?.Id;
                         video.FirstCreatedAt = lastValidManifest?.Manifest?.CreatedAt;
                         video.IndexedSourceVideoId = alreadyIndexedVideo?.PersonalData?.SourceVideoId;
@@ -272,6 +294,7 @@ namespace Etherna.VideoImporter
                         // Upload video and all related data.
                         await videoUploaderService.UploadVideoAsync(
                             video,
+                            isContentUploaded: false,
                             fundPinning,
                             fundDownload,
                             userEthAddress,
@@ -555,6 +578,7 @@ namespace Etherna.VideoImporter
             // Upload new manifest.
             await videoUploaderService.UploadVideoAsync(
                 video,
+                isContentUploaded: true,
                 fundPinning,
                 fundDownload,
                 userEthAddress,

@@ -153,9 +153,12 @@ Run 'evi json -h' or 'evi json --help' to print help.
 `evi` works on each video in a directory of its own, in `etherna-video` in the cache directory of the user
 (`$XDG_CACHE_HOME`, or `~/.cache`, on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows), or in the
 directory given with `--working-dir`. The directory of a video is deleted when the video is imported. When the
-import of a video fails, or the run stops, its directory is kept, and the next run reuses what it holds: the video
-downloaded from YouTube, and the encoding of the video, when the video and the encoding options are the same. A
-run deletes, when it starts, the directories of the videos that no run worked on for 7 days.
+import of a video fails, or the run stops, its directory is kept, and the next run goes on from the last step that was
+completed (the download from YouTube, the encoding, the chunks to upload), when the video and the encoding options are
+the same. The files of a step are deleted when the next ones don't need them, so a video whose encoding options change
+can have to be downloaded again. A YouTube video starts from the beginning when YouTube gives it in a better quality
+than the one downloaded, and a video read from an url always does. A run deletes, when it starts, the directories of the
+videos that no run worked on for 7 days.
 
 Two runs can share the working directory, but not a video: a run fails a video that another run is importing.
 
