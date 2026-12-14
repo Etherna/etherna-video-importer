@@ -4,13 +4,15 @@
 Tool to import videos on Etherna from different sources.
 
 ## Instructions
-Download the package of your system from the [release page](https://github.com/Etherna/etherna-video-importer/releases), and extract it: it holds the `evi` executable alone, a native executable which runs with nothing else installed but FFmpeg and FFprobe 9 or newer.
+Download the package of your system from the [release page](https://github.com/Etherna/etherna-video-importer/releases), and extract it: it holds the `evi` executable alone, a native executable which runs with nothing else installed but FFmpeg and FFprobe 9 or newer, with the SVT-AV1 and x264 encoders.
 
 The videos of the Devcon Archive, imported before by `evid`, are imported by `devcon-import.sh` in this repository,
 a script over `evi json`.
 
 ### Setup FFmpeg and FFprobe
-To run the importer you need to download [FFmpeg and FFprobe](https://ffmpeg.org/download.html) 9 or newer locally, and copy them into a folder named `FFmpeg` beside the executable, install them globally, or specify their folder with `--ffmpeg-path`.
+To run the importer you need to download [FFmpeg and FFprobe](https://ffmpeg.org/download.html) 9 or newer locally, built with the SVT-AV1 (`libsvtav1`) and x264 (`libx264`) encoders, and copy them into a folder named `FFmpeg` beside the executable, install them globally, or specify their folder with `--ffmpeg-path`.
+
+A video is encoded in HLS: AV1 variants at each height from 360p up to its own, an H.264 variant at the highest of those heights up to 480p for the players that can't decode AV1, and its audio once, in AAC, as a stream that the variants share and that plays alone.
 
 ### How to use
 The options go anywhere after `evi`: before or after the command, and among or after the sources too:
@@ -52,7 +54,7 @@ Options:
   -u, --unpin                                       Try to unpin contents removed from index
       --bitrate-reduction ffmpegbitratereduction    Reduce bitrate from HLS standard. Default: Normal
                                                     ffmpegbitratereduction: none, low, normal, high, extreme, insane
-      --ffmpeg-preset ffmpegh264preset              Preset option with ffmpeg (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: Medium
+      --ffmpeg-preset ffmpegh264preset              Preset of the H.264 fallback stream (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: Medium
                                                     ffmpegh264preset: ultrafast, superfast, veryfast, faster, fast, medium, slow, slower, veryslow, placebo
       --bee-node                                    Use bee node as gateway
       --gateway-url string                          Connect gateway with custom URL
@@ -135,7 +137,7 @@ Options of evi:
   -u, --unpin                                       Try to unpin contents removed from index
       --bitrate-reduction ffmpegbitratereduction    Reduce bitrate from HLS standard. Default: Normal
                                                     ffmpegbitratereduction: none, low, normal, high, extreme, insane
-      --ffmpeg-preset ffmpegh264preset              Preset option with ffmpeg (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: Medium
+      --ffmpeg-preset ffmpegh264preset              Preset of the H.264 fallback stream (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: Medium
                                                     ffmpegh264preset: ultrafast, superfast, veryfast, faster, fast, medium, slow, slower, veryslow, placebo
       --bee-node                                    Use bee node as gateway
       --gateway-url string                          Connect gateway with custom URL

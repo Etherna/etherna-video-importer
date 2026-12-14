@@ -53,7 +53,6 @@ namespace Etherna.VideoImporter
 
             // Assert.
             Assert.False(GetOptions<CleanerVideoServiceOptions>(serviceProvider).IsDryRun);
-            Assert.False(GetOptions<EncoderServiceOptions>(serviceProvider).IncludeAudioTrack);
 
             var videoImporterOptions = GetOptions<EthernaVideoImporterOptions>(serviceProvider);
             Assert.Null(videoImporterOptions.ApiKey);

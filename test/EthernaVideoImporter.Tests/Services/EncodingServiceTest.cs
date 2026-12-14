@@ -16,7 +16,6 @@ using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Models.Domain.Directories;
-using Etherna.VideoImporter.Options;
 using Moq;
 using System;
 using System.Linq;
@@ -42,8 +41,7 @@ namespace Etherna.VideoImporter.Services
             encodedDirectory = new EncodedDirectory(tempDirectory.DirPath);
             encodingService = new EncodingService(
                 ffMpegServiceMock.Object,
-                ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new EncoderServiceOptions()));
+                ioServiceMock.Object);
         }
 
         public void Dispose() => tempDirectory.Dispose();

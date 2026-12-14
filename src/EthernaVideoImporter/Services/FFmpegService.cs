@@ -44,9 +44,30 @@ namespace Etherna.VideoImporter.Services
     {
         // Consts.
         /// <summary>
+        /// The bitrate of an AV1 variant, as a fraction of the H.264 one of the same resolution: AV1 reaches the same
+        /// quality with less
+        /// </summary>
+        public const double Av1BitrateFactor = 0.6;
+
+        /// <summary>
+        /// The highest frame rate that SVT-AV1 takes
+        /// </summary>
+        private const int Av1MaxFrameRate = 240;
+
+        /// <summary>
+        /// The preset of SVT-AV1, from 0 (the slowest, the most efficient) to 13
+        /// </summary>
+        public const int Av1Preset = 6;
+
+        /// <summary>
         /// The long side, in pixels, of the copy of an image that its blurhash is computed on
         /// </summary>
         private const int BlurhashImageSide = 32;
+
+        /// <summary>
+        /// The frame rate of the still video that the cover picture of an audio file is encoded to
+        /// </summary>
+        private const int CoverPictureFrameRate = 1;
         [GeneratedRegex(@"\s*Duration: (?<h>\d+):(?<m>\d{2}):(?<s>\d{2})\.(?<c>\d{2})")]
         private static partial Regex DurationRegex();
 
@@ -54,8 +75,39 @@ namespace Etherna.VideoImporter.Services
         /// The file of a video encoding written in its output directory when it completes
         /// </summary>
         public const string EncodingCompletionFileName = "encoding-completion.json";
+
+        /// <summary>
+        /// The name of the audio rendition of an HLS encoding, the directory of its playlist: the Dapp recognizes
+        /// a source as audio only by its path, audio/playlist.m3u8
+        /// </summary>
+        public const string HlsAudioRenditionName = "audio";
         private readonly Dictionary<int, int> HlsBitrateByArea;
+
+        /// <summary>
+        /// The highest height of the H.264 fallback stream of an HLS encoding: the fallback has the highest of the
+        /// output heights up to it, else the lowest one
+        /// </summary>
+        public const int HlsFallbackMaxHeight = 480;
+
+        /// <summary>
+        /// The prefix of the name of the H.264 fallback stream of an HLS encoding, before its height: the Dapp reads
+        /// the height of a stream at the end of the name of its directory
+        /// </summary>
+        public const string HlsFallbackStreamNamePrefix = "avc1-";
+
+        /// <summary>
+        /// The interval of the key frames of every HLS stream, in seconds: it divides the duration of a segment, so
+        /// that every segment starts with one. Not the 2 seconds that the HLS authoring specification of Apple
+        /// recommends: at the bitrates of the ladder a shorter interval loses quality at the same bitrate, measured
+        /// with VMAF on four sources from 1 to 3 points on the highest variants, up to 15 on the lowest ones
+        /// </summary>
+        public const int HlsKeyframeIntervalSeconds = 6;
         private const string HlsMasterPlaylistName = "master.m3u8";
+
+        /// <summary>
+        /// The target duration of an HLS segment, in seconds
+        /// </summary>
+        public const int HlsSegmentDurationSeconds = 6;
         private const string HlsStreamPlaylistName = "playlist.m3u8";
         [GeneratedRegex(@"^libavformat\s+(?<major>\d+)\.", RegexOptions.Multiline)]
         private static partial Regex LibavformatVersionRegex();
@@ -339,23 +391,43 @@ namespace Etherna.VideoImporter.Services
                 case VideoType.Dash: throw new NotImplementedException();
                 case VideoType.Hls:
                 {
-                    // Find if the input has an audio stream to encode.
+                    // Find the streams of the input: whether it has an audio stream to encode, and the frame rate of
+                    // its video, which the length of a GOP is counted in.
                     //a probe that fails is not an input without audio
-                    var audioProbeCommand = Command.Run(
+                    var probeResult = await Command.Run(
                         await GetFFprobeBinaryPathAsync(),
                         "-v", "error",
-                        "-select_streams", "a:0",
-                        "-show_entries", "stream=index",
-                        "-of", "csv=p=0",
-                        inputVideoVariant.EntryFile.UUri.ToAbsoluteUri().OriginalUri);
-                    var audioProbeResult = await audioProbeCommand.Task;
-                    if (!audioProbeResult.Success)
+                        "-show_entries", "stream=codec_type,avg_frame_rate:stream_disposition=attached_pic:format=duration",
+                        "-of", "json",
+                        inputVideoVariant.EntryFile.UUri.ToAbsoluteUri().OriginalUri).Task;
+                    if (!probeResult.Success)
                         throw new InvalidOperationException(
-                            $"ffprobe command failed with exit code {audioProbeResult.ExitCode}: {audioProbeResult.StandardError}");
+                            $"ffprobe command failed with exit code {probeResult.ExitCode}: {probeResult.StandardError}");
+
+                    var probe = JsonSerializer.Deserialize(
+                        probeResult.StandardOutput.Trim(),
+                        FFProbeJsonSerializerContext.Default.FFProbeResultDto);
+                    var inputStreams = probe?.Streams ??
+                                       throw new InvalidDataException("FFProbe result have an invalid json");
+                    var inputVideoStream = inputStreams.FirstOrDefault(s => s.CodecType == "video") ??
+                                           throw new InvalidOperationException("The input has no video stream");
+
+                    //the cover picture of an audio file is a video stream of one frame, with no frame rate: it is
+                    //encoded as a still video, as long as the audio. The average frame rate of any other video, since
+                    //the base one of a source with a variable frame rate can be far higher than the rate of its frames
+                    decimal? coverPictureDuration = inputVideoStream.Disposition?.AttachedPic == 1 ?
+                        probe.Format?.Duration ?? throw new InvalidDataException("FFProbe result has no duration") :
+                        null;
+                    var inputFrameRate = coverPictureDuration is null ?
+                        TryParseFrameRate(inputVideoStream.AvgFrameRate) ??
+                            throw new InvalidOperationException("Can't read the frame rate of the input") :
+                        CoverPictureFrameRate;
 
                     args = BuildHlsFFmpegCommandArgs(
                         inputVideoVariant,
-                        !string.IsNullOrWhiteSpace(audioProbeResult.StandardOutput),
+                        inputStreams.Any(s => s.CodecType == "audio"),
+                        inputFrameRate,
+                        coverPictureDuration,
                         outputHeights,
                         outputDirectory,
                         out masterPlaylistPath,
@@ -501,24 +573,17 @@ namespace Etherna.VideoImporter.Services
                     throw new NotImplementedException();
                 case VideoType.Hls:
                 {
-                    List<HlsVideoVariant> variants = [];
-                    foreach (var varRef in outputVariantRefs)
-                    {
-                        var streamPlaylistFile = await uFileProvider.BuildLocalFileAsync(varRef.filePath);
-                        variants.Add(await hlsService.ParseVideoVariantFromHlsStreamPlaylistFileAsync(
-                            streamPlaylistFile,
-                            null,
-                            varRef.height,
-                            varRef.width,
-                            chunkStore));
-                    }
-                    return new HlsVideoEncoding(
+                    //from the master playlist, which lists the streams with the audio rendition they share
+                    var masterFile = await uFileProvider.BuildLocalFileAsync(
+                        masterPlaylistPath ?? throw new InvalidOperationException("Master playlist path can't be null here"));
+                    var masterPlaylist = await hlsService.TryParseHlsMasterPlaylistFromFileAsync(masterFile) ??
+                                         throw new InvalidDataException($"{masterPlaylistPath} is not a master playlist");
+                    return await hlsService.ParseVideoEncodingFromHlsMasterPlaylistFileAsync(
                         duration,
-                        outputDirectory,
-                        await uFileProvider.BuildLocalFileAsync(
-                            masterPlaylistPath ?? throw new InvalidOperationException("Master playlist path can't be null here")),
-                        variants.ToArray(),
-                        []);
+                        masterFile,
+                        null,
+                        masterPlaylist,
+                        chunkStore);
                 }
                 case VideoType.Mp4:
                 {
@@ -566,6 +631,9 @@ namespace Etherna.VideoImporter.Services
             return outputThumbnailFilePath;
         }
 
+        public string GetAv1BitrateArg(int height, int width) =>
+            (int)Math.Round(GetH264Bitrate(height, width) * Av1BitrateFactor) + "k";
+
         public async Task<string> GetFFmpegBinaryPathAsync() =>
             ffMpegBinaryPath ??= await VerifyBinaryVersionAsync(
                 await TryFindBinaryPathAsync(
@@ -584,27 +652,8 @@ namespace Etherna.VideoImporter.Services
                     "-version") ??
                 throw new InvalidOperationException($"{CommonConsts.FFprobeBinaryName} not found"));
 
-        public string GetH264BitrateArg(int height, int width)
-        {
-            var area = height * width;
-            var maxKey = HlsBitrateByArea.Keys.Max();
-
-            int bitrate;
-            if (HlsBitrateByArea.TryGetValue(area, out int value)) //exact match, take it
-                bitrate = value;
-            else if (maxKey < area) //bigger than any in table, extend bitrate proportionally with last value
-                bitrate = (int)((long)area * HlsBitrateByArea[maxKey] / maxKey);
-            else //create linear interpolation between prev and next value
-            {
-                var floorKey = HlsBitrateByArea.Keys.OrderDescending().First(k => k < area);
-                var ceilingKey = HlsBitrateByArea.Keys.Order().First(k => k > area);
-
-                bitrate = (int)(((long)HlsBitrateByArea[ceilingKey] - HlsBitrateByArea[floorKey]) * (area - floorKey) /
-                    (ceilingKey - floorKey) + HlsBitrateByArea[floorKey]);
-            }
-
-            return bitrate / (int)options.BitrateReduction + "k";
-        }
+        public string GetH264BitrateArg(int height, int width) =>
+            GetH264Bitrate(height, width) + "k";
 
         public async Task<FFProbeResultDto> GetVideoInfoAsync(string videoFileAbsoluteUri)
         {
@@ -651,6 +700,8 @@ namespace Etherna.VideoImporter.Services
         private List<string> BuildHlsFFmpegCommandArgs(
             VideoVariantBase inputVariant,
             bool encodeAudio,
+            double inputFrameRate,
+            decimal? coverPictureDuration,
             int[] outputHeights,
             string outputDirectory,
             out string masterPlaylistPath,
@@ -673,43 +724,100 @@ namespace Etherna.VideoImporter.Services
                     return (height, width: scaledWidth);
                 }).ToArray();
             
+            // Define streams.
+            //the AV1 variants, and the H.264 fallback for the players that can't decode AV1, at the highest
+            //resolution up to its maximum height: the players choose among them by the CODECS of the master playlist
+            var fallbackResolution = outputResolutions.Any(res => res.height <= HlsFallbackMaxHeight) ?
+                outputResolutions.Where(res => res.height <= HlsFallbackMaxHeight).MaxBy(res => res.height) :
+                outputResolutions.MinBy(res => res.height);
+            (string name, int height, int width, bool isFallback)[] outputStreams =
+            [
+                .. outputResolutions.Select(res => ($"{res.height}p", res.height, res.width, false)),
+                ($"{HlsFallbackStreamNamePrefix}{fallbackResolution.height}p", fallbackResolution.height, fallbackResolution.width, true)
+            ];
+
             // Report references.
             masterPlaylistPath = Path.Combine(outputDirectory, HlsMasterPlaylistName);
             outputVariantRefs = outputResolutions.Select(res => (
                 Path.Combine(outputDirectory, $"{res.height}p", HlsStreamPlaylistName),
                 res.height,
                 res.width)).ToArray();
-            
+
             // Build FFmpeg args.
             List<string> args = [];
 
             args.Add("-i"); args.Add(inputVariant.EntryFile.UUri.ToAbsoluteUri().OriginalUri);      //input
-            foreach (var _ in outputResolutions)                                                    //map input to streams
+
+            //a key frame at the same times in every stream, the start of each segment among them, so that a
+            //player switches between the streams at the boundary of a segment
+            args.Add("-force_key_frames"); args.Add($"expr:gte(t,n_forced*{HlsKeyframeIntervalSeconds})");
+
+            //no frame rate over the one SVT-AV1 takes, which refuses a source over it
+            args.Add("-fpsmax:v"); args.Add(Av1MaxFrameRate.ToString(CultureInfo.InvariantCulture));
+
+            if (encodeAudio)                                                                        //map input to streams
+            {
+                args.Add("-map"); args.Add("0:a:0");
+            }
+            foreach (var _ in outputStreams)
             {
                 args.Add("-map"); args.Add("0:v:0");
-                if (encodeAudio)
-                {
-                    args.Add("-map"); args.Add("0:a:0");
-                }
             }
-            for (int i = 0; i < outputResolutions.Length; i++)                                      //build output streams
+
+            //the audio is encoded once, in a rendition that every stream refers to, and that plays alone
+            List<string> streamMap = encodeAudio ? [$"a:0,agroup:audio,default:yes,name:{HlsAudioRenditionName}"] : [];
+
+            //no other key frame from the GOP length of the encoders. At least 2 frames: on a GOP of one FFmpeg asks
+            //SVT-AV1 to take forced key frames in its own mode, which it refuses with a target bitrate
+            var gopLength = Math.Max(2, (int)Math.Round(inputFrameRate * HlsKeyframeIntervalSeconds));
+            for (int i = 0; i < outputStreams.Length; i++)                                          //build output streams
             {
-                args.Add($"-s:v:{i}"); args.Add($"{outputResolutions[i].width}x{outputResolutions[i].height}");
-                args.Add($"-b:v:{i}"); args.Add(GetH264BitrateArg(outputResolutions[i].height, outputResolutions[i].width));
-            }   
-            args.Add("-preset"); args.Add(options.Preset.ToString().ToLowerInvariant());            //preset
-            args.Add("-c:a"); args.Add("aac");                                                      //audio codec
-            args.Add("-c:v"); args.Add("libx264");                                                  //video codec
+                var stream = outputStreams[i];
+                streamMap.Add(encodeAudio ? $"v:{i},agroup:audio,name:{stream.name}" : $"v:{i},name:{stream.name}");
+                if (coverPictureDuration is not null)
+                {
+                    //the picture, and its copies after it up to the end of the audio: a playlist of the frame alone
+                    //would last that frame, and FFmpeg would leave its stream out of the master playlist
+                    var copiesDuration = Math.Max(0, Math.Ceiling(coverPictureDuration.Value) - 1);
+                    args.Add($"-filter:v:{i}");
+                    args.Add(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"fps={CoverPictureFrameRate},tpad=stop_mode=clone:stop_duration={copiesDuration}"));
+                }
+                args.Add($"-s:v:{i}"); args.Add($"{stream.width}x{stream.height}");
+                if (stream.isFallback)
+                {
+                    args.Add($"-c:v:{i}"); args.Add("libx264");
+                    args.Add($"-preset:v:{i}"); args.Add(options.Preset.ToString().ToLowerInvariant());
+                    args.Add($"-b:v:{i}"); args.Add(GetH264BitrateArg(stream.height, stream.width));
+                }
+                else
+                {
+                    args.Add($"-c:v:{i}"); args.Add("libsvtav1");
+                    args.Add($"-preset:v:{i}"); args.Add(Av1Preset.ToString(CultureInfo.InvariantCulture));
+                    args.Add($"-b:v:{i}"); args.Add(GetAv1BitrateArg(stream.height, stream.width));
+                }
+                args.Add($"-g:v:{i}"); args.Add(gopLength.ToString(CultureInfo.InvariantCulture));
+            }
+            if (encodeAudio)
+            {
+                args.Add("-c:a"); args.Add("aac");                                                  //audio codec
+            }
             args.Add("-f"); args.Add("hls");                                                        //hls format
-            args.Add("-hls_time"); args.Add("6");                                                   //segment duration
+            args.Add("-hls_time"); args.Add(HlsSegmentDurationSeconds.ToString(CultureInfo.InvariantCulture)); //segment duration
             args.Add("-hls_list_size"); args.Add("0");                                              //keep all segments
             args.Add("-hls_playlist_type"); args.Add("vod");                                        //video on demand
-            args.Add("-hls_segment_filename"); args.Add(Path.Combine(outputDirectory, "%v/%d.ts")); //segments filename
-            args.Add("-var_stream_map");                                                            //map output streams
-            args.Add(string.Join(' ', outputResolutions.Select(
-                (res, i) => encodeAudio ?
-                    $"v:{i},a:{i},name:{res.height}p" :
-                    $"v:{i},name:{res.height}p")));
+
+            //fragmented MP4, since MPEG-TS carries no AV1. FFmpeg numbers the initialization section of each stream
+            //(init_<n>.mp4), in the directory of its playlist
+            args.Add("-hls_segment_type"); args.Add("fmp4");
+            args.Add("-hls_fmp4_init_filename"); args.Add("init.mp4");
+
+            //every segment starts with a key frame: the playlists of the video streams declare that it decodes alone
+            args.Add("-hls_flags"); args.Add("independent_segments");
+            args.Add("-hls_segment_filename"); args.Add(Path.Combine(outputDirectory, "%v/%d.m4s")); //segments filename
+
+            args.Add("-var_stream_map"); args.Add(string.Join(' ', streamMap));                     //map output streams
             args.Add("-master_pl_name"); args.Add(HlsMasterPlaylistName);                           //master playlist name
 
             //FFmpeg lists each stream playlist in the master one with the separator this pattern has after
@@ -781,6 +889,34 @@ namespace Etherna.VideoImporter.Services
         }
 
         /// <summary>
+        /// The bitrate of an H.264 stream in kbps, from the HLS authoring table of Apple, reduced by the options
+        /// </summary>
+        /// <param name="height">The height of the stream</param>
+        /// <param name="width">The width of the stream</param>
+        /// <returns>The bitrate in kbps</returns>
+        private int GetH264Bitrate(int height, int width)
+        {
+            var area = height * width;
+            var maxKey = HlsBitrateByArea.Keys.Max();
+
+            int bitrate;
+            if (HlsBitrateByArea.TryGetValue(area, out int value)) //exact match, take it
+                bitrate = value;
+            else if (maxKey < area) //bigger than any in table, extend bitrate proportionally with last value
+                bitrate = (int)((long)area * HlsBitrateByArea[maxKey] / maxKey);
+            else //create linear interpolation between prev and next value
+            {
+                var floorKey = HlsBitrateByArea.Keys.OrderDescending().First(k => k < area);
+                var ceilingKey = HlsBitrateByArea.Keys.Order().First(k => k > area);
+
+                bitrate = (int)(((long)HlsBitrateByArea[ceilingKey] - HlsBitrateByArea[floorKey]) * (area - floorKey) /
+                    (ceilingKey - floorKey) + HlsBitrateByArea[floorKey]);
+            }
+
+            return bitrate / (int)options.BitrateReduction;
+        }
+
+        /// <summary>
         /// Check for existing binary file from custom folder, fallback folder or global path
         /// </summary>
         /// <param name="customFolderPath">Optional custom folder path</param>
@@ -819,6 +955,22 @@ namespace Etherna.VideoImporter.Services
 
             // Not found.
             return null;
+        }
+
+        /// <summary>
+        /// Read a frame rate as FFprobe writes it, a fraction
+        /// </summary>
+        /// <param name="frameRate">The fraction</param>
+        /// <returns>The frame rate, null when it is not a positive number, as the 0/0 of a stream without one</returns>
+        private static double? TryParseFrameRate(string? frameRate)
+        {
+            if (frameRate?.Split('/') is not [var numeratorText, var denominatorText] ||
+                !int.TryParse(numeratorText, NumberStyles.None, CultureInfo.InvariantCulture, out var numerator) ||
+                !int.TryParse(denominatorText, NumberStyles.None, CultureInfo.InvariantCulture, out var denominator) ||
+                numerator == 0 ||
+                denominator == 0)
+                return null;
+            return (double)numerator / denominator;
         }
 
         /// <summary>

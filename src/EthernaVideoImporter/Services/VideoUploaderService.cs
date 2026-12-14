@@ -134,12 +134,12 @@ namespace Etherna.VideoImporter.Services
                 switch (variant)
                 {
                     case HlsVideoVariant hlsVariant:
-                        foreach (var segment in hlsVariant.MediaFiles)
+                        foreach (var mediaFile in hlsVariant.MediaFiles)
                         {
-                            await using var segStream = await segment.ReadToStreamAsync();
-                            segment.SwarmReference = await chunkService.WriteDataChunksAsync(
+                            await using var mediaStream = await mediaFile.ReadToStreamAsync();
+                            mediaFile.SwarmReference = await chunkService.WriteDataChunksAsync(
                                 chunksStore,
-                                segStream,
+                                mediaStream,
                                 postageStampIssuer: stampIssuer);
                         }
                         break;
@@ -147,6 +147,22 @@ namespace Etherna.VideoImporter.Services
                     default: throw new InvalidOperationException();
                 }
             }
+
+            //audio renditions of an HLS encoding, which its variants share: without them the video is muted
+            if (video.VideoEncoding is HlsVideoEncoding hlsEncoding)
+                foreach (var audioRendition in hlsEncoding.AudioRenditions.Where(r => r.PlaylistFile.SwarmReference is null))
+                {
+                    ioService.WriteLine($"Creating chunks of audio rendition in progress...");
+
+                    foreach (var file in audioRendition.MediaFiles.Prepend(audioRendition.PlaylistFile))
+                    {
+                        await using var stream = await file.ReadToStreamAsync();
+                        file.SwarmReference = await chunkService.WriteDataChunksAsync(
+                            chunksStore,
+                            stream,
+                            postageStampIssuer: stampIssuer);
+                    }
+                }
             
             //thumbnail source files, exclude already uploaded Swarm files 
             ioService.WriteLine($"Creating chunks of thumbnail in progress...");
