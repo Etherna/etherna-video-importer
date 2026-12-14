@@ -13,6 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using System.IO;
+using System.Linq;
 using Xunit;
 
 namespace Etherna.VideoImporter.Models.Domain.Directories
@@ -35,9 +36,40 @@ namespace Etherna.VideoImporter.Models.Domain.Directories
                 Path.Combine(projectDirectory.DirPath, "chunks"),
                 projectDirectory.ChunksDirectory.DirPath);
             Assert.Equal(
+                Path.Combine(projectDirectory.DirPath, "chunks", "content"),
+                projectDirectory.ChunksDirectory.ContentDir.DirPath);
+            Assert.Equal(
+                Path.Combine(projectDirectory.DirPath, "chunks", "manifest"),
+                projectDirectory.ChunksDirectory.ManifestDir.DirPath);
+            Assert.Equal(
                 Path.Combine(projectDirectory.DirPath, "encoded"),
                 projectDirectory.EncodedDirectory.DirPath);
+            Assert.Equal(
+                Path.Combine(projectDirectory.DirPath, "source"),
+                projectDirectory.SourceDirectory.DirPath);
             Assert.False(projectDirectory.Exists());
+        }
+
+        [Fact]
+        public void DeleteWork_LeavesOnlyTheLock()
+        {
+            // Setup.
+            using var tempDirectory = new TempDirectory();
+            var projectDirectory = new ProjectDirectory(tempDirectory.DirPath, "video");
+            using var directoryLock = projectDirectory.Lock();
+            projectDirectory.DeleteWork(); //with nothing to delete
+            projectDirectory.SourceDirectory.CreateDirectory();
+            projectDirectory.EncodedDirectory.VideoDir.CreateDirectory();
+            projectDirectory.ChunksDirectory.ContentDir.CreateDirectory();
+            File.WriteAllText(projectDirectory.DownloadReceiptPath, "receipt");
+
+            // Action.
+            projectDirectory.DeleteWork();
+
+            // Assert.
+            Assert.Equal(
+                [ProjectDirectory.LockFileName],
+                Directory.EnumerateFileSystemEntries(projectDirectory.DirPath).Select(path => Path.GetFileName(path)));
         }
 
         [Fact]

@@ -12,11 +12,37 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using System.IO;
+
 namespace Etherna.VideoImporter.Models.Domain.Directories
 {
-    internal class ChunksDirectory(string parentDirPath)
-        : DirectoryBase(parentDirPath, DirName)
+    internal class ChunksDirectory : DirectoryBase
     {
+        // Consts.
         public const string DirName = "chunks";
+
+        // Constructor.
+        public ChunksDirectory(string parentDirPath)
+            : base(parentDirPath, DirName)
+        {
+            ContentDir = new(DirPath);
+            ManifestDir = new(DirPath);
+        }
+
+        // Properties.
+        /// <summary>
+        /// The chunks of the files of the video, which a run takes from the one before
+        /// </summary>
+        public ContentChunksDirectory ContentDir { get; }
+
+        /// <summary>
+        /// The chunks of the manifest of the video, made again by every run
+        /// </summary>
+        public ManifestChunksDirectory ManifestDir { get; }
+
+        /// <summary>
+        /// The receipt of the chunks of the files of the video, written when they are all there
+        /// </summary>
+        public string ReceiptPath => Path.Combine(DirPath, ReceiptFileName);
     }
 }

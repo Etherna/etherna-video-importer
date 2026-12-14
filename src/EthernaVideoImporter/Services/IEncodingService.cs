@@ -40,5 +40,11 @@ namespace Etherna.VideoImporter.Services
             VideoVariantBase sourceVariant,
             EncodedDirectory encodedDirectory,
             VideoType outputEncoding = EncodingService.DefaultVideoType);
+
+        /// <summary>
+        /// The settings that a video is encoded with, the options of the user included: an encoding made with other
+        /// ones is not the same
+        /// </summary>
+        string[] GetVideoEncodingSettings();
     }
 }

@@ -25,6 +25,16 @@ namespace Etherna.VideoImporter.Services
     internal interface IVideoUploaderService
     {
         /// <summary>
+        /// Create the chunks of the files of a video in its directory, and give each file its Swarm reference. The
+        /// chunks that a run before left there are deleted
+        /// </summary>
+        /// <param name="video">The encoded video</param>
+        /// <param name="projectDirectory">The directory of the video</param>
+        public Task CreateContentChunksAsync(
+            SourceVideo video,
+            ProjectDirectory projectDirectory);
+
+        /// <summary>
         /// Pin a video on the gateway, trying again after a failure: a failure that goes on is written, and doesn't
         /// fail the video. A video already pinned is pinned again, the gateway records its pin once
         /// </summary>
@@ -32,15 +42,19 @@ namespace Etherna.VideoImporter.Services
         public Task FundPinningAsync(SwarmReference videoManifestReference);
 
         /// <summary>
-        /// Start to upload all video data (manifest, video with all available resolutions, thumbnail, index).
+        /// Upload a video with its manifest, and list it on the index
         /// </summary>
-        /// <param name="video">Video data</param>
+        /// <param name="video">The video, whose files have their Swarm reference</param>
+        /// <param name="isContentUploaded">True when the files of the video are already on Swarm, and only its manifest
+        /// is uploaded, false to upload the chunks of its files too</param>
         /// <param name="fundPinning">Pin video</param>
         /// <param name="fundDownload">Offer video contents for free</param>
         /// <param name="ownerEthAddress">Owner eth address</param>
+        /// <param name="projectDirectory">The directory of the video</param>
         /// <param name="batchId">Use existing batch id</param>
         public Task UploadVideoAsync(
             SourceVideo video,
+            bool isContentUploaded,
             bool fundPinning,
             bool fundDownload,
             string ownerEthAddress,

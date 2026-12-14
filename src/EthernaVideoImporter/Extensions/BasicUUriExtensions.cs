@@ -1,0 +1,43 @@
+// Copyright 2022-present Etherna SA
+// This file is part of Etherna Video Importer.
+// 
+// Etherna Video Importer is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License as published by the Free Software Foundation,
+// either version 3 of the License, or (at your option) any later version.
+// 
+// Etherna Video Importer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See the GNU Affero General Public License for more details.
+// 
+// You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
+// If not, see <https://www.gnu.org/licenses/>.
+
+using Etherna.Sdk.Tools.UniversalFiles;
+using System;
+using System.Globalization;
+using System.IO;
+
+namespace Etherna.VideoImporter.Extensions
+{
+    internal static class BasicUUriExtensions
+    {
+        // Methods.
+        /// <summary>
+        /// The state of a file, the same while the file is: its path, its size and the time it was last written. An
+        /// online file says nothing more than its url
+        /// </summary>
+        public static string ToFileState(this BasicUUri fileUri)
+        {
+            ArgumentNullException.ThrowIfNull(fileUri);
+
+            var absoluteUri = fileUri.ToAbsoluteUri();
+            if (absoluteUri.UriKind != UUriKind.LocalAbsolute)
+                return absoluteUri.OriginalUri;
+
+            var fileInfo = new FileInfo(absoluteUri.OriginalUri);
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"{absoluteUri.OriginalUri}, {fileInfo.Length} byte, {fileInfo.LastWriteTimeUtc:O}");
+        }
+    }
+}

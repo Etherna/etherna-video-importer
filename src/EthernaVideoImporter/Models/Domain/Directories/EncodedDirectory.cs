@@ -31,6 +31,10 @@ namespace Etherna.VideoImporter.Models.Domain.Directories
         }
 
         // Properties.
+        /// <summary>
+        /// The receipt of the encoding of the video, with its thumbnails and its subtitles, written when it completes
+        /// </summary>
+        public string ReceiptPath => Path.Combine(DirPath, ReceiptFileName);
         public EncodedSubtitlesDirectory SubtitlesDir { get; }
         public EncodedThumbnailDirectory ThumbnailDir { get; }
         public EncodedVideoDirectory VideoDir { get; }

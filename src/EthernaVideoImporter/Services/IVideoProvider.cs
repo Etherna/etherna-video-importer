@@ -30,10 +30,21 @@ namespace Etherna.VideoImporter.Services
         string SourceName { get; }
 
         // Methods.
-        Task<SourceVideo> BuildVideoFromMetadataAsync(
+        /// <summary>
+        /// Download what the encoding of a video needs, when its source is not a file that FFmpeg can read. What a
+        /// run before downloaded is taken as it is
+        /// </summary>
+        Task DownloadVideoAsync(
             VideoMetadataBase videoMetadata,
             ProjectDirectory projectDirectory);
-        
+
+        /// <summary>
+        /// Encode a video with its thumbnails and its subtitles, once it is downloaded
+        /// </summary>
+        Task<SourceVideo> EncodeVideoAsync(
+            VideoMetadataBase videoMetadata,
+            ProjectDirectory projectDirectory);
+
         /// <summary>
         /// List the videos of the sources, and say which published videos the sources own
         /// </summary>
@@ -47,5 +58,20 @@ namespace Etherna.VideoImporter.Services
         /// video without a source name is of no specific provider
         /// </summary>
         bool HasSourceName(string? sourceProviderName);
+
+        /// <summary>
+        /// True when the source gives a video in a better quality than the one that a run before took from it. When
+        /// the source can't be asked it is false: the run goes on with the work there is
+        /// </summary>
+        Task<bool> IsBetterQualityAvailableAsync(
+            VideoMetadataBase videoMetadata,
+            ProjectDirectory projectDirectory);
+
+        /// <summary>
+        /// What the encoding of a video depends on, beside its own settings: the source of the video, and how it is
+        /// imported. A run takes the work that a run before left on a video only while it is the same. Null when the
+        /// source can change with no sign of it, as an online file
+        /// </summary>
+        string[]? TryGetSourceState(VideoMetadataBase videoMetadata);
     }
 }

@@ -249,15 +249,15 @@ namespace Etherna.VideoImporter.Services
         public async Task<SubtitleFile[]> EncodeSubtitlesFromSourceVariantAsync(
             VideoVariantBase inputVariant,
             ClosedCaptionTrackInfo[] subtitleTracks,
-            string outputDirectory)
+            EncodedSubtitlesDirectory outputDirectory)
         {
-            Directory.CreateDirectory(outputDirectory);
+            var outputDirectoryPath = outputDirectory.CreateDirectory().FullName;
             
             // Extract and encode sub tracks.
             List<SubtitleFile> encodedSubFiles = new List<SubtitleFile>();
             for (int i = 0; i < subtitleTracks.Length; i++)
             {
-                var outputFilePath = Path.Combine(outputDirectory, $"{i}.vtt");
+                var outputFilePath = Path.Combine(outputDirectoryPath, $"{i}.vtt");
                 
                 var args = new []
                 {
@@ -289,12 +289,12 @@ namespace Etherna.VideoImporter.Services
         public async Task<ThumbnailFile[]> EncodeThumbnailsAsync(
             BasicUUri inputImageUri,
             int[] outputWidths,
-            string outputDirectory)
+            EncodedThumbnailDirectory outputDirectory)
         {
             ArgumentNullException.ThrowIfNull(inputImageUri);
             ArgumentNullException.ThrowIfNull(outputWidths);
 
-            Directory.CreateDirectory(outputDirectory);
+            var outputDirectoryPath = outputDirectory.CreateDirectory().FullName;
 
             var inputImageAbsoluteUri = inputImageUri.ToAbsoluteUri().OriginalUri;
             var inputImage = (await GetVideoInfoAsync(inputImageAbsoluteUri)).Streams.First();
@@ -341,7 +341,7 @@ namespace Etherna.VideoImporter.Services
             foreach (var width in outputWidths)
             {
                 var height = (int)(width / aspectRatio);
-                var outputFilePath = Path.Combine(outputDirectory, $"{height}.jpg");
+                var outputFilePath = Path.Combine(outputDirectoryPath, $"{height}.jpg");
 
                 //a thumbnail that exists is refused here: FFmpeg refuses it too with -n, which keeps it from asking
                 //on its input whether to overwrite, but up to its version 8 it exits with success
@@ -375,14 +375,17 @@ namespace Etherna.VideoImporter.Services
             VideoVariantBase inputVideoVariant,
             int[] outputHeights,
             VideoType outputType,
-            string outputDirectory)
+            EncodedVideoDirectory outputDirectory)
         {
+            var outputDirectoryPath = outputDirectory.CreateDirectory().FullName;
+
             // Encode at its own height a source lower than every output one.
             //made even: H.264 takes no odd height with the chroma subsampling of most sources
             if (outputHeights.All(height => height > inputVideoVariant.Height))
                 outputHeights = [inputVideoVariant.Height - inputVideoVariant.Height % 2];
 
             // Compose FFmpeg command args.
+            var inputUri = inputVideoVariant.EntryFile.UUri.ToAbsoluteUri();
             List<string> args;
             string? masterPlaylistPath = null;
             (string filePath, int height, int width)[] outputVariantRefs;
@@ -399,7 +402,7 @@ namespace Etherna.VideoImporter.Services
                         "-v", "error",
                         "-show_entries", "stream=codec_type,avg_frame_rate:stream_disposition=attached_pic:format=duration",
                         "-of", "json",
-                        inputVideoVariant.EntryFile.UUri.ToAbsoluteUri().OriginalUri).Task;
+                        inputUri.OriginalUri).Task;
                     if (!probeResult.Success)
                         throw new InvalidOperationException(
                             $"ffprobe command failed with exit code {probeResult.ExitCode}: {probeResult.StandardError}");
@@ -424,12 +427,14 @@ namespace Etherna.VideoImporter.Services
                         CoverPictureFrameRate;
 
                     args = BuildHlsFFmpegCommandArgs(
-                        inputVideoVariant,
+                        inputUri.OriginalUri,
+                        inputVideoVariant.Height,
+                        inputVideoVariant.Width,
                         inputStreams.Any(s => s.CodecType == "audio"),
                         inputFrameRate,
                         coverPictureDuration,
                         outputHeights,
-                        outputDirectory,
+                        outputDirectoryPath,
                         out masterPlaylistPath,
                         out outputVariantRefs);
                     break;
@@ -438,7 +443,7 @@ namespace Etherna.VideoImporter.Services
                     args = BuildMp4FFmpegCommandArgs(
                         inputVideoVariant,
                         outputHeights,
-                        outputDirectory,
+                        outputDirectoryPath,
                         out outputVariantRefs);
                     break;
                 default:
@@ -448,9 +453,8 @@ namespace Etherna.VideoImporter.Services
             // Reuse the encoding of the same command that a run before completed in the output directory, with its
             // input unchanged.
             //only a local input is known unchanged, by its size and the time it was last written
-            var inputUri = inputVideoVariant.EntryFile.UUri.ToAbsoluteUri();
             var inputFile = inputUri.UriKind == UUriKind.LocalAbsolute ? new FileInfo(inputUri.OriginalUri) : null;
-            var completionFilePath = Path.Combine(outputDirectory, EncodingCompletionFileName);
+            var completionFilePath = Path.Combine(outputDirectoryPath, EncodingCompletionFileName);
             EncodingCompletionDto? completion = null;
             if (inputFile is not null && File.Exists(completionFilePath))
             {
@@ -478,9 +482,7 @@ namespace Etherna.VideoImporter.Services
             else
             {
                 //the files of an encoding not completed, or of another one, are not kept: FFmpeg doesn't overwrite them
-                if (Directory.Exists(outputDirectory))
-                    Directory.Delete(outputDirectory, true);
-                Directory.CreateDirectory(outputDirectory);
+                outputDirectory.CreateEmptyDirectory();
 
                 ioService.WriteLine($"Encoding variants [{outputHeightsText}]...");
 
@@ -595,7 +597,7 @@ namespace Etherna.VideoImporter.Services
                     }
                     return new Mp4VideoEncoding(
                         duration,
-                        outputDirectory,
+                        outputDirectoryPath,
                         variants.ToArray());
                 }
                 default:
@@ -605,13 +607,13 @@ namespace Etherna.VideoImporter.Services
         
         public async Task<string> ExtractThumbnailAsync(
             VideoVariantBase inputVideoVariant,
-            ProjectDirectory projectDirectory)
+            SourceDirectory outputDirectory)
         {
             ioService.WriteLine($"Extract random thumbnail");
 
             // Run FFmpeg command.
             var outputThumbnailFilePath = Path.Combine(
-                projectDirectory.DirPath,
+                outputDirectory.CreateDirectory().FullName,
                 $"input_{inputVideoVariant.Width}x{inputVideoVariant.Height}.jpg");
             //the frame a run before extracted is overwritten
             var args = new[] {
@@ -654,6 +656,25 @@ namespace Etherna.VideoImporter.Services
 
         public string GetH264BitrateArg(int height, int width) =>
             GetH264Bitrate(height, width) + "k";
+
+        public string[] GetHlsEncodingSettings(int[] outputHeights)
+        {
+            ArgumentNullException.ThrowIfNull(outputHeights);
+
+            //a video of every output height, with audio
+            var inputHeight = outputHeights.Max();
+            return BuildHlsFFmpegCommandArgs(
+                "input",
+                inputHeight,
+                inputHeight * 16 / 9,
+                true,
+                30,
+                null,
+                outputHeights,
+                "output",
+                out _,
+                out _).ToArray();
+        }
 
         public async Task<FFProbeResultDto> GetVideoInfoAsync(string videoFileAbsoluteUri)
         {
@@ -698,7 +719,9 @@ namespace Etherna.VideoImporter.Services
         // Helpers.
         [SuppressMessage("ReSharper", "AppendToCollectionExpression")]
         private List<string> BuildHlsFFmpegCommandArgs(
-            VideoVariantBase inputVariant,
+            string inputUri,
+            int inputHeight,
+            int inputWidth,
             bool encodeAudio,
             double inputFrameRate,
             decimal? coverPictureDuration,
@@ -708,9 +731,9 @@ namespace Etherna.VideoImporter.Services
             out (string filePath, int height, int width)[] outputVariantRefs)
         {
             // Define resolutions.
-            var resolutionRatio = (decimal)inputVariant.Width / inputVariant.Height;
+            var resolutionRatio = (decimal)inputWidth / inputHeight;
             var outputResolutions = outputHeights
-                .Where(height => height <= inputVariant.Height) //don't upscale
+                .Where(height => height <= inputHeight) //don't upscale
                 .Select(height =>
                 {
                     var scaledWidth = (int)Math.Round(height * resolutionRatio, 0);
@@ -746,7 +769,7 @@ namespace Etherna.VideoImporter.Services
             // Build FFmpeg args.
             List<string> args = [];
 
-            args.Add("-i"); args.Add(inputVariant.EntryFile.UUri.ToAbsoluteUri().OriginalUri);      //input
+            args.Add("-i"); args.Add(inputUri);                                                     //input
 
             //a key frame at the same times in every stream, the start of each segment among them, so that a
             //player switches between the streams at the boundary of a segment

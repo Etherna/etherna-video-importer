@@ -111,12 +111,10 @@ namespace Etherna.VideoImporter.Services
                     ffMpegService.EncodeSubtitlesFromSourceVariantAsync(
                         inputVariant,
                         [new ClosedCaptionTrackInfo("https://example.com/en", new Language("en", "English"), false)],
-                        tempDirectory.GetPath("subs")),
+                        new EncodedSubtitlesDirectory(tempDirectory.DirPath)),
                 nameof(FFmpegService.EncodeVideoAsync) =>
-                    ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, tempDirectory.GetPath("encoded")),
-                _ => ffMpegService.ExtractThumbnailAsync(
-                    inputVariant,
-                    new WorkingDirectory(tempDirectory.DirPath).GetProjectDirectory("video"))
+                    ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, new EncodedVideoDirectory(tempDirectory.DirPath)),
+                _ => ffMpegService.ExtractThumbnailAsync(inputVariant, new SourceDirectory(tempDirectory.DirPath))
             };
             var interrupt = await cancelHandler.Task.WaitAsync(
                 TimeSpan.FromSeconds(5),
@@ -138,13 +136,11 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var ffMpegService = BuildFFmpegService();
             var inputVariant = (await DecodeAsync(ffMpegService, samples.VideoPath)).BestVariant;
-            var projectDirectory = new WorkingDirectory(tempDirectory.DirPath).GetProjectDirectory("video");
-            projectDirectory.CreateDirectory();
 
             // Action.
-            await ffMpegService.ExtractThumbnailAsync(inputVariant, projectDirectory);
-            File.Delete(Path.Combine(projectDirectory.DirPath, "input_1280x720.jpg"));
-            await ffMpegService.ExtractThumbnailAsync(inputVariant, projectDirectory);
+            await ffMpegService.ExtractThumbnailAsync(inputVariant, new SourceDirectory(tempDirectory.DirPath));
+            File.Delete(tempDirectory.GetPath("source", "input_1280x720.jpg"));
+            await ffMpegService.ExtractThumbnailAsync(inputVariant, new SourceDirectory(tempDirectory.DirPath));
 
             // Assert.
             var subscriptions = ioServiceMock.Invocations.Count(i => i.Method.Name == "add_CancelKeyPress");
@@ -261,19 +257,19 @@ namespace Etherna.VideoImporter.Services
             //playlist, keeping its query, and an absolute one as it is
             Assert.Equal(
                 [
-                    $"{mainServer.BaseUrl}videos/720p/playlist.m3u8",
+                    $"{mainServer.BaseUrl}video/720p/playlist.m3u8",
                     $"{otherServer.BaseUrl}360p/playlist.m3u8",
-                    $"{mainServer.BaseUrl}videos/avc1-360p/playlist.m3u8"
+                    $"{mainServer.BaseUrl}video/avc1-360p/playlist.m3u8"
                 ],
                 encoding.Variants.Select(v => v.EntryFile.UUri.OriginalUri));
             var mainInitName = Path.GetFileName(
-                Directory.GetFiles(Path.Combine(mainServer.DirPath, "videos", "720p"), "init*.mp4").Single());
+                Directory.GetFiles(Path.Combine(mainServer.DirPath, "video", "720p"), "init*.mp4").Single());
             var otherInitName = Path.GetFileName(
                 Directory.GetFiles(Path.Combine(otherServer.DirPath, "360p"), "init*.mp4").Single());
             Assert.Equal(
                 [
-                    $"{mainServer.BaseUrl}videos/720p/{mainInitName}",
-                    $"{mainServer.BaseUrl}videos/720p/0.m4s?token=abc",
+                    $"{mainServer.BaseUrl}video/720p/{mainInitName}",
+                    $"{mainServer.BaseUrl}video/720p/0.m4s?token=abc",
                     $"{otherServer.BaseUrl}360p/{otherInitName}",
                     $"{otherServer.BaseUrl}360p/0.m4s"
                 ],
@@ -283,7 +279,7 @@ namespace Etherna.VideoImporter.Services
                     .SelectMany(v => v.MediaFiles)
                     .Select(s => s.UUri.OriginalUri));
             Assert.Equal(
-                $"{mainServer.BaseUrl}videos/audio/playlist.m3u8",
+                $"{mainServer.BaseUrl}video/audio/playlist.m3u8",
                 Assert.Single(encoding.AudioRenditions).PlaylistFile.UUri.OriginalUri);
         }
 
@@ -319,7 +315,7 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var ffMpegService = BuildFFmpegService();
             var inputVariant = (await DecodeAsync(ffMpegService, samples.VideoWithSubtitlesPath)).BestVariant;
-            var outputDirectory = tempDirectory.GetPath("subs");
+            var outputDirectory = new EncodedSubtitlesDirectory(tempDirectory.DirPath);
 
             // Action.
             var result = await ffMpegService.EncodeSubtitlesFromSourceVariantAsync(
@@ -334,11 +330,11 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal(["0.vtt", "1.vtt"], result.Select(s => s.FileName));
             Assert.Equal(["English", "Italian"], result.Select(s => s.Label));
             Assert.Equal(["en", "it"], result.Select(s => s.LanguageCode));
-            Assert.Contains("Hello world", await File.ReadAllTextAsync(Path.Combine(outputDirectory, "0.vtt")));
-            Assert.Contains("Ciao mondo", await File.ReadAllTextAsync(Path.Combine(outputDirectory, "1.vtt")));
+            Assert.Contains("Hello world", await File.ReadAllTextAsync(Path.Combine(outputDirectory.DirPath, "0.vtt")));
+            Assert.Contains("Ciao mondo", await File.ReadAllTextAsync(Path.Combine(outputDirectory.DirPath, "1.vtt")));
             Assert.StartsWith(
                 "WEBVTT",
-                await File.ReadAllTextAsync(Path.Combine(outputDirectory, "0.vtt")),
+                await File.ReadAllTextAsync(Path.Combine(outputDirectory.DirPath, "0.vtt")),
                 StringComparison.Ordinal);
         }
 
@@ -354,7 +350,7 @@ namespace Etherna.VideoImporter.Services
                 () => ffMpegService.EncodeSubtitlesFromSourceVariantAsync(
                     inputVariant,
                     [new ClosedCaptionTrackInfo("https://example.com/en", new Language("en", "English"), false)],
-                    tempDirectory.GetPath("subs")));
+                    new EncodedSubtitlesDirectory(tempDirectory.DirPath)));
         }
 
         [FFmpegTheory]
@@ -373,7 +369,7 @@ namespace Etherna.VideoImporter.Services
                 tempDirectory.GetPath(sourceFileName),
                 sourceWidth,
                 sourceHeight);
-            var outputDirectory = tempDirectory.GetPath("thumbnails");
+            var outputDirectory = new EncodedThumbnailDirectory(tempDirectory.DirPath);
 
             // Action.
             var result = await ffMpegService.EncodeThumbnailsAsync(
@@ -386,7 +382,7 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal(expectedHeights, result.Select(t => t.Height));
             Assert.All(result, t => Assert.Equal(ImageType.Jpeg, t.ImageType));
             Assert.Equal(
-                expectedHeights.Select(h => Path.Combine(outputDirectory, $"{h}.jpg")),
+                expectedHeights.Select(h => Path.Combine(outputDirectory.DirPath, $"{h}.jpg")),
                 result.Select(t => t.UUri.OriginalUri));
 
             //each file is a jpeg of the sizes of its thumbnail
@@ -416,7 +412,7 @@ namespace Etherna.VideoImporter.Services
             var result = await ffMpegService.EncodeThumbnailsAsync(
                 new BasicUUri(sourcePath, UUriKind.LocalAbsolute),
                 [480, 960, 1280],
-                tempDirectory.GetPath("thumbnails"));
+                new EncodedThumbnailDirectory(tempDirectory.DirPath));
 
             // Assert.
             //the image has the single color FFmpeg draws as orange, (254, 164, 0): its blurhash decodes to it on average
@@ -437,7 +433,7 @@ namespace Etherna.VideoImporter.Services
             var sourceUri = new BasicUUri(
                 FFmpegSamplesFixture.CreateImage(tempDirectory.GetPath("source.png"), 64, 36),
                 UUriKind.LocalAbsolute);
-            var outputDirectory = tempDirectory.GetPath("thumbnails");
+            var outputDirectory = new EncodedThumbnailDirectory(tempDirectory.DirPath);
             await ffMpegService.EncodeThumbnailsAsync(sourceUri, [480], outputDirectory);
 
             // Assert.
@@ -585,9 +581,9 @@ namespace Etherna.VideoImporter.Services
                         await PublishOnlineHlsVideoAsync(ffMpegService, mainServer, otherServer),
                         UUriKind.OnlineAbsolute)) :
                 await DecodeAsync(ffMpegService, sourceFilePath)).BestVariant;
-            var outputDirectory = tempDirectory.GetPath("reused");
+            var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("reused"));
             await ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Hls, outputDirectory);
-            var previousFilePath = Path.Combine(outputDirectory, "previous");
+            var previousFilePath = Path.Combine(outputDirectory.DirPath, "previous");
             await File.WriteAllTextAsync(previousFilePath, "content", TestContext.Current.CancellationToken);
 
             int[] outputHeights = [360];
@@ -605,7 +601,7 @@ namespace Etherna.VideoImporter.Services
                     File.SetLastWriteTimeUtc(sourceFilePath, sourceLastWriteTime);
                     break;
                 case "encoding not completed":
-                    File.Delete(Path.Combine(outputDirectory, FFmpegService.EncodingCompletionFileName));
+                    File.Delete(Path.Combine(outputDirectory.DirPath, FFmpegService.EncodingCompletionFileName));
                     break;
             }
 
@@ -633,7 +629,7 @@ namespace Etherna.VideoImporter.Services
                 new BasicUUri(
                     await PublishOnlineHlsVideoAsync(ffMpegService, mainServer, otherServer),
                     UUriKind.OnlineAbsolute));
-            var outputDirectory = tempDirectory.GetPath("encoded-from-online");
+            var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("encoded-from-online"));
 
             // Action.
             var result = await ffMpegService.EncodeVideoAsync(
@@ -654,7 +650,7 @@ namespace Etherna.VideoImporter.Services
                     Path.Combine("360p", "playlist.m3u8"),
                     Path.Combine("avc1-360p", "playlist.m3u8")
                 ],
-                encoding.Variants.Select(v => Path.GetRelativePath(outputDirectory, v.EntryFile.UUri.OriginalUri)));
+                encoding.Variants.Select(v => Path.GetRelativePath(outputDirectory.DirPath, v.EntryFile.UUri.OriginalUri)));
         }
 
         [FFmpegFact]
@@ -662,7 +658,7 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             var ffMpegService = BuildFFmpegService();
-            var outputDirectory = tempDirectory.GetPath("encoded");
+            var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("encoded"));
 
             // Action.
             await EncodeAsync(ffMpegService, samples.VideoPath, VideoType.Hls, [720, 360], outputDirectory);
@@ -671,7 +667,7 @@ namespace Etherna.VideoImporter.Services
             //from the command that FFmpeg ran: the streams don't tell the preset, and a short one misses its bitrate
             var completion = JsonSerializer.Deserialize(
                 await File.ReadAllTextAsync(
-                    Path.Combine(outputDirectory, FFmpegService.EncodingCompletionFileName),
+                    Path.Combine(outputDirectory.DirPath, FFmpegService.EncodingCompletionFileName),
                     TestContext.Current.CancellationToken),
                 EncodingCompletionJsonSerializerContext.Default.EncodingCompletionDto)!;
             var av1Preset = FFmpegService.Av1Preset.ToString(CultureInfo.InvariantCulture);
@@ -692,7 +688,7 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             var ffMpegService = BuildFFmpegService();
-            var outputDirectory = tempDirectory.GetPath("encoded");
+            var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("encoded"));
 
             // Action.
             var result = await EncodeAsync(ffMpegService, samples.VideoPath, VideoType.Hls, [720, 360], outputDirectory);
@@ -704,7 +700,7 @@ namespace Etherna.VideoImporter.Services
             var audioRendition = Assert.Single(encoding.AudioRenditions);
             Assert.Equal(
                 Path.Combine("audio", "playlist.m3u8"),
-                Path.GetRelativePath(outputDirectory, audioRendition.PlaylistFile.UUri.OriginalUri));
+                Path.GetRelativePath(outputDirectory.DirPath, audioRendition.PlaylistFile.UUri.OriginalUri));
             Assert.Matches(@"^init_\d+\.mp4$", audioRendition.MediaFiles.First().FileName);
             Assert.NotEmpty(audioRendition.MediaFiles.Skip(1));
             Assert.Equal(
@@ -787,7 +783,7 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             var ffMpegService = BuildFFmpegService();
-            var outputDirectory = tempDirectory.GetPath("encoded");
+            var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("encoded"));
 
             // Action.
             var result = await EncodeAsync(
@@ -800,9 +796,9 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var encoding = Assert.IsType<HlsVideoEncoding>(result);
             Assert.InRange(encoding.Duration.TotalSeconds, 1.9, 2.2);
-            Assert.Equal(outputDirectory, encoding.EncodingDirectoryPath);
+            Assert.Equal(outputDirectory.DirPath, encoding.EncodingDirectoryPath);
             Assert.NotNull(encoding.MasterFile);
-            Assert.Equal(Path.Combine(outputDirectory, "master.m3u8"), encoding.MasterFile.UUri.OriginalUri);
+            Assert.Equal(Path.Combine(outputDirectory.DirPath, "master.m3u8"), encoding.MasterFile.UUri.OriginalUri);
 
             //the widths keep the aspect ratio of the source, rounded to a multiple of 4, and the H.264 fallback has
             //the highest resolution up to 480p: the Dapp reads the height of a stream at the end of the name of its
@@ -837,7 +833,7 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             var ffMpegService = BuildFFmpegService();
-            var outputDirectory = tempDirectory.GetPath("encoded");
+            var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("encoded"));
 
             // Action.
             var result = await EncodeAsync(
@@ -850,11 +846,11 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var encoding = Assert.IsType<Mp4VideoEncoding>(result);
             Assert.InRange(encoding.Duration.TotalSeconds, 1.9, 2.2);
-            Assert.Equal(outputDirectory, encoding.EncodingDirectoryPath);
+            Assert.Equal(outputDirectory.DirPath, encoding.EncodingDirectoryPath);
             Assert.Null(encoding.MasterFile);
             Assert.Equal([(720, 1280), (360, 640)], encoding.Variants.Select(v => (v.Height, v.Width)));
             Assert.Equal(
-                [Path.Combine(outputDirectory, "720.mp4"), Path.Combine(outputDirectory, "360.mp4")],
+                [Path.Combine(outputDirectory.DirPath, "720.mp4"), Path.Combine(outputDirectory.DirPath, "360.mp4")],
                 encoding.Variants.Select(v => v.EntryFile.UUri.OriginalUri));
         }
 
@@ -866,10 +862,10 @@ namespace Etherna.VideoImporter.Services
 
             // Setup.
             //an FFmpeg that ends at once, leaving more lines than the service reads in the meantime
-            var outputDirectory = tempDirectory.GetPath("encoded");
+            var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("encoded"));
             var ffMpegService = BuildFFmpegServiceOverScript(
                 string.Concat(Enumerable.Repeat("line\n", 100_000)) + "Duration: 00:00:02.00\n",
-                $": > '{Path.Combine(outputDirectory, "360.mp4")}'");
+                $": > '{Path.Combine(outputDirectory.DirPath, "360.mp4")}'");
             var inputFile = TestData.CreateFile(uFileProvider, tempDirectory.GetPath("input.mp4"), "content");
             var inputVariant = new SingleFileVideoVariant(inputFile, 720, 1280);
 
@@ -893,7 +889,7 @@ namespace Etherna.VideoImporter.Services
             //repeated: an output read from two parts at once loses lines that change from run to run
             for (var i = 0; i < 10; i++)
             {
-                var outputDirectory = tempDirectory.GetPath($"encoded-{i}");
+                var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath($"encoded-{i}"));
                 var exception = await Assert.ThrowsAsync<InvalidOperationException>(
                     () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, outputDirectory));
 
@@ -921,7 +917,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             //the message says how many lines it leaves out
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, tempDirectory.GetPath("encoded")));
+                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, new EncodedVideoDirectory(tempDirectory.DirPath)));
             Assert.Equal(
                 "Command failed with exit code 3: " + string.Join(
                     Environment.NewLine,
@@ -949,7 +945,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, tempDirectory.GetPath("encoded")));
+                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, new EncodedVideoDirectory(tempDirectory.DirPath)));
             Assert.Equal(
                 "Command failed with exit code 3: " + string.Join(
                     Environment.NewLine,
@@ -966,9 +962,9 @@ namespace Etherna.VideoImporter.Services
             var ffMpegService = BuildFFmpegService();
             var sourceFilePath = tempDirectory.GetPath("source.mp4");
             File.Copy(samples.VideoPath, sourceFilePath);
-            var outputDirectory = tempDirectory.GetPath("reused");
+            var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("reused"));
             var encoding = await EncodeAsync(ffMpegService, sourceFilePath, VideoType.Hls, [720, 360], outputDirectory);
-            var previousFilePath = Path.Combine(outputDirectory, "previous");
+            var previousFilePath = Path.Combine(outputDirectory.DirPath, "previous");
             await File.WriteAllTextAsync(previousFilePath, "content", TestContext.Current.CancellationToken);
 
             // Action.
@@ -980,7 +976,7 @@ namespace Etherna.VideoImporter.Services
             ioServiceMock.Verify(io => io.WriteLine("Variants [720, 360] already encoded by a run before"), Times.Once);
             var hlsEncoding = Assert.IsType<HlsVideoEncoding>(result);
             Assert.Equal(encoding.Duration, hlsEncoding.Duration);
-            Assert.Equal(Path.Combine(outputDirectory, "master.m3u8"), hlsEncoding.MasterFile?.UUri.OriginalUri);
+            Assert.Equal(Path.Combine(outputDirectory.DirPath, "master.m3u8"), hlsEncoding.MasterFile?.UUri.OriginalUri);
             Assert.Equal(
                 encoding.Variants.Select(v => (v.Height, v.Width, v.EntryFile.UUri.OriginalUri, v.TotalByteSize)),
                 hlsEncoding.Variants.Select(v => (v.Height, v.Width, v.EntryFile.UUri.OriginalUri, v.TotalByteSize)));
@@ -1074,7 +1070,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             //the message is checked by another test
             await Assert.ThrowsAnyAsync<InvalidOperationException>(
-                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, tempDirectory.GetPath("encoded")));
+                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, new EncodedVideoDirectory(tempDirectory.DirPath)));
         }
 
         [FFmpegFact]
@@ -1088,7 +1084,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             //a source that FFprobe can't read is not taken for a video without audio
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Hls, tempDirectory.GetPath("encoded")));
+                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Hls, new EncodedVideoDirectory(tempDirectory.DirPath)));
             Assert.StartsWith("ffprobe command failed with exit code", exception.Message, StringComparison.Ordinal);
         }
 
@@ -1105,7 +1101,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             await Assert.ThrowsAsync(
                 expectedException,
-                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], outputType, tempDirectory.GetPath("encoded")));
+                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], outputType, new EncodedVideoDirectory(tempDirectory.DirPath)));
         }
 
         [FFmpegFact]
@@ -1113,7 +1109,7 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             var ffMpegService = BuildFFmpegService();
-            var outputDirectory = tempDirectory.GetPath("encoded");
+            var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("encoded"));
 
             // Action.
             await EncodeAsync(ffMpegService, samples.ThreeSegmentsVideoPath, VideoType.Hls, [360], outputDirectory);
@@ -1124,7 +1120,7 @@ namespace Etherna.VideoImporter.Services
             string[] videoStreamNames = ["360p", $"{FFmpegService.HlsFallbackStreamNamePrefix}360p"];
             foreach (var streamName in videoStreamNames.Append(FFmpegService.HlsAudioRenditionName))
             {
-                var streamDirectory = Path.Combine(outputDirectory, streamName);
+                var streamDirectory = Path.Combine(outputDirectory.DirPath, streamName);
                 Assert.Equal(
                     ["ftyp", "moov"],
                     ReadBoxTypes(Assert.Single(Directory.GetFiles(streamDirectory, "init_*.mp4"))));
@@ -1141,7 +1137,7 @@ namespace Etherna.VideoImporter.Services
                 Assert.Contains(
                     "#EXT-X-INDEPENDENT-SEGMENTS",
                     await File.ReadAllLinesAsync(
-                        Path.Combine(outputDirectory, streamName, "playlist.m3u8"),
+                        Path.Combine(outputDirectory.DirPath, streamName, "playlist.m3u8"),
                         TestContext.Current.CancellationToken));
         }
 
@@ -1165,25 +1161,46 @@ namespace Etherna.VideoImporter.Services
         }
 
         [FFmpegFact]
-        public async Task ExtractThumbnailAsync_ExtractsAJpegOfTheSourceResolutionIntoTheProjectDirectory()
+        public async Task ExtractThumbnailAsync_ExtractsAJpegOfTheSourceResolutionIntoTheSourceDirectory()
         {
             // Setup.
             var ffMpegService = BuildFFmpegService();
             var inputVariant = (await DecodeAsync(ffMpegService, samples.VideoPath)).BestVariant;
-            var projectDirectory = new WorkingDirectory(tempDirectory.DirPath).GetProjectDirectory("video");
-            projectDirectory.CreateDirectory();
 
             // Action.
-            var result = await ffMpegService.ExtractThumbnailAsync(inputVariant, projectDirectory);
+            var result = await ffMpegService.ExtractThumbnailAsync(inputVariant, new SourceDirectory(tempDirectory.DirPath));
 
             // Assert.
-            Assert.Equal(Path.Combine(projectDirectory.DirPath, "input_1280x720.jpg"), result);
+            Assert.Equal(tempDirectory.GetPath("source", "input_1280x720.jpg"), result);
 
             var image = (await ffMpegService.GetVideoInfoAsync(result)).Streams.Single();
             Assert.Equal((720, 1280), (image.Height, image.Width));
             Assert.Equal(
                 [0xFF, 0xD8, 0xFF],
                 (await File.ReadAllBytesAsync(result, TestContext.Current.CancellationToken))[..3]);
+        }
+
+        [Fact]
+        public void GetHlsEncodingSettings_ChangeWithTheOptionsAndTheHeights()
+        {
+            // Setup.
+            var settings = new[]
+            {
+                BuildFFmpegService(bitrateReduction: FFmpegBitrateReduction.Normal).GetHlsEncodingSettings([360, 720]),
+                BuildFFmpegService(bitrateReduction: FFmpegBitrateReduction.High).GetHlsEncodingSettings([360, 720]),
+                BuildFFmpegService(bitrateReduction: FFmpegBitrateReduction.Normal).GetHlsEncodingSettings([360, 1080]),
+                BuildFFmpegService(
+                    bitrateReduction: FFmpegBitrateReduction.Normal,
+                    preset: FFmpegH264Preset.Slow).GetHlsEncodingSettings([360, 720])
+            };
+
+            // Assert.
+            Assert.Equal(settings.Length, settings.Select(s => string.Join(' ', s)).Distinct().Count());
+
+            //the same options give the same settings, whatever the video
+            Assert.Equal(
+                settings[0],
+                BuildFFmpegService(bitrateReduction: FFmpegBitrateReduction.Normal).GetHlsEncodingSettings([360, 720]));
         }
 
         [Theory]
@@ -1338,7 +1355,8 @@ namespace Etherna.VideoImporter.Services
         // Helpers.
         private FFmpegService BuildFFmpegService(
             string? customFFmpegFolderPath = null,
-            FFmpegBitrateReduction bitrateReduction = FFmpegBitrateReduction.Insane) =>
+            FFmpegBitrateReduction bitrateReduction = FFmpegBitrateReduction.Insane,
+            FFmpegH264Preset preset = FFmpegH264Preset.Ultrafast) =>
             new(
                 Mock.Of<ISwarmClient>(),
                 new HlsService(uFileProvider),
@@ -1347,7 +1365,7 @@ namespace Etherna.VideoImporter.Services
                 {
                     BitrateReduction = bitrateReduction,
                     CustomFFmpegFolderPath = customFFmpegFolderPath,
-                    Preset = FFmpegH264Preset.Ultrafast
+                    Preset = preset
                 }),
                 uFileProvider);
 
@@ -1374,12 +1392,12 @@ namespace Etherna.VideoImporter.Services
             string sourceFilePath,
             VideoType outputType,
             int[] outputHeights,
-            string? outputDirectory = null) =>
+            EncodedVideoDirectory? outputDirectory = null) =>
             await ffMpegService.EncodeVideoAsync(
                 (await DecodeAsync(ffMpegService, sourceFilePath)).BestVariant,
                 outputHeights,
                 outputType,
-                outputDirectory ?? tempDirectory.GetPath("encoded"));
+                outputDirectory ?? new EncodedVideoDirectory(tempDirectory.DirPath));
 
         /// <summary>
         /// Publish an HLS video on two servers, and get the url of its master playlist. The playlist lists the
@@ -1391,23 +1409,23 @@ namespace Etherna.VideoImporter.Services
             FakeWebServer mainServer,
             FakeWebServer otherServer)
         {
-            var videoDirectory = Path.Combine(mainServer.DirPath, "videos");
+            var videoDirectory = new EncodedVideoDirectory(mainServer.DirPath);
             await EncodeAsync(ffMpegService, samples.VideoPath, VideoType.Hls, [720, 360], videoDirectory);
-            Directory.Move(Path.Combine(videoDirectory, "360p"), Path.Combine(otherServer.DirPath, "360p"));
+            Directory.Move(Path.Combine(videoDirectory.DirPath, "360p"), Path.Combine(otherServer.DirPath, "360p"));
 
             //the line of the stream alone: the one of the H.264 fallback ends with the same text
-            var masterPlaylistPath = Path.Combine(videoDirectory, "master.m3u8");
+            var masterPlaylistPath = Path.Combine(videoDirectory.DirPath, "master.m3u8");
             File.WriteAllLines(
                 masterPlaylistPath,
                 File.ReadAllLines(masterPlaylistPath).Select(line =>
                     line == "360p/playlist.m3u8" ? $"{otherServer.BaseUrl}360p/playlist.m3u8" : line));
 
-            var streamPlaylistPath = Path.Combine(videoDirectory, "720p", "playlist.m3u8");
+            var streamPlaylistPath = Path.Combine(videoDirectory.DirPath, "720p", "playlist.m3u8");
             File.WriteAllText(
                 streamPlaylistPath,
                 File.ReadAllText(streamPlaylistPath).Replace(".m4s", ".m4s?token=abc", StringComparison.Ordinal));
 
-            return $"{mainServer.BaseUrl}videos/master.m3u8";
+            return $"{mainServer.BaseUrl}video/master.m3u8";
         }
 
         /// <summary>

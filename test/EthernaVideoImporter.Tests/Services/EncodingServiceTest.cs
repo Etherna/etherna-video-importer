@@ -62,7 +62,7 @@ namespace Etherna.VideoImporter.Services
                 .Setup(f => f.EncodeSubtitlesFromSourceVariantAsync(
                     sourceVariant,
                     subtitleTracks,
-                    encodedDirectory.SubtitlesDir.DirPath))
+                    encodedDirectory.SubtitlesDir))
                 .ReturnsAsync(encodedSubtitles);
 
             // Action.
@@ -125,7 +125,7 @@ namespace Etherna.VideoImporter.Services
                     It.Is<VideoVariantBase>(v => v.Height == 1080),
                     It.IsAny<int[]>(),
                     VideoType.Hls,
-                    encodedDirectory.VideoDir.DirPath))
+                    encodedDirectory.VideoDir))
                 .ReturnsAsync(encodedVideo);
 
             // Action.
@@ -149,8 +149,8 @@ namespace Etherna.VideoImporter.Services
                     sourceVariant,
                     It.IsAny<int[]>(),
                     outputEncoding,
-                    encodedDirectory.VideoDir.DirPath))
-                .Callback((VideoVariantBase _, int[] heights, VideoType _, string _) => requiredHeights = heights)
+                    encodedDirectory.VideoDir))
+                .Callback((VideoVariantBase _, int[] heights, VideoType _, EncodedVideoDirectory _) => requiredHeights = heights)
                 .ReturnsAsync(encodedVideo);
 
             // Action.
@@ -159,7 +159,6 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             Assert.Same(encodedVideo, result);
             Assert.Equal([4320, 2160, 1440, 1080, 720, 480, 360], requiredHeights!);
-            Assert.True(encodedDirectory.VideoDir.Exists());
             foreach (var variant in encodedVideo.Variants)
                 ioServiceMock.Verify(
                     io => io.WriteLine(

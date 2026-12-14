@@ -32,7 +32,7 @@ namespace Etherna.VideoImporter.Services
         Task<SubtitleFile[]> EncodeSubtitlesFromSourceVariantAsync(
             VideoVariantBase inputVariant,
             ClosedCaptionTrackInfo[] subtitleTracks,
-            string outputDirectory);
+            EncodedSubtitlesDirectory outputDirectory);
 
         /// <summary>
         /// Encode an image as a jpeg thumbnail for each width, with the aspect ratio of the image, and the blurhash
@@ -45,7 +45,7 @@ namespace Etherna.VideoImporter.Services
         Task<ThumbnailFile[]> EncodeThumbnailsAsync(
             BasicUUri inputImageUri,
             int[] outputWidths,
-            string outputDirectory);
+            EncodedThumbnailDirectory outputDirectory);
 
         /// <summary>
         /// Encode a video variant at each height. The encoding of the same command that completed in the output
@@ -55,20 +55,32 @@ namespace Etherna.VideoImporter.Services
         /// <param name="inputVideoVariant">The variant to encode</param>
         /// <param name="outputHeights">The height of each variant</param>
         /// <param name="outputType">The type of the encoding</param>
-        /// <param name="outputDirectory">The directory of the encoding, all of its own</param>
+        /// <param name="outputDirectory">The directory of the encoding</param>
         Task<VideoEncodingBase> EncodeVideoAsync(
             VideoVariantBase inputVideoVariant,
             int[] outputHeights,
             VideoType outputType,
-            string outputDirectory);
+            EncodedVideoDirectory outputDirectory);
         
+        /// <summary>
+        /// Extract a frame of a video as a jpeg, with the resolution of the video, among the files that are deleted once
+        /// the video is encoded
+        /// </summary>
+        /// <returns>The path of the image</returns>
         Task<string> ExtractThumbnailAsync(
             VideoVariantBase inputVideoVariant,
-            ProjectDirectory projectDirectory);
+            SourceDirectory outputDirectory);
         
         Task<string> GetFFmpegBinaryPathAsync();
         
         Task<string> GetFFprobeBinaryPathAsync();
+
+        /// <summary>
+        /// The settings of an HLS encoding: the args of FFmpeg for the same input, whatever the video. They change
+        /// with the options of the user, and with the way the importer encodes
+        /// </summary>
+        /// <param name="outputHeights">The height of each variant</param>
+        string[] GetHlsEncodingSettings(int[] outputHeights);
         
         Task<FFProbeResultDto> GetVideoInfoAsync(string videoFileAbsoluteUri);
     }
