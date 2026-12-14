@@ -186,9 +186,12 @@ namespace Etherna.VideoImporter.Services
                 encoding.Variants,
                 v => Assert.NotEmpty(Assert.IsType<HlsVideoVariant>(v).MediaFiles));
             var audioRendition = Assert.Single(encoding.AudioRenditions);
+            //relative, as in a manifest: the path of a stream has the separator of the master playlist, also on Windows
             Assert.Equal(
-                Path.Combine(Path.GetDirectoryName(masterPlaylistPath)!, "audio", "playlist.m3u8"),
-                audioRendition.PlaylistFile.UUri.OriginalUri);
+                Path.Combine("audio", "playlist.m3u8"),
+                Path.GetRelativePath(
+                    Path.GetDirectoryName(masterPlaylistPath)!,
+                    audioRendition.PlaylistFile.UUri.OriginalUri));
             Assert.NotEmpty(audioRendition.MediaFiles);
         }
 
@@ -640,17 +643,18 @@ namespace Etherna.VideoImporter.Services
                 outputDirectory);
 
             // Assert.
-            //the variant is read from its url, and encoded into local files
+            //the variant is read from its url, and encoded into local files. Their paths are relative, as in a manifest:
+            //the path of a stream has the separator of the master playlist, also on Windows
             var encoding = Assert.IsType<HlsVideoEncoding>(result);
             Assert.InRange(encoding.Duration.TotalSeconds, 1.9, 2.2);
             Assert.Equal([(720, 1280), (360, 640), (360, 640)], encoding.Variants.Select(v => (v.Height, v.Width)));
             Assert.Equal(
                 [
-                    Path.Combine(outputDirectory, "720p", "playlist.m3u8"),
-                    Path.Combine(outputDirectory, "360p", "playlist.m3u8"),
-                    Path.Combine(outputDirectory, "avc1-360p", "playlist.m3u8")
+                    Path.Combine("720p", "playlist.m3u8"),
+                    Path.Combine("360p", "playlist.m3u8"),
+                    Path.Combine("avc1-360p", "playlist.m3u8")
                 ],
-                encoding.Variants.Select(v => v.EntryFile.UUri.OriginalUri));
+                encoding.Variants.Select(v => Path.GetRelativePath(outputDirectory, v.EntryFile.UUri.OriginalUri)));
         }
 
         [FFmpegFact]
@@ -694,12 +698,13 @@ namespace Etherna.VideoImporter.Services
             var result = await EncodeAsync(ffMpegService, samples.VideoPath, VideoType.Hls, [720, 360], outputDirectory);
 
             // Assert.
-            //one AAC rendition, in the directory the Dapp recognizes as audio only, with its initialization section
+            //one AAC rendition, in the directory the Dapp recognizes as audio only, with its initialization section. Its
+            //path is relative, as in a manifest: it has the separator of the master playlist, also on Windows
             var encoding = Assert.IsType<HlsVideoEncoding>(result);
             var audioRendition = Assert.Single(encoding.AudioRenditions);
             Assert.Equal(
-                Path.Combine(outputDirectory, "audio", "playlist.m3u8"),
-                audioRendition.PlaylistFile.UUri.OriginalUri);
+                Path.Combine("audio", "playlist.m3u8"),
+                Path.GetRelativePath(outputDirectory, audioRendition.PlaylistFile.UUri.OriginalUri));
             Assert.Matches(@"^init_\d+\.mp4$", audioRendition.MediaFiles.First().FileName);
             Assert.NotEmpty(audioRendition.MediaFiles.Skip(1));
             Assert.Equal(
