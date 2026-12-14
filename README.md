@@ -10,7 +10,7 @@ The videos of the Devcon Archive, imported before by `evid`, are imported by `de
 a script over `evi json`.
 
 ### Setup FFmpeg and FFprobe
-To run the importer you need to download [FFmpeg and FFprobe](https://ffmpeg.org/download.html) 9 or newer locally, built with the SVT-AV1 (`libsvtav1`) and x264 (`libx264`) encoders, and copy them into a folder named `FFmpeg` beside the executable, install them globally, or specify their folder with `--ffmpeg-path`.
+To run the importer you need to download [FFmpeg and FFprobe](https://ffmpeg.org/download.html) 9 or newer locally, built with the SVT-AV1 (`libsvtav1`) and x264 (`libx264`) encoders, and copy them into a folder named `FFmpeg` beside the executable, install them globally, or specify their folder with `--ffmpeg-path`. On Windows take a "full" build, as the one of [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (`choco install ffmpeg-full`): the "essentials" one, which `choco install ffmpeg` installs, has no SVT-AV1.
 
 A video is encoded in HLS: AV1 variants at each height from 360p up to its own, an H.264 variant at the highest of those heights up to 480p for the players that can't decode AV1, and its audio once, in AAC, as a stream that the variants share and that plays alone.
 

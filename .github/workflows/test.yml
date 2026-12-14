@@ -41,7 +41,8 @@ jobs:
       # The tests that run FFmpeg are skipped where it is missing or older than 9, which the importer requires:
       # without it the job would be green on a suite that did not test the encoding. The check fails the step, as
       # it does on an FFmpeg without the encoders of the HLS streams, SVT-AV1 and x264.
-      # apt has FFmpeg 8: on Linux it is the static release build of BtbN, the newest 9.
+      # apt has FFmpeg 8: on Linux it is the static release build of BtbN, the newest 9. On Windows it is the full
+      # build, since the one of the package ffmpeg (essentials) has no SVT-AV1.
       - name: Install FFmpeg on Linux
         if: runner.os == 'Linux'
         env:
@@ -55,7 +56,7 @@ jobs:
 
       - name: Install FFmpeg on Windows
         if: runner.os == 'Windows'
-        run: choco install ffmpeg --yes --no-progress
+        run: choco install ffmpeg-full --yes --no-progress
 
       - name: Install FFmpeg on macOS
         if: runner.os == 'macOS'
@@ -70,8 +71,10 @@ jobs:
             major=$("$binary" -version | awk '/^libavformat/ { print $2 + 0; exit }')
             (( major >= 63 )) || { echo "$binary is older than FFmpeg 9 (libavformat $major)" >&2; exit 1; }
           done
+          #read whole before the search: grep -q closes a pipe at the first match, which fails the ffmpeg writing on it
+          encoders=$(ffmpeg -hide_banner -encoders)
           for encoder in libsvtav1 libx264; do
-            ffmpeg -hide_banner -encoders | grep -qw "$encoder" || { echo "ffmpeg has no $encoder encoder" >&2; exit 1; }
+            grep -qw "$encoder" <<< "$encoders" || { echo "ffmpeg has no $encoder encoder" >&2; exit 1; }
           done
 
       - name: Build with dotnet
