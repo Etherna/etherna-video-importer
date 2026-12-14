@@ -55,7 +55,7 @@ namespace Etherna.VideoImporter.Commands
         public CommandOption RemoveUnrecognizedVideos { get; } = new(null, "--remove-unrecognized", "Remove indexed videos not generated with this tool");
         public CommandOption DefundRemovedVideosPin { get; } = new("-u", "--unpin", "Try to unpin contents removed from index");
         public CommandEnumOption<FFmpegBitrateReduction> BitrateReduction { get; } = new(null, "--bitrate-reduction", $"Reduce bitrate from HLS standard. Default: {FFmpegServiceOptions.DefaultBitrateReduction}", FFmpegServiceOptions.DefaultBitrateReduction);
-        public CommandEnumOption<FFmpegH264Preset> FFmpegPreset { get; } = new(null, "--ffmpeg-preset", $"Preset option with ffmpeg (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: {FFmpegServiceOptions.DefaultFFmpegPreset}", FFmpegServiceOptions.DefaultFFmpegPreset);
+        public CommandEnumOption<FFmpegH264Preset> FFmpegPreset { get; } = new(null, "--ffmpeg-preset", $"Preset of the H.264 fallback stream (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: {FFmpegServiceOptions.DefaultFFmpegPreset}", FFmpegServiceOptions.DefaultFFmpegPreset);
 
         //gateway
         public CommandOption UseBeeApi { get; } = new(null, "--bee-node", "Use bee node as gateway");

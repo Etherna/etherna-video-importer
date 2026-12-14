@@ -67,8 +67,7 @@ namespace Etherna.VideoImporter.Utilities
             youtubeDownloader = new YoutubeDownloader(
                 new EncodingService(
                     ffMpegService,
-                    ioServiceMock.Object,
-                    Microsoft.Extensions.Options.Options.Create(new EncoderServiceOptions())),
+                    ioServiceMock.Object),
                 ffMpegService,
                 fakeYouTube.BuildHttpClientFactory(),
                 ioServiceMock.Object,
@@ -94,11 +93,12 @@ namespace Etherna.VideoImporter.Utilities
             var video = await youtubeDownloader.BuildVideoFromMetadataAsync(false, metadata, projectDirectory);
 
             // Assert.
-            //the video stream is downloaded alone, and encoded as the video it is
+            //the video stream is downloaded alone, and encoded as the video it is, without an audio rendition
             Assert.True(File.Exists(Path.Combine(projectDirectory.DirPath, $"input_{VideoId}_640x360.mp4")));
             var videoEncoding = Assert.IsType<HlsVideoEncoding>(video.VideoEncoding);
             Assert.InRange(videoEncoding.Duration.TotalSeconds, 1.9, 2.2);
-            Assert.Equal([(360, 640)], videoEncoding.Variants.Select(v => (v.Height, v.Width)));
+            Assert.Equal([(360, 640), (360, 640)], videoEncoding.Variants.Select(v => (v.Height, v.Width)));
+            Assert.Empty(videoEncoding.AudioRenditions);
         }
 
         [FFmpegFact]
@@ -147,11 +147,13 @@ namespace Etherna.VideoImporter.Utilities
             Assert.Same(metadata, video.Metadata);
             Assert.Empty(video.SubtitleFiles);
 
-            //the source is 640x360: it is encoded only at its own height
+            //the source is 640x360: it is encoded only at its own height, in AV1 and in the H.264 fallback, with its
+            //audio
             var videoEncoding = Assert.IsType<HlsVideoEncoding>(video.VideoEncoding);
             Assert.Equal(projectDirectory.EncodedDirectory.VideoDir.DirPath, videoEncoding.EncodingDirectoryPath);
             Assert.InRange(videoEncoding.Duration.TotalSeconds, 1.9, 2.2);
-            Assert.Equal([(360, 640)], videoEncoding.Variants.Select(v => (v.Height, v.Width)));
+            Assert.Equal([(360, 640), (360, 640)], videoEncoding.Variants.Select(v => (v.Height, v.Width)));
+            Assert.Single(videoEncoding.AudioRenditions);
 
             //the thumbnail of YouTube is encoded at every responsive width
             Assert.Equal([(480, 270), (960, 540), (1280, 720)], video.ThumbnailFiles.Select(t => (t.Width, t.Height)));

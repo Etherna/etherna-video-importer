@@ -25,10 +25,14 @@ namespace Etherna.VideoImporter
     {
         // Fields.
         private readonly Lazy<string> audioPath;
+        private readonly Lazy<string> audioWithCoverPath;
+        private readonly Lazy<string> highFrameRateVideoPath;
         private readonly Lazy<string> longVideoPath;
         private readonly Lazy<string> lowResolutionVideoPath;
         private readonly Lazy<string> oddHeightVideoPath;
         private readonly TempDirectory tempDirectory = new();
+        private readonly Lazy<string> threeSegmentsVideoPath;
+        private readonly Lazy<string> variableFrameRateVideoPath;
         private readonly Lazy<string> videoPath;
         private readonly Lazy<string> videoWithSubtitlesPath;
         private readonly Lazy<string> videoWithoutAudioPath;
@@ -37,9 +41,13 @@ namespace Etherna.VideoImporter
         public FFmpegSamplesFixture()
         {
             audioPath = new(CreateAudio);
+            audioWithCoverPath = new(CreateAudioWithCover);
+            highFrameRateVideoPath = new(() => CreateVideo("high-frame-rate.mp4", 320, 240, false, 1, 300));
             longVideoPath = new(CreateLongVideo);
             lowResolutionVideoPath = new(() => CreateVideo("low-resolution.mp4", 320, 240, true));
             oddHeightVideoPath = new(CreateOddHeightVideo);
+            threeSegmentsVideoPath = new(() => CreateVideo("three-segments.mp4", 640, 360, true, 14, 30));
+            variableFrameRateVideoPath = new(CreateVariableFrameRateVideo);
             videoPath = new(() => CreateVideo("video.mp4", 1280, 720, true));
             videoWithSubtitlesPath = new(CreateVideoWithSubtitles);
             videoWithoutAudioPath = new(() => CreateVideo("without-audio.mp4", 640, 360, false));
@@ -51,7 +59,16 @@ namespace Etherna.VideoImporter
         /// <summary>An audio only file of 2 seconds</summary>
         public string AudioPath => audioPath.Value;
 
-        /// <summary>A 64x36 video of 100 hours at a frame every 10 seconds, without any audio track</summary>
+        /// <summary>
+        /// An audio file of 2 seconds with a 320x240 cover picture: a video stream of one frame, which FFprobe gives
+        /// no average frame rate of, and as base one the 90000 frames per second of its time base
+        /// </summary>
+        public string AudioWithCoverPath => audioWithCoverPath.Value;
+
+        /// <summary>A 320x240 video of 1 second at 300 frames per second, without any audio track</summary>
+        public string HighFrameRateVideoPath => highFrameRateVideoPath.Value;
+
+        /// <summary>A 128x72 video of 100 hours at a frame every 10 seconds, without any audio track</summary>
         public string LongVideoPath => longVideoPath.Value;
 
         /// <summary>A 320x240 video of 2 seconds, with an audio track</summary>
@@ -59,6 +76,18 @@ namespace Etherna.VideoImporter
 
         /// <summary>A 320x239 MPEG-4 video of 2 seconds, without any audio track</summary>
         public string OddHeightVideoPath => oddHeightVideoPath.Value;
+
+        /// <summary>
+        /// A 640x360 video of 14 seconds at 30 frames per second, with an audio track: three HLS segments of 6 seconds
+        /// at most. At that rate SVT-AV1 puts a key frame every 5.3 seconds by itself
+        /// </summary>
+        public string ThreeSegmentsVideoPath => threeSegmentsVideoPath.Value;
+
+        /// <summary>
+        /// A 640x360 video of 14 seconds, without any audio track, at 10 frames per second for 7 seconds and at 30
+        /// for the other 7: 20 on average
+        /// </summary>
+        public string VariableFrameRateVideoPath => variableFrameRateVideoPath.Value;
 
         /// <summary>A 1280x720 video of 2 seconds, with an audio track</summary>
         public string VideoPath => videoPath.Value;
@@ -98,12 +127,27 @@ namespace Etherna.VideoImporter
             return filePath;
         }
 
+        private string CreateAudioWithCover()
+        {
+            var filePath = tempDirectory.GetPath("audio-with-cover.m4a");
+            RunFFmpeg(
+            [
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                "-f", "lavfi", "-i", "testsrc=size=320x240:rate=1:duration=1",
+                "-map", "0:a", "-map", "1:v",
+                "-c:a", "aac",
+                "-c:v", "mjpeg", "-disposition:v:0", "attached_pic",
+                filePath
+            ]);
+            return filePath;
+        }
+
         private string CreateLongVideo()
         {
             var filePath = tempDirectory.GetPath("long.mp4");
             RunFFmpeg(
             [
-                "-f", "lavfi", "-i", "color=size=64x36:rate=1/10:duration=360000",
+                "-f", "lavfi", "-i", "color=size=128x72:rate=1/10:duration=360000",
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
                 filePath
             ]);
@@ -123,15 +167,37 @@ namespace Etherna.VideoImporter
             return filePath;
         }
 
-        private string CreateVideo(string fileName, int width, int height, bool withAudio)
+        private string CreateVariableFrameRateVideo()
+        {
+            var filePath = tempDirectory.GetPath("variable-frame-rate.mp4");
+            RunFFmpeg(
+            [
+                "-f", "lavfi", "-i", "testsrc=size=640x360:rate=10:duration=7",
+                "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30:duration=7",
+                "-filter_complex", "[0:v][1:v]concat=n=2:v=1[v]",
+                "-map", "[v]",
+                "-fps_mode", "vfr",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                filePath
+            ]);
+            return filePath;
+        }
+
+        private string CreateVideo(
+            string fileName,
+            int width,
+            int height,
+            bool withAudio,
+            int durationSeconds = 2,
+            int frameRate = 10)
         {
             var filePath = tempDirectory.GetPath(fileName);
-            string[] audioInputArgs = withAudio ? ["-f", "lavfi", "-i", "sine=frequency=440:duration=2"] : [];
+            string[] audioInputArgs = withAudio ? ["-f", "lavfi", "-i", $"sine=frequency=440:duration={durationSeconds}"] : [];
             string[] audioOutputArgs = withAudio ? ["-c:a", "aac"] : [];
 
             RunFFmpeg(
             [
-                "-f", "lavfi", "-i", $"testsrc=size={width}x{height}:rate=10:duration=2",
+                "-f", "lavfi", "-i", $"testsrc=size={width}x{height}:rate={frameRate}:duration={durationSeconds}",
                 .. audioInputArgs,
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
                 .. audioOutputArgs,

@@ -58,9 +58,36 @@ namespace Etherna.VideoImporter
             string encodingDirectoryPath,
             IEnumerable<(int Height, int Width)> resolutions,
             TimeSpan? duration = null,
-            int segmentsByVariant = 2)
+            int segmentsByVariant = 2,
+            bool withAudioRendition = false)
         {
             Directory.CreateDirectory(encodingDirectoryPath);
+
+            // Create the audio rendition, with its initialization section and its segments.
+            List<HlsAudioRendition> audioRenditions = [];
+            if (withAudioRendition)
+            {
+                var audioDirectoryPath = Path.Combine(encodingDirectoryPath, "audio");
+                Directory.CreateDirectory(audioDirectoryPath);
+
+                List<FileBase> mediaFiles =
+                [
+                    CreateFile(uFileProvider, Path.Combine(audioDirectoryPath, "init_0.mp4"), "init of audio")
+                ];
+                for (var i = 0; i < segmentsByVariant; i++)
+                    mediaFiles.Add(CreateFile(
+                        uFileProvider,
+                        Path.Combine(audioDirectoryPath, $"{i}.m4s"),
+                        $"segment {i} of audio"));
+
+                var playlistFile = CreateFile(
+                    uFileProvider,
+                    Path.Combine(audioDirectoryPath, "playlist.m3u8"),
+                    $"#EXTM3U\n#EXT-X-MAP:URI=\"{mediaFiles[0].FileName}\"\n" +
+                    string.Concat(mediaFiles.Skip(1).Select(s => $"#EXTINF:6.0,\n{s.FileName}\n")) + "#EXT-X-ENDLIST\n");
+
+                audioRenditions.Add(new HlsAudioRendition(playlistFile, mediaFiles.ToArray()));
+            }
 
             // Create stream playlists with their segments.
             List<HlsVideoVariant> variants = [];
@@ -85,18 +112,23 @@ namespace Etherna.VideoImporter
             }
 
             // Create master playlist.
+            var audioGroup = withAudioRendition ? ",AUDIO=\"group_audio\"" : "";
             var masterFile = CreateFile(
                 uFileProvider,
                 Path.Combine(encodingDirectoryPath, "master.m3u8"),
-                "#EXTM3U\n" + string.Concat(variants.Select(v =>
-                    $"#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION={v.Width}x{v.Height}\n{v.QualityLabel}/playlist.m3u8\n")));
+                "#EXTM3U\n" +
+                (withAudioRendition ?
+                    "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"group_audio\",NAME=\"audio_0\",DEFAULT=YES,URI=\"audio/playlist.m3u8\"\n" :
+                    "") +
+                string.Concat(variants.Select(v =>
+                    $"#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION={v.Width}x{v.Height}{audioGroup}\n{v.QualityLabel}/playlist.m3u8\n")));
 
             return new HlsVideoEncoding(
                 duration ?? TimeSpan.FromSeconds(12),
                 encodingDirectoryPath,
                 masterFile,
                 variants.ToArray(),
-                []);
+                audioRenditions.ToArray());
         }
 
         public static IndexedVideo BuildIndexedVideo(

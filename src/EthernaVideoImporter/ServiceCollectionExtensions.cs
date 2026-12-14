@@ -47,10 +47,6 @@ namespace Etherna.VideoImporter
             {
                 cleanerOptions.IsDryRun = options.IsDryRun.IsFound;
             });
-            services.Configure<EncoderServiceOptions>(encoderOptions =>
-            {
-                encoderOptions.IncludeAudioTrack = false; //temporary disabled until https://etherna.atlassian.net/browse/EVI-21
-            });
             services.Configure<EthernaVideoImporterOptions>(videoImporterOptions =>
             {
                 videoImporterOptions.ApiKey = options.ApiKey.Value;

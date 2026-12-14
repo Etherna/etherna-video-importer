@@ -388,7 +388,7 @@ namespace Etherna.VideoImporter.Services
         public async Task UploadVideoAsync_DoesNotChunkAgainTheFilesAlreadyOnSwarm()
         {
             // Setup.
-            var video = await BuildHlsVideoAsync();
+            var video = await BuildHlsVideoAsync(withAudioRendition: true);
             var allFiles = GetAllFiles(video).ToArray();
             for (var i = 0; i < allFiles.Length; i++)
                 allFiles[i].SwarmReference = TestData.BuildReference(1000 + i);
@@ -501,6 +501,44 @@ namespace Etherna.VideoImporter.Services
                     It.IsAny<SwarmReference>(),
                     It.IsAny<CancellationToken>()),
                 Times.Never);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_PublishesTheAudioRenditionAsASourceOfTheManifest()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync(withAudioRendition: true);
+            var audioRendition = Assert.Single(Assert.IsType<HlsVideoEncoding>(video.VideoEncoding).AudioRenditions);
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            //the files of the rendition are uploaded with the ones of the variants
+            Assert.All(
+                audioRendition.MediaFiles.Prepend(audioRendition.PlaylistFile),
+                f => Assert.NotNull(f.SwarmReference));
+            await VerifyAllChunksUploadedAsync();
+
+            //its playlist is a source after the variants, without quality: the Dapp plays it as audio only
+            var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                video.EthernaPermalinkReference!.Value,
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.DirPath));
+            var manifest = publishedManifest.Manifest;
+            Assert.NotNull(manifest);
+            Assert.Equal(
+                [
+                    "sources/hls/master.m3u8",
+                    "sources/hls/360p/playlist.m3u8",
+                    "sources/hls/720p/playlist.m3u8",
+                    "sources/hls/audio/playlist.m3u8"
+                ],
+                manifest.VideoSources.Select(s => s.Uri.ToString()));
+            var audioSource = manifest.VideoSources.Last();
+            Assert.Equal(VideoType.Hls, audioSource.Metadata.VideoType);
+            Assert.Null(audioSource.Metadata.Quality);
+            Assert.Equal(audioRendition.TotalByteSize, audioSource.Metadata.TotalSourceSize);
         }
 
         [Fact]
@@ -977,13 +1015,15 @@ namespace Etherna.VideoImporter.Services
             bool withSubtitles = false,
             VideoMetadataBase? metadata = null,
             int segmentsByVariant = 2,
-            ThumbnailFile[]? thumbnails = null)
+            ThumbnailFile[]? thumbnails = null,
+            bool withAudioRendition = false)
         {
             var videoEncoding = TestData.BuildHlsVideoEncoding(
                 uFileProvider,
                 projectDirectory.EncodedDirectory.VideoDir.DirPath,
                 [(360, 640), (720, 1280)],
-                segmentsByVariant: segmentsByVariant);
+                segmentsByVariant: segmentsByVariant,
+                withAudioRendition: withAudioRendition);
 
             SubtitleFile[] subtitles = [];
             if (withSubtitles)
@@ -1048,9 +1088,16 @@ namespace Etherna.VideoImporter.Services
             {
                 yield return variant.EntryFile;
                 if (variant is HlsVideoVariant hlsVariant)
-                    foreach (var segment in hlsVariant.MediaFiles)
-                        yield return segment;
+                    foreach (var mediaFile in hlsVariant.MediaFiles)
+                        yield return mediaFile;
             }
+            if (video.VideoEncoding is HlsVideoEncoding hlsEncoding)
+                foreach (var audioRendition in hlsEncoding.AudioRenditions)
+                {
+                    yield return audioRendition.PlaylistFile;
+                    foreach (var mediaFile in audioRendition.MediaFiles)
+                        yield return mediaFile;
+                }
             foreach (var thumbnail in video.ThumbnailFiles)
                 yield return thumbnail;
             foreach (var subtitle in video.SubtitleFiles)

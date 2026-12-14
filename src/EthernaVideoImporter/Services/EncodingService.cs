@@ -16,10 +16,7 @@ using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Models.Domain.Directories;
-using Etherna.VideoImporter.Options;
-using Microsoft.Extensions.Options;
 using System;
-using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading.Tasks;
 using YoutubeExplode.Videos.ClosedCaptions;
@@ -28,19 +25,13 @@ namespace Etherna.VideoImporter.Services
 {
     internal sealed class EncodingService(
         IFFmpegService ffMpegService,
-        IIoService ioService,
-        IOptions<EncoderServiceOptions> options)
+        IIoService ioService)
         : IEncodingService
     {
         // Consts.
         public const VideoType DefaultVideoType = VideoType.Hls;
         public static readonly int[] ThumbnailHeightResolutions = [480, 960, 1280];
         public static readonly int[] VideoHeightResolutions = [360, 480, 720, 1080, 1440, 2160, 4320];
-
-        // Fields.
-        [SuppressMessage("CodeQuality", "IDE0052:Remove unread private members", Justification = "Will be used")]
-        [SuppressMessage("Performance", "CA1823:Avoid unused private fields")]
-        private readonly EncoderServiceOptions options = options.Value;
 
         // Methods.
         public async Task<SubtitleFile[]> EncodeSubtitlesFromSourceVariantAsync(
@@ -101,6 +92,9 @@ namespace Etherna.VideoImporter.Services
 
             foreach (var variant in encodedVideo.Variants)
                 ioService.WriteLine($"Encoded video variant {variant.Width}x{variant.Height}, size: {variant.TotalByteSize} byte");
+            if (encodedVideo is HlsVideoEncoding hlsEncoding)
+                foreach (var audioRendition in hlsEncoding.AudioRenditions)
+                    ioService.WriteLine($"Encoded audio rendition, size: {audioRendition.TotalByteSize} byte");
 
             return encodedVideo;
         }

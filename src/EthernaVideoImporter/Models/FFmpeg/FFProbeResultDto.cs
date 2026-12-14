@@ -22,6 +22,14 @@ namespace Etherna.VideoImporter.Models.FFmpeg
     internal sealed class FFProbeResultDto
     {
         // Classes.
+        internal sealed class DispositionResult
+        {
+            // Properties.
+            /// <summary>1 on a picture attached to the file, as the cover of an audio file, 0 otherwise</summary>
+            [JsonPropertyName("attached_pic")]
+            public int AttachedPic { get; set; }
+        }
+
         internal sealed class FormatResult
         {
             // Properties.
@@ -33,7 +41,17 @@ namespace Etherna.VideoImporter.Models.FFmpeg
         internal sealed class StreamResult
         {
             // Properties.
+            /// <summary>The average frame rate, as a fraction: 0/0 on a stream that has none</summary>
+            [JsonPropertyName("avg_frame_rate")]
+            public string? AvgFrameRate { get; set; }
+
+            [JsonPropertyName("codec_type")]
+            public string? CodecType { get; set; }
+
+            public DispositionResult? Disposition { get; set; }
+
             public int Height { get; set; }
+
             public int Width { get; set; }
         }
 
