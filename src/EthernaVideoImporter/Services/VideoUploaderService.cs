@@ -393,9 +393,9 @@ namespace Etherna.VideoImporter.Services
 
                 while (validSelection == false)
                 {
-                    ioService.WriteLine($"Confirm the batch purchase? Y to confirm, A to confirm all, N to deny [Y|a|n]");
-
-                    switch (ioService.ReadKey(cancellationToken))
+                    switch (ioService.ReadKey(
+                                "Confirm the batch purchase? Y to confirm, A to confirm all, N to deny [Y|a|n]",
+                                cancellationToken))
                     {
                         case { Key: ConsoleKey.Y }:
                         case { Key: ConsoleKey.Enter }:
