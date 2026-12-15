@@ -36,6 +36,9 @@ namespace Etherna.VideoImporter.Services
         IUFileProvider uFileProvider)
         : IReceiptService
     {
+        // Consts.
+        private const string TemporaryFileExtension = ".tmp";
+
         // Methods.
         public async Task CompleteContentChunksAsync(
             SourceVideo video,
@@ -88,6 +91,19 @@ namespace Etherna.VideoImporter.Services
             projectDirectory.SourceDirectory.DeleteIfExists();
         }
 
+        public async Task SavePostageBatchAsync(
+            PostageBatchReceiptDto receipt,
+            ProjectDirectory projectDirectory)
+        {
+            ArgumentNullException.ThrowIfNull(projectDirectory);
+            ArgumentNullException.ThrowIfNull(receipt);
+
+            await WriteReceiptAsync(
+                receipt,
+                projectDirectory.ChunksDirectory.PostageBatchReceiptPath,
+                ReceiptJsonSerializerContext.Default.PostageBatchReceiptDto);
+        }
+
         public Task<DownloadReceiptDto?> TryGetDownloadAsync(ProjectDirectory projectDirectory)
         {
             ArgumentNullException.ThrowIfNull(projectDirectory);
@@ -123,6 +139,15 @@ namespace Etherna.VideoImporter.Services
 
             ioService.WriteLine("Video already encoded by a run before");
             return await BuildVideoAsync(receipt, videoMetadata, projectDirectory);
+        }
+
+        public Task<PostageBatchReceiptDto?> TryGetPostageBatchAsync(ProjectDirectory projectDirectory)
+        {
+            ArgumentNullException.ThrowIfNull(projectDirectory);
+
+            return TryReadReceiptAsync(
+                projectDirectory.ChunksDirectory.PostageBatchReceiptPath,
+                ReceiptJsonSerializerContext.Default.PostageBatchReceiptDto);
         }
 
         public async Task<SourceVideo?> TryGetVideoInChunksAsync(
@@ -330,7 +355,7 @@ namespace Etherna.VideoImporter.Services
             JsonTypeInfo<TReceipt> jsonTypeInfo)
         {
             //in one move: a receipt that is there is complete
-            var temporaryPath = receiptPath + ".tmp";
+            var temporaryPath = receiptPath + TemporaryFileExtension;
             await File.WriteAllTextAsync(temporaryPath, JsonSerializer.Serialize(receipt, jsonTypeInfo));
             File.Move(temporaryPath, receiptPath, overwrite: true);
         }

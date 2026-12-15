@@ -20,6 +20,7 @@ namespace Etherna.VideoImporter.Models.Domain.Directories
     {
         // Consts.
         public const string DirName = "chunks";
+        public const string PostageBatchReceiptFileName = "batch.json";
 
         // Constructor.
         public ChunksDirectory(string parentDirPath)
@@ -39,6 +40,12 @@ namespace Etherna.VideoImporter.Models.Domain.Directories
         /// The chunks of the manifest of the video, made again by every run
         /// </summary>
         public ManifestChunksDirectory ManifestDir { get; }
+
+        /// <summary>
+        /// The receipt of the postage batch bought for the chunks. It is with them since it is of no use without: the
+        /// batch has no place for other ones
+        /// </summary>
+        public string PostageBatchReceiptPath => Path.Combine(DirPath, PostageBatchReceiptFileName);
 
         /// <summary>
         /// The receipt of the chunks of the files of the video, written when they are all there

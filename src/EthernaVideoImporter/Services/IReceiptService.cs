@@ -56,6 +56,13 @@ namespace Etherna.VideoImporter.Services
             ProjectDirectory projectDirectory);
 
         /// <summary>
+        /// Save the postage batch of the chunks of a video
+        /// </summary>
+        Task SavePostageBatchAsync(
+            PostageBatchReceiptDto receipt,
+            ProjectDirectory projectDirectory);
+
+        /// <summary>
         /// The completed download of a YouTube video, null when there is none. Its file is deleted once the video is
         /// encoded
         /// </summary>
@@ -68,6 +75,11 @@ namespace Etherna.VideoImporter.Services
             VideoMetadataBase videoMetadata,
             string[]? sourceState,
             ProjectDirectory projectDirectory);
+
+        /// <summary>
+        /// The postage batch that a run bought for the chunks of a video, null when there is none
+        /// </summary>
+        Task<PostageBatchReceiptDto?> TryGetPostageBatchAsync(ProjectDirectory projectDirectory);
 
         /// <summary>
         /// The video whose files a run put in chunks, when this run would make the same, else null: the chunks are

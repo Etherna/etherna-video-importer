@@ -69,6 +69,7 @@ namespace Etherna.VideoImporter.Services
                 new Hasher(),
                 ioServiceMock.Object,
                 Microsoft.Extensions.Options.Options.Create(new VideoUploaderServiceOptions()),
+                receiptService,
                 TimeProvider.System,
                 new VideoManifestService(chunkService),
                 new VideoMappingService(new HlsService(uFileProvider), uFileProvider));

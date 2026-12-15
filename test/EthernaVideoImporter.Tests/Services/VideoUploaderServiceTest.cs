@@ -19,6 +19,7 @@ using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Gateway.Services;
 using Etherna.Sdk.Users.Index.Clients;
+using Etherna.SwarmSdk.Exceptions;
 using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Models;
@@ -26,6 +27,7 @@ using Etherna.SwarmSdk.Services;
 using Etherna.SwarmSdk.Stores;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
+using Etherna.VideoImporter.Models.Receipts;
 using Etherna.VideoImporter.Options;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
@@ -47,6 +49,7 @@ namespace Etherna.VideoImporter.Services
         // Consts.
         private static readonly PostageBatchId BoughtBatchId = PostageBatchId.FromString(new string('b', 64));
         private static readonly Version CurrentVersion = new(0, 4, 0, 0);
+        private static readonly PostageBatchId KeptBatchId = PostageBatchId.FromString(new string('a', 64));
         private const string NewIndexId = "new-index-id";
         private static readonly string OwnerAddress = TestData.OwnerAddress.ToString();
         private const string PublishedSourceName = "test-published-source";
@@ -61,6 +64,7 @@ namespace Etherna.VideoImporter.Services
         private readonly Mock<IIoService> ioServiceMock = new();
         private readonly ProjectDirectory projectDirectory;
         private readonly List<(int Depth, BzzValue Amount)> purchasedBatches = [];
+        private readonly ReceiptService receiptService;
         private readonly TempDirectory tempDirectory = new();
         private readonly IUFileProvider uFileProvider = TestData.BuildUFileProvider();
         private readonly List<(SwarmChunk[] Chunks, PostageBatchId BatchId)> uploadedChunkBatches = [];
@@ -71,6 +75,7 @@ namespace Etherna.VideoImporter.Services
         public VideoUploaderServiceTest()
         {
             projectDirectory = new WorkingDirectory(tempDirectory.DirPath).GetProjectDirectory("video");
+            receiptService = new ReceiptService(Mock.Of<IEncodingService>(), ioServiceMock.Object, uFileProvider);
             videoManifestService = new VideoManifestService(chunkService);
 
             appVersionServiceMock.SetupGet(s => s.CurrentVersion).Returns(CurrentVersion);
@@ -240,13 +245,7 @@ namespace Etherna.VideoImporter.Services
             gatewayServiceMock.SetupGet(g => g.IsDryMode).Returns(true);
             var videoUploaderService = BuildVideoUploaderService();
             await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
-            for (var i = 0; i < 100; i++)
-                await File.WriteAllTextAsync(
-                    Path.Combine(
-                        projectDirectory.ChunksDirectory.ContentDir.DirPath,
-                        TestData.BuildReference(i) + LocalDirectoryChunkStore.CacFileExtension),
-                    "",
-                    TestContext.Current.CancellationToken);
+            await FillContentBucketAsync(100);
 
             // Action.
             await videoUploaderService.UploadVideoAsync(
@@ -839,12 +838,13 @@ namespace Etherna.VideoImporter.Services
         public async Task UploadVideoAsync_UploadsNoChunkOfTheManifestThatAnUploadBeforeLeft()
         {
             // Setup.
-            //an upload that fails, then another one of the same chunks with a new title
+            //an upload that doesn't complete, then another one of the same chunks with a new title, which takes its batch
             var video = await BuildHlsVideoAsync();
             var videoUploaderService = BuildVideoUploaderService();
             await UploadAsync(videoUploaderService, video, false, false);
             var firstManifestReference = video.EthernaPermalinkReference!.Value;
             uploadedChunkBatches.Clear();
+            SetupPostageBatch(TimeSpan.FromDays(365), 24, batchId: BoughtBatchId);
             var renamedVideo = new SourceVideo(
                 new TestVideoMetadata(
                     videoProviderMock.Object,
@@ -871,6 +871,13 @@ namespace Etherna.VideoImporter.Services
             Assert.DoesNotContain(
                 uploadedChunkBatches.SelectMany(b => b.Chunks),
                 c => c.Hash == firstManifestReference.Hash);
+            Assert.Single(purchasedBatches);
+            Assert.All(uploadedChunkBatches, b => Assert.Equal(BoughtBatchId, b.BatchId));
+
+            //the chunks of both the manifests are in the batch
+            var receipt = await receiptService.TryGetPostageBatchAsync(projectDirectory);
+            Assert.Contains(firstManifestReference.Hash.ToString(), receipt!.ManifestChunkHashes);
+            Assert.Contains(renamedVideo.EthernaPermalinkReference!.Value.Hash.ToString(), receipt.ManifestChunkHashes);
         }
 
         [Fact]
@@ -958,6 +965,7 @@ namespace Etherna.VideoImporter.Services
                 ioServiceMock.Object,
                 Microsoft.Extensions.Options.Options.Create(
                     new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true }),
+                receiptService,
                 TimeProvider.System,
                 videoManifestService,
                 videoMappingService);
@@ -1025,6 +1033,294 @@ namespace Etherna.VideoImporter.Services
 
             //only the chunks of the new manifest are uploaded
             Assert.InRange(fakeSwarm.UploadedChunkHashes.Count - contentChunksCount, 1, contentChunksCount - 1);
+        }
+
+        [Theory]
+        [InlineData("still good", true)]
+        [InlineData("lasting half of a new one", true)]
+        [InlineData("lasting less than half of a new one", false)]
+        [InlineData("too small", false)]
+        [InlineData("not usable", false)]
+        [InlineData("not existing", false)]
+        [InlineData("not found, as an expired one", false)]
+        public async Task UploadVideoAsync_TakesAgainTheBatchOfARunBeforeOnlyWhenItIsStillGood(
+            string batchState,
+            bool isTakenAgain)
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions
+            {
+                AcceptPurchaseOfAllBatches = true,
+                TtlPostageStamp = TimeSpan.FromDays(100)
+            });
+            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            await SavePostageBatchAsync();
+            SetupPostageBatch(
+                batchState switch
+                {
+                    "lasting half of a new one" => TimeSpan.FromDays(50),
+                    "lasting less than half of a new one" => TimeSpan.FromDays(49),
+                    _ => TimeSpan.FromDays(99)
+                },
+                depth: batchState == "too small" ? PostageBatch.MinDepth : 24,
+                exists: batchState != "not existing",
+                isUsable: batchState != "not usable",
+                statusCode: batchState == "not found, as an expired one" ? 404 : null);
+
+            //the chunks of the video need more than the smallest batch
+            await FillContentBucketAsync(4);
+            gatewayServiceMock.SetupGet(g => g.IsDryMode).Returns(true);
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            Assert.Equal(isTakenAgain ? 0 : 1, purchasedBatches.Count);
+            ethernaIndexClientMock.Verify(
+                c => c.PublishNewVideoAsync(
+                    video.EthernaPermalinkReference!.Value,
+                    isTakenAgain ? KeptBatchId : BoughtBatchId,
+                    It.IsAny<CancellationToken>()),
+                Times.Once);
+        }
+
+        [Theory]
+        [InlineData(22, false)]
+        [InlineData(23, true)]
+        public async Task UploadVideoAsync_CountsInTheBatchOfARunBeforeTheFilesItCanHold(
+            int batchDepth,
+            bool isTakenAgain)
+        {
+            // Setup.
+            //a run before bought the batch for the files of the video, and 100 of their chunks take a bucket that needs
+            //128 places. This run uploads the manifest alone
+            var video = await BuildHlsVideoAsync();
+            var videoUploaderService = BuildVideoUploaderService();
+            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            await FillContentBucketAsync(100);
+            await SavePostageBatchAsync();
+            SetupPostageBatch(TimeSpan.FromDays(365), batchDepth);
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, true, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            //a new batch is for the manifest alone
+            var receipt = await receiptService.TryGetPostageBatchAsync(projectDirectory);
+            Assert.NotNull(receipt);
+            Assert.Equal((isTakenAgain ? KeptBatchId : BoughtBatchId).ToString(), receipt.BatchId);
+            Assert.All(purchasedBatches, b => Assert.InRange(b.Depth, PostageBatch.MinDepth, batchDepth - 1));
+            Assert.Equal(isTakenAgain ? 0 : 1, purchasedBatches.Count);
+        }
+
+        [Theory]
+        [InlineData(22, false)]
+        [InlineData(23, true)]
+        public async Task UploadVideoAsync_CountsInTheBatchOfARunBeforeTheManifestsItUploaded(
+            int batchDepth,
+            bool isTakenAgain)
+        {
+            // Setup.
+            //the manifests of the runs before took 100 places of a bucket, which needs 128 of them
+            var video = await BuildHlsVideoAsync();
+            var videoUploaderService = BuildVideoUploaderService();
+            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            string[] stampedHashes = [.. Enumerable.Range(0, 100).Select(i => TestData.BuildReference(i).ToString())];
+            await SavePostageBatchAsync(manifestChunkHashes: stampedHashes);
+            SetupPostageBatch(TimeSpan.FromDays(365), batchDepth);
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(video, false, false, false, OwnerAddress, projectDirectory);
+
+            // Assert.
+            //a new batch has none of them, and the receipt keeps count of all the ones in the batch
+            var receipt = await receiptService.TryGetPostageBatchAsync(projectDirectory);
+            Assert.NotNull(receipt);
+            Assert.Equal((isTakenAgain ? KeptBatchId : BoughtBatchId).ToString(), receipt.BatchId);
+            Assert.Contains(video.EthernaPermalinkReference!.Value.Hash.ToString(), receipt.ManifestChunkHashes);
+            Assert.Equal(isTakenAgain ? 100 : 0, receipt.ManifestChunkHashes.Intersect(stampedHashes).Count());
+            Assert.All(purchasedBatches, b => Assert.InRange(b.Depth, PostageBatch.MinDepth, batchDepth - 1));
+            Assert.Equal(isTakenAgain ? 0 : 1, purchasedBatches.Count);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_TakesAgainABatchWhosePurchaseWasInterrupted()
+        {
+            // Setup.
+            //the batch is created, and the run stops while it waits for it to be usable
+            var video = await BuildHlsVideoAsync();
+            var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+            var videoUploaderService = BuildVideoUploaderService(timeProvider: timeProvider);
+            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            gatewayServiceMock
+                .Setup(g => g.BuyPostageBatchAsync(
+                    It.IsAny<BzzValue>(),
+                    It.IsAny<int>(),
+                    It.IsAny<string?>(),
+                    It.IsAny<bool?>(),
+                    It.IsAny<ulong?>(),
+                    It.IsAny<XDaiValue?>(),
+                    It.IsAny<Action?>(),
+                    It.IsAny<Action<PostageBatchId>?>(),
+                    It.IsAny<Action?>(),
+                    It.IsAny<Action?>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback(new InvocationAction(invocation =>
+                    ((Action<PostageBatchId>)invocation.Arguments[7]!)(KeptBatchId)))
+                .ThrowsAsync(new TimeoutException("the batch is not usable yet"));
+            await Assert.ThrowsAsync<TimeoutException>(() => videoUploaderService.UploadVideoAsync(
+                video, false, false, false, OwnerAddress, projectDirectory));
+
+            //then the node doesn't know the batch yet, then it refuses to give it while it isn't usable, which the
+            //gateway answers with the error of the node, then it is usable
+            var readsCount = 0;
+            gatewayServiceMock
+                .Setup(g => g.GetPostageBatchAsync(KeptBatchId, It.IsAny<CancellationToken>()))
+                .Returns(() => ++readsCount switch
+                {
+                    1 => Task.FromException<PostageBatchResponse>(BuildApiException(404)),
+                    2 => Task.FromResult(BuildPostageBatchResponse(
+                        TimeSpan.Zero, 24, exists: false, isUsable: false, error: "batch not usable")),
+                    _ => Task.FromResult(BuildPostageBatchResponse(TimeSpan.FromDays(365), 24))
+                });
+
+            // Action.
+            var uploadTask = videoUploaderService.UploadVideoAsync(
+                video, false, false, false, OwnerAddress, projectDirectory);
+            while (!uploadTask.IsCompleted)
+            {
+                timeProvider.Advance(TimeSpan.FromSeconds(1));
+                await Task.Delay(5, TestContext.Current.CancellationToken);
+            }
+            await uploadTask;
+
+            // Assert.
+            Assert.Equal(3, readsCount);
+            Assert.NotEmpty(uploadedChunkBatches);
+            Assert.All(uploadedChunkBatches, b => Assert.Equal(KeptBatchId, b.BatchId));
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_EndsAnInterruptedPurchaseOnceItsBatchIsSaved()
+        {
+            // Setup.
+            //the batch is created, the purchase fails while it is saved
+            var video = await BuildHlsVideoAsync();
+            var savingCompletion = new TaskCompletionSource();
+            var receiptServiceMock = new Mock<IReceiptService>();
+            receiptServiceMock
+                .Setup(r => r.SavePostageBatchAsync(It.IsAny<PostageBatchReceiptDto>(), projectDirectory))
+                .Returns(savingCompletion.Task);
+            var videoUploaderService = BuildVideoUploaderService(customReceiptService: receiptServiceMock.Object);
+            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            gatewayServiceMock
+                .Setup(g => g.BuyPostageBatchAsync(
+                    It.IsAny<BzzValue>(),
+                    It.IsAny<int>(),
+                    It.IsAny<string?>(),
+                    It.IsAny<bool?>(),
+                    It.IsAny<ulong?>(),
+                    It.IsAny<XDaiValue?>(),
+                    It.IsAny<Action?>(),
+                    It.IsAny<Action<PostageBatchId>?>(),
+                    It.IsAny<Action?>(),
+                    It.IsAny<Action?>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback(new InvocationAction(invocation =>
+                    ((Action<PostageBatchId>)invocation.Arguments[7]!)(BoughtBatchId)))
+                .ThrowsAsync(new TimeoutException("the batch is not usable yet"));
+
+            // Action.
+            var uploadTask = videoUploaderService.UploadVideoAsync(
+                video, false, false, false, OwnerAddress, projectDirectory);
+            await Task.WhenAny(uploadTask, Task.Delay(500, TestContext.Current.CancellationToken));
+
+            // Assert.
+            //the next run finds the batch
+            Assert.False(uploadTask.IsCompleted);
+            savingCompletion.SetResult();
+            await Assert.ThrowsAsync<TimeoutException>(() => uploadTask);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task UploadVideoAsync_FailsWithoutBuyingWhenTheBatchOfARunBeforeCanNotBeRead(bool isRequestFailed)
+        {
+            // Setup.
+            //the node answers with an error, or it knows the batch but can't read it now
+            var video = await BuildHlsVideoAsync();
+            var videoUploaderService = BuildVideoUploaderService();
+            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            await SavePostageBatchAsync();
+            SetupPostageBatch(
+                TimeSpan.Zero,
+                24,
+                statusCode: isRequestFailed ? 500 : null,
+                error: isRequestFailed ? null : "node unreachable");
+
+            // Assert.
+            //the batch is paid: the next run looks for it again
+            await Assert.ThrowsAnyAsync<Exception>(() => videoUploaderService.UploadVideoAsync(
+                video, false, false, false, OwnerAddress, projectDirectory));
+            Assert.Empty(purchasedBatches);
+            Assert.Empty(uploadedChunkBatches);
+            Assert.Equal(
+                KeptBatchId.ToString(),
+                (await receiptService.TryGetPostageBatchAsync(projectDirectory))?.BatchId);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_GoesOnWhenTheBatchCanNotBeSaved()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            var receiptServiceMock = new Mock<IReceiptService>();
+            receiptServiceMock
+                .Setup(r => r.SavePostageBatchAsync(It.IsAny<PostageBatchReceiptDto>(), projectDirectory))
+                .ThrowsAsync(new IOException("disk full"));
+            var videoUploaderService = BuildVideoUploaderService(customReceiptService: receiptServiceMock.Object);
+
+            // Action.
+            await UploadAsync(videoUploaderService, video, false, false);
+
+            // Assert.
+            //the batch is paid
+            await VerifyAllChunksUploadedAsync();
+            ioServiceMock.Verify(
+                io => io.WriteErrorLine(It.Is<string>(s => s.Contains(BoughtBatchId.ToString(), StringComparison.Ordinal))),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_SavesNoBatchInDryMode()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            gatewayServiceMock.SetupGet(g => g.IsDryMode).Returns(true);
+
+            // Action.
+            await UploadAsync(BuildVideoUploaderService(), video, false, false);
+
+            // Assert.
+            Assert.Null(await receiptService.TryGetPostageBatchAsync(projectDirectory));
+        }
+
+        [Fact]
+        public async Task CreateContentChunksAsync_LeavesNoBatchOfOtherChunks()
+        {
+            // Setup.
+            //the batch has no place for other chunks than the ones it was bought for
+            var video = await BuildHlsVideoAsync();
+            projectDirectory.ChunksDirectory.CreateDirectory();
+            await SavePostageBatchAsync();
+
+            // Action.
+            await BuildVideoUploaderService().CreateContentChunksAsync(video, projectDirectory);
+
+            // Assert.
+            Assert.Null(await receiptService.TryGetPostageBatchAsync(projectDirectory));
         }
 
         [Fact]
@@ -1138,7 +1434,8 @@ namespace Etherna.VideoImporter.Services
 
         private VideoUploaderService BuildVideoUploaderService(
             VideoUploaderServiceOptions? options = null,
-            TimeProvider? timeProvider = null) =>
+            TimeProvider? timeProvider = null,
+            IReceiptService? customReceiptService = null) =>
             new(
                 appVersionServiceMock.Object,
                 chunkService,
@@ -1148,9 +1445,48 @@ namespace Etherna.VideoImporter.Services
                 ioServiceMock.Object,
                 Microsoft.Extensions.Options.Options.Create(
                     options ?? new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true }),
+                customReceiptService ?? receiptService,
                 timeProvider ?? TimeProvider.System,
                 videoManifestService,
                 new VideoMappingService(new HlsService(uFileProvider), uFileProvider));
+
+        private static SwarmSdkApiException BuildApiException(int statusCode) =>
+            new("the request failed", statusCode, null, new Dictionary<string, IEnumerable<string>>(), null);
+
+        private static PostageBatchResponse BuildPostageBatchResponse(
+            TimeSpan ttl,
+            int depth,
+            bool exists = true,
+            bool isUsable = true,
+            string? error = null) =>
+            new(
+                new PostageBatch(
+                    KeptBatchId,
+                    BzzValue.FromPlurDecimal(1),
+                    1,
+                    depth,
+                    exists,
+                    false,
+                    isUsable,
+                    null,
+                    ttl,
+                    0),
+                error);
+
+        /// <summary>
+        /// Add chunks to the ones of the files of the video, all in the same bucket: their hashes start with the same 16
+        /// bits. They have no content, so they can't be uploaded
+        /// </summary>
+        private async Task FillContentBucketAsync(int chunksCount)
+        {
+            for (var i = 0; i < chunksCount; i++)
+                await File.WriteAllTextAsync(
+                    Path.Combine(
+                        projectDirectory.ChunksDirectory.ContentDir.DirPath,
+                        TestData.BuildReference(i) + LocalDirectoryChunkStore.CacFileExtension),
+                    "",
+                    TestContext.Current.CancellationToken);
+        }
 
         private static IEnumerable<FileBase> GetAllFiles(SourceVideo video)
         {
@@ -1181,6 +1517,36 @@ namespace Etherna.VideoImporter.Services
         /// </summary>
         private static DateTimeOffset GetCurrentManifestDateTime() =>
             DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+        /// <summary>
+        /// Save a batch that a run of the day before bought
+        /// </summary>
+        private Task SavePostageBatchAsync(string[]? manifestChunkHashes = null) =>
+            receiptService.SavePostageBatchAsync(
+                new PostageBatchReceiptDto
+                {
+                    BatchId = KeptBatchId.ToString(),
+                    CreatedAt = DateTimeOffset.UtcNow.AddDays(-1),
+                    ManifestChunkHashes = manifestChunkHashes ?? []
+                },
+                projectDirectory);
+
+        /// <summary>
+        /// Set what the gateway answers for the batch of a run before
+        /// </summary>
+        private void SetupPostageBatch(
+            TimeSpan ttl,
+            int depth,
+            bool exists = true,
+            bool isUsable = true,
+            int? statusCode = null,
+            string? error = null,
+            PostageBatchId? batchId = null) =>
+            gatewayServiceMock
+                .Setup(g => g.GetPostageBatchAsync(batchId ?? KeptBatchId, It.IsAny<CancellationToken>()))
+                .Returns(() => statusCode is null ?
+                    Task.FromResult(BuildPostageBatchResponse(ttl, depth, exists, isUsable, error)) :
+                    Task.FromException<PostageBatchResponse>(BuildApiException(statusCode.Value)));
 
         /// <summary>
         /// Upload a video with the chunks of its files

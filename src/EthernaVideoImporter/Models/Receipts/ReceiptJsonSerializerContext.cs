@@ -17,6 +17,7 @@ using System.Text.Json.Serialization;
 namespace Etherna.VideoImporter.Models.Receipts
 {
     [JsonSerializable(typeof(DownloadReceiptDto))]
+    [JsonSerializable(typeof(PostageBatchReceiptDto))]
     [JsonSerializable(typeof(VideoReceiptDto))]
     [JsonSourceGenerationOptions(
         PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
