@@ -542,8 +542,8 @@ namespace Etherna.VideoImporter.Services
 
             // Read the batch.
             //a batch is known to the node, and usable, only some time after its creation: a run stopped meanwhile left
-            //a good one. Until it is usable the node refuses to give its details, and the gateway answers with an
-            //error, which is waited out as the purchase does
+            //a good one. Until then the node doesn't find it, then gives it as not usable: it is waited for as the
+            //purchase does, also while the gateway answers it with the error of a node that can't read it now
             PostageBatch? batch = null;
             var remainingCreationTime = createdAt + PostageBatchUsablePoller.DefaultTimeout - timeProvider.GetUtcNow();
             if (remainingCreationTime > TimeSpan.Zero)

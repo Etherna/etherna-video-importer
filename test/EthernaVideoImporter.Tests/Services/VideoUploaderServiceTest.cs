@@ -1330,16 +1330,17 @@ namespace Etherna.VideoImporter.Services
                 video, false, false, false, OwnerAddress, projectDirectory,
                 TestContext.Current.CancellationToken));
 
-            //then the node doesn't know the batch yet, then it refuses to give it while it isn't usable, which the
-            //gateway answers with the error of the node, then it is usable
+            //then the node doesn't know the batch yet, then it gives it as not usable, then it can't read it, which
+            //the gateway answers with the error of the node, then the batch is usable
             var readsCount = 0;
             gatewayServiceMock
                 .Setup(g => g.GetPostageBatchAsync(KeptBatchId, It.IsAny<CancellationToken>()))
                 .Returns(() => ++readsCount switch
                 {
                     1 => Task.FromException<PostageBatchResponse>(BuildApiException(404)),
-                    2 => Task.FromResult(BuildPostageBatchResponse(
-                        TimeSpan.Zero, 24, exists: false, isUsable: false, error: "batch not usable")),
+                    2 => Task.FromResult(BuildPostageBatchResponse(TimeSpan.Zero, 0, isUsable: false)),
+                    3 => Task.FromResult(BuildPostageBatchResponse(
+                        TimeSpan.Zero, 24, exists: false, isUsable: false, error: "node unreachable")),
                     _ => Task.FromResult(BuildPostageBatchResponse(TimeSpan.FromDays(365), 24))
                 });
 
@@ -1355,7 +1356,7 @@ namespace Etherna.VideoImporter.Services
             await uploadTask;
 
             // Assert.
-            Assert.Equal(3, readsCount);
+            Assert.Equal(4, readsCount);
             Assert.NotEmpty(uploadedChunkBatches);
             Assert.All(uploadedChunkBatches, b => Assert.Equal(KeptBatchId, b.BatchId));
         }
