@@ -17,6 +17,7 @@ using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Gateway.Services;
 using Etherna.Sdk.Users.Index.Clients;
+using Etherna.SwarmSdk.Exceptions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Hashing.Postage;
 using Etherna.SwarmSdk.Models;
@@ -25,6 +26,7 @@ using Etherna.SwarmSdk.Stores;
 using Etherna.VideoImporter.Extensions;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
+using Etherna.VideoImporter.Models.Receipts;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Utilities;
 using Microsoft.Extensions.Options;
@@ -48,6 +50,7 @@ namespace Etherna.VideoImporter.Services
         Hasher hasher,
         IIoService ioService,
         IOptions<VideoUploaderServiceOptions> options,
+        IReceiptService receiptService,
         TimeProvider timeProvider,
         IVideoManifestService videoManifestService,
         IVideoMappingService videoMappingService)
@@ -56,6 +59,12 @@ namespace Etherna.VideoImporter.Services
         // Const.
         private const int BeeMaxRetry = 10;
         public const ushort ChunkBatchMaxSize = 500;
+
+        /// <summary>
+        /// The time that a postage batch bought by a run before must still last to be used again, as a fraction of the
+        /// one that a new batch is bought for
+        /// </summary>
+        public const double MinReusedPostageBatchTtlFactor = 0.5;
         private readonly TimeSpan UploadRetryTimeSpan = TimeSpan.FromSeconds(5);
 
         // Fields.
@@ -231,12 +240,15 @@ namespace Etherna.VideoImporter.Services
                 videoManifest,
                 manifestChunksStore.DirectoryPath,
                 postageStampIssuer: stampIssuer);
-            chunkFiles.AddRange((await manifestChunksStore.GetAllHashesAsync())
-                .Select(hash => GetChunkFilePath(manifestChunksStore, hash)));
+            var manifestChunkHashes = (await manifestChunksStore.GetAllHashesAsync()).ToArray();
+            chunkFiles.AddRange(manifestChunkHashes.Select(hash => GetChunkFilePath(manifestChunksStore, hash)));
             video.EthernaPermalinkReference = videoManifestReference;
             
-            // Create new batch if required.
-            batchId ??= await CreatePostageBatchAsync(stampIssuer.Buckets.RequiredPostageBatchDepth);
+            // Take the batch of a run before, or create a new one, if required.
+            batchId ??= await GetPostageBatchAsync(
+                stampIssuer.Buckets.RequiredPostageBatchDepth,
+                manifestChunkHashes.Select(hash => hash.ToString()).ToArray(),
+                projectDirectory);
             
             // Upload chunks. Pin only video manifest hash, if required.
             ioService.WriteLine($"Start uploading {chunkFiles.Count} chunks...");
@@ -342,7 +354,9 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
-        private async Task<PostageBatchId> CreatePostageBatchAsync(int batchDepth)
+        private async Task<PostageBatchId> CreatePostageBatchAsync(
+            int batchDepth,
+            Action<PostageBatchId> onBatchCreated)
         {
             var chainState = await gatewayService.GetChainStateAsync();
             ioService.WriteLine($"Current chain price: {chainState.CurrentPrice.ToPlurString()}");
@@ -385,7 +399,11 @@ namespace Etherna.VideoImporter.Services
                 batchDepth,
                 label: null,
                 onWaitingBatchCreation: () => ioService.Write("Waiting for batch created... (it may take a while)"),
-                onBatchCreated: _ => ioService.WriteLine(". Done"),
+                onBatchCreated: id =>
+                {
+                    ioService.WriteLine(". Done");
+                    onBatchCreated(id);
+                },
                 onWaitingBatchUsable: () => ioService.Write("Waiting for batch being usable... (it may take a while)"),
                 onBatchUsable: () => ioService.WriteLine(". Done"));
             ioService.WriteLine($"Postage batch: {batchId}");
@@ -394,6 +412,145 @@ namespace Etherna.VideoImporter.Services
 
         private static string GetChunkFilePath(LocalDirectoryChunkStore chunkStore, SwarmHash hash) =>
             Path.Combine(chunkStore.DirectoryPath, hash + LocalDirectoryChunkStore.CacFileExtension);
+
+        /// <summary>
+        /// Get the postage batch for the chunks of a video: the one that a run before bought for them, when it can
+        /// still be used, else a new one
+        /// </summary>
+        /// <param name="newBatchDepth">The depth of a new batch, for the chunks to upload</param>
+        /// <param name="manifestChunkHashes">The hashes of the chunks of the manifest</param>
+        /// <param name="projectDirectory">The directory of the video</param>
+        private async Task<PostageBatchId> GetPostageBatchAsync(
+            int newBatchDepth,
+            string[] manifestChunkHashes,
+            ProjectDirectory projectDirectory)
+        {
+            // Take the batch of a run before.
+            var receipt = await receiptService.TryGetPostageBatchAsync(projectDirectory);
+            if (receipt is not null)
+            {
+                //it is judged on every chunk it can hold: the ones of the files in the directory, which a run before can
+                //have stamped with it also when this one uploads the manifest alone, and the ones of the manifest of each
+                //run. The node gives a chunk the stamp it already has in the batch, so the ones uploaded again take no
+                //more place
+                HashSet<SwarmHash> heldChunkHashes =
+                    [.. receipt.ManifestChunkHashes.Union(manifestChunkHashes).Select(SwarmHash.FromString)];
+                if (projectDirectory.ChunksDirectory.ContentDir.Exists())
+                    heldChunkHashes.UnionWith(await new LocalDirectoryChunkStore(
+                        projectDirectory.ChunksDirectory.ContentDir.DirPath).GetAllHashesAsync());
+                var heldChunksIssuer = new PostageStampIssuer(PostageBatch.MaxDepthInstance);
+                foreach (var hash in heldChunkHashes)
+                    heldChunksIssuer.IncrementBucketCount(hash);
+
+                var batchId = PostageBatchId.FromString(receipt.BatchId);
+                if (await CanReusePostageBatchAsync(
+                        batchId,
+                        receipt.CreatedAt,
+                        heldChunksIssuer.Buckets.RequiredPostageBatchDepth))
+                {
+                    await SavePostageBatchAsync(
+                        batchId,
+                        receipt.CreatedAt,
+                        receipt.ManifestChunkHashes.Union(manifestChunkHashes).ToArray());
+                    return batchId;
+                }
+            }
+
+            // Create a new batch.
+            //it is saved as soon as it is created, while the purchase waits for it to be usable: a run stopped meanwhile
+            //leaves it to the next one. The purchase tells it with no wait for the saving, which ends with the purchase
+            Task? savingTask = null;
+            try
+            {
+                return await CreatePostageBatchAsync(
+                    newBatchDepth,
+                    id => savingTask = SavePostageBatchAsync(id, timeProvider.GetUtcNow(), manifestChunkHashes));
+            }
+            finally
+            {
+                if (savingTask is not null)
+                    await savingTask;
+            }
+
+            async Task SavePostageBatchAsync(
+                PostageBatchId batchId,
+                DateTimeOffset createdAt,
+                string[] stampedManifestChunkHashes)
+            {
+                //in dry mode no batch is bought
+                if (gatewayService.IsDryMode)
+                    return;
+
+                //the batch is paid: the upload goes on with it, also when it can't be saved for another run
+                try
+                {
+                    await receiptService.SavePostageBatchAsync(
+                        new PostageBatchReceiptDto
+                        {
+                            BatchId = batchId.ToString(),
+                            CreatedAt = createdAt,
+                            ManifestChunkHashes = stampedManifestChunkHashes
+                        },
+                        projectDirectory);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    ioService.WriteErrorLine(
+                        $"Warning: unable to save the postage batch {batchId}, another run will not take it again");
+                    ioService.WriteException(e);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Check if a batch that a run before bought can still be used. A failure to read it is not a batch to
+        /// replace: it fails the upload, and the next run looks for it again
+        /// </summary>
+        private async Task<bool> CanReusePostageBatchAsync(
+            PostageBatchId batchId,
+            DateTimeOffset createdAt,
+            int requiredDepth)
+        {
+            ioService.WriteLine($"Found postage batch {batchId} bought by a run before");
+
+            // Read the batch.
+            //a batch is known to the node, and usable, only some time after its creation: a run stopped meanwhile left
+            //a good one. Until it is usable the node refuses to give its details, and the gateway answers with an
+            //error, which is waited out as the purchase does
+            PostageBatch? batch = null;
+            var remainingCreationTime = createdAt + PostageBatchUsablePoller.DefaultTimeout - timeProvider.GetUtcNow();
+            if (remainingCreationTime > TimeSpan.Zero)
+                batch = await PostageBatchUsablePoller.WaitUntilUsableAsync(
+                    batchId,
+                    async (id, cancellationToken) =>
+                        (await gatewayService.GetPostageBatchAsync(id, cancellationToken)).PostageBatch,
+                    remainingCreationTime,
+                    timeProvider: timeProvider);
+            else
+            {
+                //an expired batch is not found: the gateway forgets it
+                try
+                {
+                    var response = await gatewayService.GetPostageBatchAsync(batchId);
+                    batch = response.Error is null ?
+                        response.PostageBatch :
+                        throw new InvalidOperationException($"Unable to read postage batch {batchId}: {response.Error}");
+                }
+                catch (SwarmSdkApiException e) when (e.StatusCode == 404) { }
+            }
+
+            // Check that it has place for the chunks, and that it lasts enough.
+            var minTtl = options.TtlPostageStamp * MinReusedPostageBatchTtlFactor;
+            var refusal =
+                batch is not { Exists: true, IsUsable: true } ? "it is expired" :
+                batch.Depth is null || batch.Depth < requiredDepth ? $"its depth is {batch.Depth}, {requiredDepth} is required" :
+                batch.Ttl < minTtl ? $"it expires in {batch.Ttl.TotalDays:N1} days, at least {minTtl.TotalDays:N1} are required" :
+                null;
+            ioService.WriteLine(refusal is null ?
+                $"Use it again, it expires in {batch!.Ttl.TotalDays:N1} days" :
+                $"Can't use it again: {refusal}");
+            return refusal is null;
+        }
 
         private void PrintProgressLine(string message, long uploadedChunks, long totalChunks, DateTimeOffset startDateTime)
         {

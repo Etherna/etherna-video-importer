@@ -157,8 +157,9 @@ import of a video fails, or the run stops, its directory is kept, and the next r
 completed (the download from YouTube, the encoding, the chunks to upload), when the video and the encoding options are
 the same. The files of a step are deleted when the next ones don't need them, so a video whose encoding options change
 can have to be downloaded again. A YouTube video starts from the beginning when YouTube gives it in a better quality
-than the one downloaded, and a video read from an url always does. A run deletes, when it starts, the directories of the
-videos that no run worked on for 7 days.
+than the one downloaded, and a video read from an url always does. The postage batch bought for an upload that didn't
+complete is used again for the same chunks, when it still lasts at least half of the `--ttl` asked. A run deletes, when
+it starts, the directories of the videos that no run worked on for 7 days.
 
 Two runs can share the working directory, but not a video: a run fails a video that another run is importing.
 
