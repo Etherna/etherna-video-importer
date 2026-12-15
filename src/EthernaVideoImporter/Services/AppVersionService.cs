@@ -13,6 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.VideoImporter.Models.GitHubDto;
+using System.Threading;
 using System;
 using System.Linq;
 using System.Net.Http;
@@ -43,14 +44,15 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Methods.
-        public async Task<(Version version, string url)> GetLastVersionAsync()
+        public async Task<(Version version, string url)> GetLastVersionAsync(CancellationToken cancellationToken)
         {
             using HttpClient httpClient = new();
             httpClient.DefaultRequestHeaders.Add("User-Agent", "EthernaImportClient");
             var gitUrl = "https://api.github.com/repos/Etherna/etherna-video-importer/releases";
-            var response = await httpClient.GetAsync(gitUrl);
+            var response = await httpClient.GetAsync(gitUrl, cancellationToken);
             var gitReleaseVersionsDto = await response.Content.ReadFromJsonAsync(
-                GitHubJsonSerializerContext.Default.ListGitReleaseVersionDto);
+                GitHubJsonSerializerContext.Default.ListGitReleaseVersionDto,
+                cancellationToken);
 
             if (gitReleaseVersionsDto is null || gitReleaseVersionsDto.Count == 0)
                 throw new InvalidOperationException();

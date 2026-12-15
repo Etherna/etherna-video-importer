@@ -31,6 +31,6 @@ namespace Etherna.VideoImporter
             bool fundPinning,
             bool unpinRemovedVideos,
             bool ignoreAppUpdates,
-            CancellationToken cancellationToken = default);
+            CancellationToken cancellationToken);
     }
 }

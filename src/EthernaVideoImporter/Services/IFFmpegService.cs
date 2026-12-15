@@ -18,6 +18,7 @@ using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.FFmpeg;
 using System.Threading.Tasks;
+using System.Threading;
 using YoutubeExplode.Videos.ClosedCaptions;
 
 namespace Etherna.VideoImporter.Services
@@ -27,12 +28,14 @@ namespace Etherna.VideoImporter.Services
         // Methods.
         Task<VideoEncodingBase> DecodeVideoEncodingFromUUriAsync(
             BasicUUri mainFileUri,
+            CancellationToken cancellationToken,
             SwarmAddress? swarmAddress = null);
         
         Task<SubtitleFile[]> EncodeSubtitlesFromSourceVariantAsync(
             VideoVariantBase inputVariant,
             ClosedCaptionTrackInfo[] subtitleTracks,
-            EncodedSubtitlesDirectory outputDirectory);
+            EncodedSubtitlesDirectory outputDirectory,
+            CancellationToken cancellationToken);
 
         /// <summary>
         /// Encode an image as a jpeg thumbnail for each width, with the aspect ratio of the image, and the blurhash
@@ -41,11 +44,13 @@ namespace Etherna.VideoImporter.Services
         /// <param name="inputImageUri">The image, local or online</param>
         /// <param name="outputWidths">The width of each thumbnail</param>
         /// <param name="outputDirectory">The directory of the thumbnails, each named after its height</param>
+        /// <param name="cancellationToken">The cancellation token, which kills FFmpeg</param>
         /// <returns>The thumbnails, in the order of their widths</returns>
         Task<ThumbnailFile[]> EncodeThumbnailsAsync(
             BasicUUri inputImageUri,
             int[] outputWidths,
-            EncodedThumbnailDirectory outputDirectory);
+            EncodedThumbnailDirectory outputDirectory,
+            CancellationToken cancellationToken);
 
         /// <summary>
         /// Encode a video variant at each height. The encoding of the same command that completed in the output
@@ -56,11 +61,13 @@ namespace Etherna.VideoImporter.Services
         /// <param name="outputHeights">The height of each variant</param>
         /// <param name="outputType">The type of the encoding</param>
         /// <param name="outputDirectory">The directory of the encoding</param>
+        /// <param name="cancellationToken">The cancellation token, which kills FFmpeg</param>
         Task<VideoEncodingBase> EncodeVideoAsync(
             VideoVariantBase inputVideoVariant,
             int[] outputHeights,
             VideoType outputType,
-            EncodedVideoDirectory outputDirectory);
+            EncodedVideoDirectory outputDirectory,
+            CancellationToken cancellationToken);
         
         /// <summary>
         /// Extract a frame of a video as a jpeg, with the resolution of the video, among the files that are deleted once
@@ -69,7 +76,8 @@ namespace Etherna.VideoImporter.Services
         /// <returns>The path of the image</returns>
         Task<string> ExtractThumbnailAsync(
             VideoVariantBase inputVideoVariant,
-            SourceDirectory outputDirectory);
+            SourceDirectory outputDirectory,
+            CancellationToken cancellationToken);
         
         Task<string> GetFFmpegBinaryPathAsync();
         
@@ -82,6 +90,6 @@ namespace Etherna.VideoImporter.Services
         /// <param name="outputHeights">The height of each variant</param>
         string[] GetHlsEncodingSettings(int[] outputHeights);
         
-        Task<FFProbeResultDto> GetVideoInfoAsync(string videoFileAbsoluteUri);
+        Task<FFProbeResultDto> GetVideoInfoAsync(string videoFileAbsoluteUri, CancellationToken cancellationToken);
     }
 }

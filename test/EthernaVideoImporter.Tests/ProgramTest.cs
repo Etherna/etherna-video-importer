@@ -19,6 +19,10 @@ using Etherna.SwarmSdk;
 using Etherna.VideoImporter.Options;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Moq;
+using System.Globalization;
+using System.Reflection;
+using System.Threading;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -31,7 +35,7 @@ namespace Etherna.VideoImporter
     /// <summary>
     /// No test here can start an import, not even when what it asserts stops working: a run asks for the help,
     /// or its args are refused for two independent reasons, the second being a command or a source that is
-    /// missing
+    /// missing, or its results go in a directory that doesn't exist, which fails the import before any request
     /// </summary>
     //the program writes on the console
     [Collection(ConsoleCollection.Name)]
@@ -71,7 +75,7 @@ namespace Etherna.VideoImporter
             var services = new ServiceCollection();
 
             // Action.
-            Program.ConfigureServices(services, ["youtube", VideoUrl]);
+            Program.ConfigureServices(services, Mock.Of<IIoService>(), ["youtube", VideoUrl]);
 
             // Assert.
             using var serviceProvider = services.BuildServiceProvider();
@@ -94,7 +98,7 @@ namespace Etherna.VideoImporter
             var services = new ServiceCollection();
 
             // Action.
-            Program.ConfigureServices(services, args);
+            Program.ConfigureServices(services, Mock.Of<IIoService>(), args);
 
             // Assert.
             using var serviceProvider = services.BuildServiceProvider();
@@ -125,7 +129,7 @@ namespace Etherna.VideoImporter
             ];
 
             // Action.
-            Program.ConfigureServices(services, optionsAfterCommand ?
+            Program.ConfigureServices(services, Mock.Of<IIoService>(), optionsAfterCommand ?
                 ["json", .. options, "list.json"] :
                 [.. options, "json", "list.json"]);
 
@@ -142,6 +146,20 @@ namespace Etherna.VideoImporter
             Assert.Equal(TimeSpan.FromDays(30), uploaderOptions.TtlPostageStamp);
         }
 
+        [Fact]
+        public void ConfigureServices_RegistersTheIoServiceOfTheRun()
+        {
+            // Setup.
+            var ioService = Mock.Of<IIoService>();
+            var services = new ServiceCollection();
+            Program.ConfigureServices(services, ioService, ["youtube", VideoUrl]);
+            using var serviceProvider = services.BuildServiceProvider();
+
+            // Assert.
+            //the commands and the services write through it, as the errors of the run do
+            Assert.Same(ioService, serviceProvider.GetRequiredService<IIoService>());
+        }
+
         [Theory]
         [InlineData("-w", "-", "youtube", VideoUrl)]
         [InlineData("youtube", VideoUrl, "--write-file", "-")]
@@ -151,7 +169,7 @@ namespace Etherna.VideoImporter
             var services = new ServiceCollection();
 
             // Action.
-            Program.ConfigureServices(services, args);
+            Program.ConfigureServices(services, Mock.Of<IIoService>(), args);
 
             // Assert.
             //a dash alone is an arg, not an option
@@ -159,25 +177,6 @@ namespace Etherna.VideoImporter
             Assert.Equal(
                 JsonResultReporterOptions.StandardOutputPath,
                 GetOptions<JsonResultReporterOptions>(serviceProvider).OutputFilePath);
-        }
-
-        [Fact]
-        public void ConfigureServices_RegistersAnIoServiceWritingTheStampedLogOnTheStandardError()
-        {
-            // Setup.
-            var services = new ServiceCollection();
-            Program.ConfigureServices(services, ["youtube", VideoUrl]);
-            using var serviceProvider = services.BuildServiceProvider();
-
-            // Action.
-            serviceProvider.GetRequiredService<IIoService>().WriteLine("A line of the log");
-
-            // Assert.
-            //the standard output is left to the data of the program, like the help and the results
-            Assert.Matches(
-                @"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] A line of the log$",
-                error.ToString().ReplaceLineEndings("\n").TrimEnd('\n'));
-            Assert.Equal("", output.ToString());
         }
 
         [Fact]
@@ -189,9 +188,26 @@ namespace Etherna.VideoImporter
             // Assert.
             //the args are refused before any service is configured with them
             var exception = Assert.Throws<ArgumentException>(
-                () => Program.ConfigureServices(services, ["youtube", "--ttl", "1", VideoUrl]));
+                () => Program.ConfigureServices(services, Mock.Of<IIoService>(), ["youtube", "--ttl", "1", VideoUrl]));
             Assert.StartsWith("evi youtube: invalid options:", exception.Message, StringComparison.Ordinal);
             Assert.DoesNotContain(services, s => s.ServiceType == typeof(ISwarmClient));
+        }
+
+        [Fact]
+        public void IoServiceOptions_WriteTheStampedLogOnTheStandardError()
+        {
+            // Setup.
+            var ioService = new ConsoleIoService(Program.IoServiceOptions);
+
+            // Action.
+            ioService.WriteLine("A line of the log");
+
+            // Assert.
+            //the standard output is left to the data of the program, like the help and the results
+            Assert.Matches(
+                @"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] A line of the log$",
+                error.ToString().ReplaceLineEndings("\n").TrimEnd('\n'));
+            Assert.Equal("", output.ToString());
         }
 
         [Theory]
@@ -362,7 +378,94 @@ namespace Etherna.VideoImporter
             Assert.Equal(expectedError, error.ToString().Trim());
         }
 
+        [Fact]
+        public async Task RunAsync_CancelsTheRunAtTheFirstCancelKey()
+        {
+            // Setup.
+            //the key is pressed while the evi command runs, before the import
+            var cancelKeyPress = CreateCancelKeyPress();
+            var ioServiceMock = new Mock<IIoService>();
+            ioServiceMock.Setup(io => io.WriteLine("Dry Run", false))
+                .Callback(() => ioServiceMock.Raise(io => io.CancelKeyPress += null, cancelKeyPress));
+            using var cancellation = new CancellationTokenSource();
+
+            // Action.
+            var exitCode = await RunDryImportAsync(ioServiceMock.Object, cancellation);
+
+            // Assert.
+            Assert.True(cancelKeyPress.Cancel); //the process keeps running, to end the run
+            Assert.Equal(130, exitCode);
+            ioServiceMock.Verify(io => io.WriteErrorLine("Canceled.", false), Times.Once);
+        }
+
+        [Fact]
+        public async Task RunAsync_EndsTheProcessAtTheSecondCancelKey()
+        {
+            // Setup.
+            var firstCancelKeyPress = CreateCancelKeyPress();
+            var secondCancelKeyPress = CreateCancelKeyPress();
+            var ioServiceMock = new Mock<IIoService>();
+            ioServiceMock.Setup(io => io.WriteLine("Dry Run", false))
+                .Callback(() =>
+                {
+                    ioServiceMock.Raise(io => io.CancelKeyPress += null, firstCancelKeyPress);
+                    ioServiceMock.Raise(io => io.CancelKeyPress += null, secondCancelKeyPress);
+                });
+            using var cancellation = new CancellationTokenSource();
+
+            // Action.
+            await RunDryImportAsync(ioServiceMock.Object, cancellation);
+
+            // Assert.
+            Assert.True(firstCancelKeyPress.Cancel);
+            Assert.False(secondCancelKeyPress.Cancel);
+        }
+
+        [Fact]
+        public async Task RunAsync_ReportsACanceledRun()
+        {
+            // Setup.
+            using var cancellation = new CancellationTokenSource();
+            await cancellation.CancelAsync();
+
+            // Action.
+            var exitCode = await RunDryImportAsync(new ConsoleIoService(), cancellation);
+
+            // Assert.
+            Assert.Equal(130, exitCode);
+            Assert.Equal("Canceled.", error.ToString().Trim());
+            Assert.DoesNotContain("Exception", output.ToString());
+        }
+
+        [Fact]
+        public async Task RunAsync_StopsListeningToTheCancelKeyAfterTheRun()
+        {
+            // Setup.
+            var cancelKeyPress = CreateCancelKeyPress();
+            var ioServiceMock = new Mock<IIoService>();
+            using var cancellation = new CancellationTokenSource();
+            await Program.RunAsync(["--help"], ioServiceMock.Object, cancellation);
+
+            // Action.
+            ioServiceMock.Raise(io => io.CancelKeyPress += null, cancelKeyPress);
+
+            // Assert.
+            Assert.False(cancelKeyPress.Cancel);
+            Assert.False(cancellation.IsCancellationRequested);
+        }
+
         // Helpers.
+        /// <summary>
+        /// Create the args of a Ctrl+C pressed, whose constructor is not public
+        /// </summary>
+        private static ConsoleCancelEventArgs CreateCancelKeyPress() =>
+            (ConsoleCancelEventArgs)Activator.CreateInstance(
+                typeof(ConsoleCancelEventArgs),
+                BindingFlags.Instance | BindingFlags.NonPublic,
+                null,
+                [ConsoleSpecialKey.ControlC],
+                CultureInfo.InvariantCulture)!;
+
         private static string FindRepositoryPath()
         {
             var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -374,6 +477,16 @@ namespace Etherna.VideoImporter
         private static TOptions GetOptions<TOptions>(ServiceProvider serviceProvider)
             where TOptions : class =>
             serviceProvider.GetRequiredService<IOptions<TOptions>>().Value;
+
+        /// <summary>
+        /// Run an import in dry mode, whose results go in a directory that doesn't exist: the import fails before any
+        /// request, unless the run is canceled before it
+        /// </summary>
+        private Task<int> RunDryImportAsync(IIoService ioService, CancellationTokenSource cancellation) =>
+            Program.RunAsync(
+                ["--dry", "-w", tempDirectory.GetPath("missing", "results.json"), "youtube", VideoUrl],
+                ioService,
+                cancellation);
 
         /// <summary>
         /// Run the program in its own process, the only way to read the exit code it gives to the shell. The tests

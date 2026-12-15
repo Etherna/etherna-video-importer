@@ -30,6 +30,7 @@ using Etherna.VideoImporter.Models.Receipts;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Utilities;
 using Microsoft.Extensions.Options;
+using System.Threading;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -73,7 +74,8 @@ namespace Etherna.VideoImporter.Services
         // Public methods.
         public async Task CreateContentChunksAsync(
             SourceVideo video,
-            ProjectDirectory projectDirectory)
+            ProjectDirectory projectDirectory,
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(projectDirectory);
             ArgumentNullException.ThrowIfNull(video);
@@ -91,7 +93,8 @@ namespace Etherna.VideoImporter.Services
                 await using var stream = await video.VideoEncoding.MasterFile.ReadToStreamAsync();
                 video.VideoEncoding.MasterFile.SwarmReference = await chunkService.WriteDataChunksAsync(
                     chunksStore,
-                    stream);
+                    stream,
+                    cancellationToken: cancellationToken);
             }
             foreach (var variant in video.VideoEncoding.Variants.Where(v => v.EntryFile.SwarmReference is null))
             {
@@ -101,7 +104,8 @@ namespace Etherna.VideoImporter.Services
                 await using var stream = await variant.EntryFile.ReadToStreamAsync();
                 variant.EntryFile.SwarmReference = await chunkService.WriteDataChunksAsync(
                     chunksStore,
-                    stream);
+                    stream,
+                    cancellationToken: cancellationToken);
                 
                 //additional files.
                 switch (variant)
@@ -112,7 +116,8 @@ namespace Etherna.VideoImporter.Services
                             await using var mediaStream = await mediaFile.ReadToStreamAsync();
                             mediaFile.SwarmReference = await chunkService.WriteDataChunksAsync(
                                 chunksStore,
-                                mediaStream);
+                                mediaStream,
+                                cancellationToken: cancellationToken);
                         }
                         break;
                     case SingleFileVideoVariant: break;
@@ -131,7 +136,8 @@ namespace Etherna.VideoImporter.Services
                         await using var stream = await file.ReadToStreamAsync();
                         file.SwarmReference = await chunkService.WriteDataChunksAsync(
                             chunksStore,
-                            stream);
+                            stream,
+                            cancellationToken: cancellationToken);
                     }
                 }
             
@@ -142,7 +148,8 @@ namespace Etherna.VideoImporter.Services
                 await using var stream = await thumbnailFile.ReadToStreamAsync();
                 thumbnailFile.SwarmReference = await chunkService.WriteDataChunksAsync(
                     chunksStore,
-                    stream);
+                    stream,
+                    cancellationToken: cancellationToken);
             }
             
             //subtitle source files, exclude already uploaded Swarm files 
@@ -152,18 +159,21 @@ namespace Etherna.VideoImporter.Services
                 await using var stream = await subtitleFile.ReadToStreamAsync();
                 subtitleFile.SwarmReference = await chunkService.WriteDataChunksAsync(
                     chunksStore,
-                    stream);
+                    stream,
+                    cancellationToken: cancellationToken);
             }
         }
 
-        public async Task FundPinningAsync(SwarmReference videoManifestReference)
+        public async Task FundPinningAsync(SwarmReference videoManifestReference, CancellationToken cancellationToken)
         {
             for (int i = 0; i < BeeMaxRetry; i++)
             {
                 try
                 {
                     //in dry mode the gateway pins nothing, and answers as when it doesn't find the video
-                    var isVideoFound = await gatewayService.CreatePinAsync(videoManifestReference);
+                    var isVideoFound = await gatewayService.CreatePinAsync(
+                        videoManifestReference,
+                        cancellationToken: cancellationToken);
                     if (isVideoFound || gatewayService.IsDryMode)
                         ioService.WriteLine("Funded video pinning");
                     else
@@ -171,7 +181,7 @@ namespace Etherna.VideoImporter.Services
 
                     break;
                 }
-                catch (Exception e) when (e.FindSessionEnded() is null)
+                catch (Exception e) when (e.FindSessionEnded() is null && !cancellationToken.IsCancellationRequested)
                 {
                     ioService.WriteErrorLine("Error funding video pinning");
                     ioService.WriteException(e);
@@ -179,7 +189,7 @@ namespace Etherna.VideoImporter.Services
                     if (i + 1 < BeeMaxRetry)
                     {
                         ioService.WriteLine("Retry...");
-                        await Task.Delay(UploadRetryTimeSpan);
+                        await Task.Delay(UploadRetryTimeSpan, cancellationToken);
                     }
                 }
             }
@@ -192,6 +202,7 @@ namespace Etherna.VideoImporter.Services
             bool fundDownload,
             string ownerEthAddress,
             ProjectDirectory projectDirectory,
+            CancellationToken cancellationToken,
             PostageBatchId? batchId = null)
         {
             ArgumentNullException.ThrowIfNull(projectDirectory);
@@ -248,7 +259,8 @@ namespace Etherna.VideoImporter.Services
             batchId ??= await GetPostageBatchAsync(
                 stampIssuer.Buckets.RequiredPostageBatchDepth,
                 manifestChunkHashes.Select(hash => hash.ToString()).ToArray(),
-                projectDirectory);
+                projectDirectory,
+                cancellationToken);
             
             // Upload chunks. Pin only video manifest hash, if required.
             ioService.WriteLine($"Start uploading {chunkFiles.Count} chunks...");
@@ -285,12 +297,13 @@ namespace Etherna.VideoImporter.Services
                         {
                             chunkBatch.Add(new SwarmCac(
                                 Path.GetFileNameWithoutExtension(chunkPath),
-                                await File.ReadAllBytesAsync(chunkPath)));
+                                await File.ReadAllBytesAsync(chunkPath, cancellationToken)));
                         }
 
                         await gatewayService.ChunksBulkUploadAsync(
                             chunkBatch.ToArray(),
-                            batchId.Value);
+                            batchId.Value,
+                            cancellationToken);
                         retry = 0;
                         
                         totalUploaded += chunkBatchFiles.Length;
@@ -303,28 +316,31 @@ namespace Etherna.VideoImporter.Services
                         or WebSocketException
                         or OperationCanceledException
                         or TimeoutException) &&
-                    e.FindSessionEnded() is null) //no retry can succeed when the session is over
+                    e.FindSessionEnded() is null && //no retry can succeed when the session is over
+                    !cancellationToken.IsCancellationRequested) //a canceled run doesn't retry
                 {
                     ioService.WriteErrorLine($"Error uploading chunks");
                     ioService.WriteException(e);
                     ioService.WriteLine("Retry...");
-                    await Task.Delay(UploadRetryTimeSpan);
+                    await Task.Delay(UploadRetryTimeSpan, cancellationToken);
                 }
             }
             
             // Fund pinning.
             if (fundPinning)
-                await FundPinningAsync(videoManifestReference);
+                await FundPinningAsync(videoManifestReference, cancellationToken);
 
             // Fund downloads.
             if (fundDownload)
             {
                 try
                 {
-                    await gatewayService.FundResourceDownloadAsync(videoManifestReference.Hash);
+                    await gatewayService.FundResourceDownloadAsync(
+                        videoManifestReference.Hash,
+                        cancellationToken: cancellationToken);
                     ioService.WriteLine("Funded public download");
                 }
-                catch (Exception e) when (e.FindSessionEnded() is null)
+                catch (Exception e) when (e.FindSessionEnded() is null && !cancellationToken.IsCancellationRequested)
                 {
                     ioService.WriteErrorLine("Error funding public download");
                     ioService.WriteException(e);
@@ -341,9 +357,13 @@ namespace Etherna.VideoImporter.Services
                 if (video.EthernaIndexId is null)
                     video.EthernaIndexId = await ethernaIndexClient.PublishNewVideoAsync(
                         video.EthernaPermalinkReference!.Value,
-                        batchId);
+                        batchId,
+                        cancellationToken);
                 else
-                    await ethernaIndexClient.UpdateVideoManifestAsync(video.EthernaIndexId, video.EthernaPermalinkReference!.Value);
+                    await ethernaIndexClient.UpdateVideoManifestAsync(
+                        video.EthernaIndexId,
+                        video.EthernaPermalinkReference!.Value,
+                        cancellationToken);
             }
             else
             {
@@ -356,9 +376,10 @@ namespace Etherna.VideoImporter.Services
         // Helpers.
         private async Task<PostageBatchId> CreatePostageBatchAsync(
             int batchDepth,
-            Action<PostageBatchId> onBatchCreated)
+            Action<PostageBatchId> onBatchCreated,
+            CancellationToken cancellationToken)
         {
-            var chainState = await gatewayService.GetChainStateAsync();
+            var chainState = await gatewayService.GetChainStateAsync(cancellationToken);
             ioService.WriteLine($"Current chain price: {chainState.CurrentPrice.ToPlurString()}");
             
             var amount = PostageBatch.CalculateAmount(chainState.CurrentPrice, options.TtlPostageStamp);
@@ -374,7 +395,7 @@ namespace Etherna.VideoImporter.Services
                 {
                     ioService.WriteLine($"Confirm the batch purchase? Y to confirm, A to confirm all, N to deny [Y|a|n]");
 
-                    switch (ioService.ReadKey())
+                    switch (ioService.ReadKey(cancellationToken))
                     {
                         case { Key: ConsoleKey.Y }:
                         case { Key: ConsoleKey.Enter }:
@@ -405,7 +426,8 @@ namespace Etherna.VideoImporter.Services
                     onBatchCreated(id);
                 },
                 onWaitingBatchUsable: () => ioService.Write("Waiting for batch being usable... (it may take a while)"),
-                onBatchUsable: () => ioService.WriteLine(". Done"));
+                onBatchUsable: () => ioService.WriteLine(". Done"),
+                cancellationToken: cancellationToken);
             ioService.WriteLine($"Postage batch: {batchId}");
             return batchId;
         }
@@ -420,10 +442,12 @@ namespace Etherna.VideoImporter.Services
         /// <param name="newBatchDepth">The depth of a new batch, for the chunks to upload</param>
         /// <param name="manifestChunkHashes">The hashes of the chunks of the manifest</param>
         /// <param name="projectDirectory">The directory of the video</param>
+        /// <param name="cancellationToken">The cancellation token</param>
         private async Task<PostageBatchId> GetPostageBatchAsync(
             int newBatchDepth,
             string[] manifestChunkHashes,
-            ProjectDirectory projectDirectory)
+            ProjectDirectory projectDirectory,
+            CancellationToken cancellationToken)
         {
             // Take the batch of a run before.
             var receipt = await receiptService.TryGetPostageBatchAsync(projectDirectory);
@@ -446,7 +470,8 @@ namespace Etherna.VideoImporter.Services
                 if (await CanReusePostageBatchAsync(
                         batchId,
                         receipt.CreatedAt,
-                        heldChunksIssuer.Buckets.RequiredPostageBatchDepth))
+                        heldChunksIssuer.Buckets.RequiredPostageBatchDepth,
+                        cancellationToken))
                 {
                     await SavePostageBatchAsync(
                         batchId,
@@ -464,7 +489,8 @@ namespace Etherna.VideoImporter.Services
             {
                 return await CreatePostageBatchAsync(
                     newBatchDepth,
-                    id => savingTask = SavePostageBatchAsync(id, timeProvider.GetUtcNow(), manifestChunkHashes));
+                    id => savingTask = SavePostageBatchAsync(id, timeProvider.GetUtcNow(), manifestChunkHashes),
+                    cancellationToken);
             }
             finally
             {
@@ -509,7 +535,8 @@ namespace Etherna.VideoImporter.Services
         private async Task<bool> CanReusePostageBatchAsync(
             PostageBatchId batchId,
             DateTimeOffset createdAt,
-            int requiredDepth)
+            int requiredDepth,
+            CancellationToken cancellationToken)
         {
             ioService.WriteLine($"Found postage batch {batchId} bought by a run before");
 
@@ -522,16 +549,16 @@ namespace Etherna.VideoImporter.Services
             if (remainingCreationTime > TimeSpan.Zero)
                 batch = await PostageBatchUsablePoller.WaitUntilUsableAsync(
                     batchId,
-                    async (id, cancellationToken) =>
-                        (await gatewayService.GetPostageBatchAsync(id, cancellationToken)).PostageBatch,
+                    async (id, token) => (await gatewayService.GetPostageBatchAsync(id, token)).PostageBatch,
                     remainingCreationTime,
-                    timeProvider: timeProvider);
+                    timeProvider: timeProvider,
+                    cancellationToken: cancellationToken);
             else
             {
                 //an expired batch is not found: the gateway forgets it
                 try
                 {
-                    var response = await gatewayService.GetPostageBatchAsync(batchId);
+                    var response = await gatewayService.GetPostageBatchAsync(batchId, cancellationToken);
                     batch = response.Error is null ?
                         response.PostageBatch :
                         throw new InvalidOperationException($"Unable to read postage batch {batchId}: {response.Error}");

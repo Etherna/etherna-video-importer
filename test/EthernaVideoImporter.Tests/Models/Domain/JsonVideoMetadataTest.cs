@@ -20,6 +20,7 @@ using Etherna.VideoImporter.Services;
 using Moq;
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -68,12 +69,17 @@ namespace Etherna.VideoImporter.Models.Domain
                 [(720, 1280)],
                 TimeSpan.FromSeconds(42));
             ffMpegServiceMock
-                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(videoUri, It.IsAny<SwarmAddress?>()))
+                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(
+                    videoUri,
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<SwarmAddress?>()))
                 .ReturnsAsync(videoEncoding);
             var metadata = BuildMetadata();
 
             // Action.
-            var result = await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
+            var result = await metadata.TryFetchMetadataAsync(
+                ioServiceMock.Object,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.True(result);
@@ -88,14 +94,17 @@ namespace Etherna.VideoImporter.Models.Domain
         {
             // Setup.
             ffMpegServiceMock
-                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(videoUri, It.IsAny<SwarmAddress?>()))
+                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(
+                    videoUri,
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<SwarmAddress?>()))
                 .ThrowsAsync(new IOException("the file is temporarily unreachable"));
             var metadata = BuildMetadata();
 
             // Assert.
             //the cause reaches the result of the import of this video
             var exception = await Assert.ThrowsAsync<IOException>(
-                () => metadata.TryFetchMetadataAsync(ioServiceMock.Object));
+                () => metadata.TryFetchMetadataAsync(ioServiceMock.Object, TestContext.Current.CancellationToken));
             Assert.Equal("the file is temporarily unreachable", exception.Message);
             Assert.False(metadata.IsDataFetched);
         }

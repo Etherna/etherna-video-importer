@@ -17,6 +17,7 @@ using Etherna.Sdk.Tools.Video.Models;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Services;
+using System.Threading;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -84,11 +85,11 @@ namespace Etherna.VideoImporter
             Title = title;
         }
 
-        public override Task<bool> TryFetchMetadataAsync(IIoService ioService)
+        public override Task<bool> TryFetchMetadataAsync(IIoService ioService, CancellationToken cancellationToken)
         {
             FetchCount++;
             return fetchHandler is null ?
-                base.TryFetchMetadataAsync(ioService) :
+                base.TryFetchMetadataAsync(ioService, cancellationToken) :
                 fetchHandler(this, ioService);
         }
     }

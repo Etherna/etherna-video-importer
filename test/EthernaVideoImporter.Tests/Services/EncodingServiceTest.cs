@@ -19,6 +19,7 @@ using Etherna.VideoImporter.Models.Domain.Directories;
 using Moq;
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 using YoutubeExplode.Videos.ClosedCaptions;
@@ -62,14 +63,16 @@ namespace Etherna.VideoImporter.Services
                 .Setup(f => f.EncodeSubtitlesFromSourceVariantAsync(
                     sourceVariant,
                     subtitleTracks,
-                    encodedDirectory.SubtitlesDir))
+                    encodedDirectory.SubtitlesDir,
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(encodedSubtitles);
 
             // Action.
             var result = await encodingService.EncodeSubtitlesFromSourceVariantAsync(
                 sourceVariant,
                 subtitleTracks,
-                encodedDirectory);
+                encodedDirectory,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.Same(encodedSubtitles, result);
@@ -87,7 +90,8 @@ namespace Etherna.VideoImporter.Services
             var result = await encodingService.EncodeSubtitlesFromSourceVariantAsync(
                 sourceVariant,
                 [],
-                encodedDirectory);
+                encodedDirectory,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.Empty(result);
@@ -103,7 +107,11 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             await Assert.ThrowsAsync<ArgumentNullException>(
-                () => encodingService.EncodeSubtitlesFromSourceVariantAsync(sourceVariant, null!, encodedDirectory));
+                () => encodingService.EncodeSubtitlesFromSourceVariantAsync(
+                    sourceVariant,
+                    null!,
+                    encodedDirectory,
+                    TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -111,7 +119,10 @@ namespace Etherna.VideoImporter.Services
         {
             // Assert.
             await Assert.ThrowsAsync<ArgumentNullException>(
-                () => encodingService.EncodeThumbnailsAsync(null!, encodedDirectory));
+                () => encodingService.EncodeThumbnailsAsync(
+                    null!,
+                    encodedDirectory,
+                    TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -125,11 +136,15 @@ namespace Etherna.VideoImporter.Services
                     It.Is<VideoVariantBase>(v => v.Height == 1080),
                     It.IsAny<int[]>(),
                     VideoType.Hls,
-                    encodedDirectory.VideoDir))
+                    encodedDirectory.VideoDir,
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(encodedVideo);
 
             // Action.
-            var result = await encodingService.EncodeVideoAsync(sourceEncoding, encodedDirectory);
+            var result = await encodingService.EncodeVideoAsync(
+                sourceEncoding,
+                encodedDirectory,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.Same(encodedVideo, result);
@@ -149,12 +164,18 @@ namespace Etherna.VideoImporter.Services
                     sourceVariant,
                     It.IsAny<int[]>(),
                     outputEncoding,
-                    encodedDirectory.VideoDir))
-                .Callback((VideoVariantBase _, int[] heights, VideoType _, EncodedVideoDirectory _) => requiredHeights = heights)
+                    encodedDirectory.VideoDir,
+                    It.IsAny<CancellationToken>()))
+                .Callback((VideoVariantBase _, int[] heights, VideoType _, EncodedVideoDirectory _, CancellationToken _) =>
+                    requiredHeights = heights)
                 .ReturnsAsync(encodedVideo);
 
             // Action.
-            var result = await encodingService.EncodeVideoAsync(sourceVariant, encodedDirectory, outputEncoding);
+            var result = await encodingService.EncodeVideoAsync(
+                sourceVariant,
+                encodedDirectory,
+                TestContext.Current.CancellationToken,
+                outputEncoding);
 
             // Assert.
             Assert.Same(encodedVideo, result);
@@ -171,7 +192,10 @@ namespace Etherna.VideoImporter.Services
         {
             // Assert.
             await Assert.ThrowsAsync<ArgumentNullException>(
-                () => encodingService.EncodeVideoAsync((VideoVariantBase)null!, encodedDirectory));
+                () => encodingService.EncodeVideoAsync(
+                    (VideoVariantBase)null!,
+                    encodedDirectory,
+                    TestContext.Current.CancellationToken));
         }
 
         // Helpers.

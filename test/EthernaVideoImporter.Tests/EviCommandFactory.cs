@@ -56,11 +56,10 @@ namespace Etherna.VideoImporter
             services.AddSingleton(importer);
             services.AddSingleton(jsonListVideoProvider ?? BuildJsonListVideoProvider());
             services.AddSingleton(youTubeVideoProvider ?? BuildYouTubeVideoProvider());
-            services.AddCliHelper<ConsoleIoService>()
+            services.AddCliHelper(ioService)
                 .AddCommand<EviCommand>(evi => evi
                     .AddCommand<JsonCommand>()
                     .AddCommand<YouTubeCommand>());
-            services.AddSingleton(ioService); //replaces the console io service
 
             return services.BuildServiceProvider().GetRequiredService<EviCommand>();
         }

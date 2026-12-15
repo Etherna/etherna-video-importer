@@ -17,6 +17,7 @@ using Etherna.Sdk.Tools.Video.Models;
 using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.VideoImporter.Services;
+using System.Threading;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -90,6 +91,7 @@ namespace Etherna.VideoImporter.Models.Domain
                    AllSourceIds.Any(id => hasher.ComputeHash(id).ToHex() == personalData.SourceVideoId);
         }
 
-        public virtual Task<bool> TryFetchMetadataAsync(IIoService ioService) => Task.FromResult(true);
+        public virtual Task<bool> TryFetchMetadataAsync(IIoService ioService, CancellationToken cancellationToken) =>
+            Task.FromResult(true);
     }
 }

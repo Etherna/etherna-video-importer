@@ -16,6 +16,7 @@ using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using System.Threading.Tasks;
+using System.Threading;
 
 namespace Etherna.VideoImporter.Services
 {
@@ -30,16 +31,19 @@ namespace Etherna.VideoImporter.Services
         /// </summary>
         /// <param name="video">The encoded video</param>
         /// <param name="projectDirectory">The directory of the video</param>
+        /// <param name="cancellationToken">The cancellation token</param>
         public Task CreateContentChunksAsync(
             SourceVideo video,
-            ProjectDirectory projectDirectory);
+            ProjectDirectory projectDirectory,
+            CancellationToken cancellationToken);
 
         /// <summary>
         /// Pin a video on the gateway, trying again after a failure: a failure that goes on is written, and doesn't
         /// fail the video. A video already pinned is pinned again, the gateway records its pin once
         /// </summary>
         /// <param name="videoManifestReference">The manifest of the video, pinned with all the files it references</param>
-        public Task FundPinningAsync(SwarmReference videoManifestReference);
+        /// <param name="cancellationToken">The cancellation token</param>
+        public Task FundPinningAsync(SwarmReference videoManifestReference, CancellationToken cancellationToken);
 
         /// <summary>
         /// Upload a video with its manifest, and list it on the index
@@ -51,6 +55,7 @@ namespace Etherna.VideoImporter.Services
         /// <param name="fundDownload">Offer video contents for free</param>
         /// <param name="ownerEthAddress">Owner eth address</param>
         /// <param name="projectDirectory">The directory of the video</param>
+        /// <param name="cancellationToken">The cancellation token</param>
         /// <param name="batchId">Use existing batch id</param>
         public Task UploadVideoAsync(
             SourceVideo video,
@@ -59,6 +64,7 @@ namespace Etherna.VideoImporter.Services
             bool fundDownload,
             string ownerEthAddress,
             ProjectDirectory projectDirectory,
+            CancellationToken cancellationToken,
             PostageBatchId? batchId = null);
     }
 }

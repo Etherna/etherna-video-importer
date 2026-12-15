@@ -16,6 +16,7 @@ using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Services;
+using System.Threading;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -44,11 +45,13 @@ namespace Etherna.VideoImporter.Models.Domain
             _videoEncoding ?? throw new InvalidOperationException("Video encoding is not fetched");
 
         // Methods.
-        public override async Task<bool> TryFetchMetadataAsync(IIoService ioService)
+        public override async Task<bool> TryFetchMetadataAsync(
+            IIoService ioService,
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(ioService);
 
-            _videoEncoding = await ffMpegService.DecodeVideoEncodingFromUUriAsync(videoUri);
+            _videoEncoding = await ffMpegService.DecodeVideoEncodingFromUUriAsync(videoUri, cancellationToken);
             Duration = _videoEncoding.Duration;
 
             ioService.WriteLine($"Loaded metadata for {Title}");

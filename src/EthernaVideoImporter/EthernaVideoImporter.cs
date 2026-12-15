@@ -79,9 +79,12 @@ namespace Etherna.VideoImporter
             bool fundPinning,
             bool unpinRemovedVideos,
             bool ignoreAppUpdates,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(videoProvider);
+
+            //a run canceled before the import imports nothing
+            cancellationToken.ThrowIfCancellationRequested();
 
             // Startup operations.
             PrintStartupHeader();
@@ -89,7 +92,7 @@ namespace Etherna.VideoImporter
             //the output of the results is ready before anything can fail: a wrong path fails the run at once
             await resultReporterService.StartReportAsync();
 
-            var newVersionAvailable = await CheckNewAppVersionsAsync();
+            var newVersionAvailable = await CheckNewAppVersionsAsync(cancellationToken);
             if (newVersionAvailable && !ignoreAppUpdates)
             {
                 //the run stops, importing nothing
@@ -116,7 +119,10 @@ namespace Etherna.VideoImporter
             // Get videos info.
             ioService.WriteLine($"Get videos metadata from {videoProvider.SourceName}");
 
-            var sourceListing = await videoProvider.GetVideosMetadataAsync(sourceUris, workingDirectory);
+            var sourceListing = await videoProvider.GetVideosMetadataAsync(
+                sourceUris,
+                workingDirectory,
+                cancellationToken);
             var totalSourceVideo = sourceListing.VideosMetadata.Count;
 
             ioService.WriteLine($"Found {totalSourceVideo} valid distinct videos from source");
@@ -176,7 +182,7 @@ namespace Etherna.VideoImporter
                     if (alreadyIndexedVideo is not null && !forceVideoUpload)
                     {
                         if (!sourceMetadata.IsTextFetched)
-                            await FetchSourceMetadataAsync(sourceMetadata);
+                            await FetchSourceMetadataAsync(sourceMetadata, cancellationToken);
 
                         if (Version.TryParse(alreadyIndexedVideo.PersonalData?.ClientVersion, out var clientVersion) &&
                             clientVersion >= FirstUpdatableClientVersion)
@@ -185,7 +191,7 @@ namespace Etherna.VideoImporter
                                 OperationType.UpdateManifest;
                     }
                     if (requiredOperation != OperationType.Skip && !sourceMetadata.IsDataFetched)
-                        await FetchSourceMetadataAsync(sourceMetadata);
+                        await FetchSourceMetadataAsync(sourceMetadata, cancellationToken);
 
                     ioService.WriteLine($"Title: {sourceMetadata.Title}", false);
 
@@ -230,7 +236,7 @@ namespace Etherna.VideoImporter
 
                                 //the pin of an uploaded video can be missing: it is required again
                                 if (fundPinning)
-                                    await videoUploaderService.FundPinningAsync(manifestReference);
+                                    await videoUploaderService.FundPinningAsync(manifestReference, cancellationToken);
 
                                 importResult = VideoImportResultSucceeded.Skipped(
                                     sourceMetadata,
@@ -248,7 +254,8 @@ namespace Etherna.VideoImporter
                                     userEthAddress,
                                     fundDownload,
                                     fundPinning,
-                                    projectDirectory);
+                                    projectDirectory,
+                                    cancellationToken);
 
                                 if (updatedPermalinkHash != null)
                                     importResult = VideoImportResultSucceeded.ManifestUpdated(
@@ -264,7 +271,10 @@ namespace Etherna.VideoImporter
                     {
                         // Get and encode video from source, and create the chunks of its files.
                         //the steps that a run before completed are not made again, but for a better quality of the video
-                        if (await videoProvider.IsBetterQualityAvailableAsync(sourceMetadata, projectDirectory))
+                        if (await videoProvider.IsBetterQualityAvailableAsync(
+                                sourceMetadata,
+                                projectDirectory,
+                                cancellationToken))
                             projectDirectory.DeleteWork();
                         var sourceState = videoProvider.TryGetSourceState(sourceMetadata);
                         var video = await receiptService.TryGetVideoInChunksAsync(
@@ -279,12 +289,21 @@ namespace Etherna.VideoImporter
                                 projectDirectory);
                             if (video is null)
                             {
-                                await videoProvider.DownloadVideoAsync(sourceMetadata, projectDirectory);
-                                video = await videoProvider.EncodeVideoAsync(sourceMetadata, projectDirectory);
+                                await videoProvider.DownloadVideoAsync(
+                                    sourceMetadata,
+                                    projectDirectory,
+                                    cancellationToken);
+                                video = await videoProvider.EncodeVideoAsync(
+                                    sourceMetadata,
+                                    projectDirectory,
+                                    cancellationToken);
                                 await receiptService.CompleteEncodingAsync(video, sourceState, projectDirectory);
                             }
 
-                            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+                            await videoUploaderService.CreateContentChunksAsync(
+                                video,
+                                projectDirectory,
+                                cancellationToken);
                             await receiptService.CompleteContentChunksAsync(video, sourceState, projectDirectory);
                         }
                         video.EthernaIndexId = alreadyIndexedVideo?.Id;
@@ -298,7 +317,8 @@ namespace Etherna.VideoImporter
                             fundPinning,
                             fundDownload,
                             userEthAddress,
-                            projectDirectory);
+                            projectDirectory,
+                            cancellationToken);
 
                         importResult = VideoImportResultSucceeded.FullUploaded(
                             sourceMetadata,
@@ -309,7 +329,8 @@ namespace Etherna.VideoImporter
                     // Import succeeded.
                     ioService.WriteSuccessLine($"#{i + 1} Video imported successfully");
                 }
-                catch (Exception ex)
+                //a canceled import is not a failed one: the run ends, keeping the work on the video for the next one
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
                     importResult = new VideoImportResultFailed(sourceMetadata, ex);
                     
@@ -422,11 +443,11 @@ namespace Etherna.VideoImporter
         }
 
         // Helpers.
-        private async Task<bool> CheckNewAppVersionsAsync()
+        private async Task<bool> CheckNewAppVersionsAsync(CancellationToken cancellationToken)
         {
             try
             {
-                var (lastVersion, lastVersionUrl) = await appVersionService.GetLastVersionAsync();
+                var (lastVersion, lastVersionUrl) = await appVersionService.GetLastVersionAsync(cancellationToken);
                 if (lastVersion > appVersionService.CurrentVersion)
                 {
                     ioService.WriteLine(
@@ -439,7 +460,7 @@ namespace Etherna.VideoImporter
                     return true;
                 }
             }
-            catch (Exception e)
+            catch (Exception e) when (!cancellationToken.IsCancellationRequested)
             {
                 ioService.WriteErrorLine("Unable to verify last version on GitHub");
                 ioService.WriteException(e);
@@ -483,9 +504,11 @@ namespace Etherna.VideoImporter
             }
         }
 
-        private async Task FetchSourceMetadataAsync(VideoMetadataBase sourceMetadata)
+        private async Task FetchSourceMetadataAsync(
+            VideoMetadataBase sourceMetadata,
+            CancellationToken cancellationToken)
         {
-            if (!await sourceMetadata.TryFetchMetadataAsync(ioService))
+            if (!await sourceMetadata.TryFetchMetadataAsync(ioService, cancellationToken))
                 throw new InvalidOperationException("Can't fetch source metadata");
         }
         
@@ -550,7 +573,8 @@ namespace Etherna.VideoImporter
             string userEthAddress,
             bool fundDownload,
             bool fundPinning,
-            ProjectDirectory projectDirectory)
+            ProjectDirectory projectDirectory,
+            CancellationToken cancellationToken)
         {
             //a manifest that can't be read falls back on the full import
             if (lastValidManifest?.Manifest is null)
@@ -583,6 +607,7 @@ namespace Etherna.VideoImporter
                 fundDownload,
                 userEthAddress,
                 projectDirectory,
+                cancellationToken,
                 alreadyIndexedVideo.BatchId);
 
             return video.EthernaPermalinkReference;

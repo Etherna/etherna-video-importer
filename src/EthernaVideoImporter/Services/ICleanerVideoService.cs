@@ -29,12 +29,12 @@ namespace Etherna.VideoImporter.Services
         IAsyncEnumerable<VideoRemovalResult> DeleteExogenousVideosAsync(
             IEnumerable<IndexedVideo> indexedVideos,
             bool unpinRemovedVideos,
-            CancellationToken cancellationToken = default);
+            CancellationToken cancellationToken);
 
         IAsyncEnumerable<VideoRemovalResult> DeleteVideosRemovedFromSourceAsync(
             SourceListing sourceListing,
             IEnumerable<IndexedVideo> indexedVideos,
             bool unpinRemovedVideos,
-            CancellationToken cancellationToken = default);
+            CancellationToken cancellationToken);
     }
 }

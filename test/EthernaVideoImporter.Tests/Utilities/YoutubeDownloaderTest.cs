@@ -30,6 +30,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -143,7 +144,7 @@ namespace Etherna.VideoImporter.Utilities
                     1280,
                     720)));
             var metadata = BuildMetadata();
-            await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
+            await metadata.TryFetchMetadataAsync(ioServiceMock.Object, TestContext.Current.CancellationToken);
 
             // Action.
             var video = await ImportAsync(false, metadata, projectDirectory);
@@ -180,11 +181,21 @@ namespace Etherna.VideoImporter.Utilities
             // Setup.
             //as it is once the video is encoded
             AddVideoWithStreams();
-            await youtubeDownloader.DownloadVideoAsync(false, BuildMetadata(), projectDirectory);
+            await youtubeDownloader.DownloadVideoAsync(
+                false,
+                BuildMetadata(),
+                projectDirectory,
+                customThumbnailUri: null,
+                TestContext.Current.CancellationToken);
             projectDirectory.SourceDirectory.Delete();
 
             // Action.
-            await youtubeDownloader.DownloadVideoAsync(false, BuildMetadata(), projectDirectory);
+            await youtubeDownloader.DownloadVideoAsync(
+                false,
+                BuildMetadata(),
+                projectDirectory,
+                customThumbnailUri: null,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.True(File.Exists(
@@ -212,7 +223,12 @@ namespace Etherna.VideoImporter.Utilities
             // Setup.
             //after the download YouTube lists other subtitles
             AddVideoWithStreams(withCaptions: true);
-            await youtubeDownloader.DownloadVideoAsync(false, BuildMetadata(), projectDirectory);
+            await youtubeDownloader.DownloadVideoAsync(
+                false,
+                BuildMetadata(),
+                projectDirectory,
+                customThumbnailUri: null,
+                TestContext.Current.CancellationToken);
             fakeYouTube.AddVideo(
                 VideoId,
                 "My title",
@@ -238,7 +254,7 @@ namespace Etherna.VideoImporter.Utilities
             // Setup.
             AddVideoWithStreams();
             var metadata = BuildMetadata();
-            await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
+            await metadata.TryFetchMetadataAsync(ioServiceMock.Object, TestContext.Current.CancellationToken);
             var customThumbnailUri = new BasicUUri(
                 FFmpegSamplesFixture.CreateImage(tempDirectory.GetPath("own-thumbnail.jpg"), 640, 480),
                 UUriKind.LocalAbsolute);
@@ -420,7 +436,9 @@ namespace Etherna.VideoImporter.Utilities
             // Setup.
             AddVideoWithStreams();
             var metadata = BuildMetadata();
-            await metadata.TryFetchMetadataAsync(ioServiceMock.Object); //the thumbnail url answers not found
+            await metadata.TryFetchMetadataAsync(
+                ioServiceMock.Object,
+                TestContext.Current.CancellationToken); //the thumbnail url answers not found
 
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -479,7 +497,11 @@ namespace Etherna.VideoImporter.Utilities
         {
             // Assert.
             await Assert.ThrowsAsync<InvalidOperationException>(
-                () => youtubeDownloader.EncodeVideoAsync(BuildMetadata(), projectDirectory));
+                () => youtubeDownloader.EncodeVideoAsync(
+                    BuildMetadata(),
+                    projectDirectory,
+                    customThumbnailUri: null,
+                    TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -531,7 +553,10 @@ namespace Etherna.VideoImporter.Utilities
             // Assert.
             Assert.Equal(
                 expectedResult,
-                await youtubeDownloader.IsBetterQualityAvailableAsync(BuildMetadata(), projectDirectory));
+                await youtubeDownloader.IsBetterQualityAvailableAsync(
+                    BuildMetadata(),
+                    projectDirectory,
+                    TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -542,10 +567,28 @@ namespace Etherna.VideoImporter.Utilities
             await CompleteDownloadAsync(240, 10);
 
             // Assert.
-            Assert.False(await youtubeDownloader.IsBetterQualityAvailableAsync(BuildMetadata(), projectDirectory));
+            Assert.False(await youtubeDownloader.IsBetterQualityAvailableAsync(
+                BuildMetadata(),
+                projectDirectory,
+                TestContext.Current.CancellationToken));
             ioServiceMock.Verify(
                 io => io.WriteErrorLine("Unable to look for a better quality of the video, go on with the 240p one"),
                 Times.Once);
+        }
+
+        [Fact]
+        public async Task IsBetterQualityAvailableAsync_StopsWhenTheRunIsCanceled()
+        {
+            // Setup.
+            await CompleteDownloadAsync(240, 10);
+            using var cancellation = new CancellationTokenSource();
+            await cancellation.CancelAsync();
+
+            // Assert.
+            //a canceled run is not a YouTube that doesn't answer
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => youtubeDownloader.IsBetterQualityAvailableAsync(BuildMetadata(), projectDirectory, cancellation.Token));
+            ioServiceMock.Verify(io => io.WriteErrorLine(It.IsAny<string>()), Times.Never);
         }
 
         [Fact]
@@ -554,11 +597,13 @@ namespace Etherna.VideoImporter.Utilities
             // Action.
             var resultWithoutDownload = await youtubeDownloader.IsBetterQualityAvailableAsync(
                 BuildMetadata(),
-                projectDirectory);
+                projectDirectory,
+                TestContext.Current.CancellationToken);
             await CompleteDownloadAsync(240, 10);
             var resultOfAnotherVideo = await youtubeDownloader.IsBetterQualityAvailableAsync(
                 BuildMetadata("jNQXAC9IVRw"),
-                projectDirectory);
+                projectDirectory,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.False(resultWithoutDownload);
@@ -650,8 +695,13 @@ namespace Etherna.VideoImporter.Utilities
                 importAutogeneratedSubtitles,
                 videoMetadata,
                 videoDirectory,
-                customThumbnailUri);
-            return await youtubeDownloader.EncodeVideoAsync(videoMetadata, videoDirectory, customThumbnailUri);
+                customThumbnailUri,
+                TestContext.Current.CancellationToken);
+            return await youtubeDownloader.EncodeVideoAsync(
+                videoMetadata,
+                videoDirectory,
+                customThumbnailUri,
+                TestContext.Current.CancellationToken);
         }
     }
 }

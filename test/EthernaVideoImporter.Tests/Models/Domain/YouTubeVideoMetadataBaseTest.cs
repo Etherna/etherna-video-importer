@@ -17,6 +17,7 @@ using Etherna.VideoImporter.Services;
 using Moq;
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -76,7 +77,9 @@ namespace Etherna.VideoImporter.Models.Domain
             var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}");
 
             // Action.
-            var result = await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
+            var result = await metadata.TryFetchMetadataAsync(
+                ioServiceMock.Object,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.False(result);
@@ -95,7 +98,9 @@ namespace Etherna.VideoImporter.Models.Domain
             var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}");
 
             // Action.
-            var result = await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
+            var result = await metadata.TryFetchMetadataAsync(
+                ioServiceMock.Object,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.True(result);
@@ -114,6 +119,24 @@ namespace Etherna.VideoImporter.Models.Domain
             ioServiceMock.Verify(io => io.WriteLine("Fetched YouTube metadata for My title"), Times.Once);
         }
 
+        [Fact]
+        public async Task TryFetchMetadataAsync_StopsTheWaitForARetryWhenTheRunIsCanceled()
+        {
+            // Setup.
+            //YouTube doesn't know the video: the fetch is tried again after minutes, while the run is canceled
+            using var cancellation = new CancellationTokenSource();
+            ioServiceMock
+                .Setup(io => io.WriteLine(It.Is<string?>(s => s != null && s.StartsWith("Retry in", StringComparison.Ordinal))))
+                .Callback(cancellation.Cancel);
+            var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}");
+
+            // Assert.
+            //the wait ends at once
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => metadata
+                .TryFetchMetadataAsync(ioServiceMock.Object, cancellation.Token)
+                .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        }
+
         [Theory]
         [InlineData("Custom title", "Custom description", "Custom title", "Custom description")]
         [InlineData("Custom title", null, "Custom title", "YouTube description")]
@@ -129,7 +152,9 @@ namespace Etherna.VideoImporter.Models.Domain
             var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}", description: description, title: title);
 
             // Action.
-            var result = await metadata.TryFetchMetadataAsync(ioServiceMock.Object);
+            var result = await metadata.TryFetchMetadataAsync(
+                ioServiceMock.Object,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.True(result);
@@ -151,7 +176,7 @@ namespace Etherna.VideoImporter.Models.Domain
 
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => metadata.TryFetchMetadataAsync(ioServiceMock.Object));
+                () => metadata.TryFetchMetadataAsync(ioServiceMock.Object, TestContext.Current.CancellationToken));
             Assert.Equal("Live streams are not supported", exception.Message);
             Assert.False(metadata.IsDataFetched);
         }
@@ -163,7 +188,9 @@ namespace Etherna.VideoImporter.Models.Domain
             var metadata = BuildMetadata($"https://www.youtube.com/watch?v={VideoId}");
 
             // Assert.
-            await Assert.ThrowsAsync<ArgumentNullException>(() => metadata.TryFetchMetadataAsync(null!));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => metadata.TryFetchMetadataAsync(
+                null!,
+                TestContext.Current.CancellationToken));
         }
 
         [Theory]

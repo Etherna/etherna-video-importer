@@ -22,6 +22,8 @@ using Etherna.VideoImporter.Commands;
 using Etherna.VideoImporter.Models.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using System;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Etherna.VideoImporter
@@ -30,38 +32,33 @@ namespace Etherna.VideoImporter
     {
         // Consts.
         private const string HttpClientName = "ethernaAuthnHttpClient";
+        //the io service writes the log of the import on the standard error, leaving the standard output to the data,
+        //like the help and the results: its lines start with the time stamp, unless a write refuses it
+        internal static readonly IoServiceOptions IoServiceOptions = new()
+        {
+            IsLogOnStandardError = true,
+            IsTimeStampAdded = true
+        };
 
         // Methods.
         public static async Task<int> Main(string[] args)
         {
-            var ioService = new ConsoleIoService();
+            // The first SIGTERM cancels the run, as the first Ctrl+C does (see RunAsync), and the run it cancels ends
+            // with the exit code of a process terminated by it.
+            using var cancellation = new CancellationTokenSource();
+            var isTerminated = false;
+            using var sigTermRegistration = PosixSignalRegistration.Create(
+                PosixSignal.SIGTERM,
+                context =>
+                {
+                    context.Cancel = CancelRun(cancellation);
+                    isTerminated |= context.Cancel;
+                });
 
-#pragma warning disable CA1031
-            try
-            {
-                var services = new ServiceCollection();
-                var commandLine = ConfigureServices(services, args);
-                await using var serviceProvider = services.BuildServiceProvider();
-
-                // Start evi command.
-                await serviceProvider.GetRequiredService<ICommandManager>().ExecuteAsync(commandLine);
-
-                //the outcome of the import, recorded by the run: a help leaves it untouched
-                return serviceProvider.GetRequiredService<ImportOutcome>().ExitCode;
-            }
-            catch (ArgumentException e)
-            {
-                //a mistake in the args: its message is meant for the user
-                ioService.WriteErrorLine(e.Message);
-                return ImportOutcome.FailureExitCode;
-            }
-            catch (Exception e)
-            {
-                //the run didn't complete
-                ioService.WriteErrorLine(e.ToString());
-                return ImportOutcome.FailureExitCode;
-            }
-#pragma warning restore CA1031
+            var exitCode = await RunAsync(args, new ConsoleIoService(IoServiceOptions), cancellation);
+            return isTerminated && exitCode == ImportOutcome.InterruptedExitCode ?
+                ImportOutcome.TerminatedExitCode :
+                exitCode;
         }
 
         // Internal methods.
@@ -70,16 +67,17 @@ namespace Etherna.VideoImporter
         /// give them
         /// </summary>
         /// <param name="services">The services to register to</param>
+        /// <param name="ioService">The io service of the run, which the commands and the services write through</param>
         /// <param name="args">The args of the program</param>
         /// <returns>The command line parsed from the args, which the services are configured for</returns>
         /// <exception cref="ArgumentException">The args are not valid. The message is meant for the user</exception>
-        internal static ParsedCommandLine ConfigureServices(IServiceCollection services, string[] args)
+        internal static ParsedCommandLine ConfigureServices(
+            IServiceCollection services,
+            IIoService ioService,
+            string[] args)
         {
-            //commands, with the io service writing the log of the import on the standard error, leaving the standard
-            //output to the data, like the help and the results: its lines start with the time stamp, unless a write
-            //refuses it
-            var commands = services.AddCliHelper<ConsoleIoService>(
-                    ioServiceOptions: new IoServiceOptions { IsLogOnStandardError = true, IsTimeStampAdded = true })
+            //commands
+            var commands = services.AddCliHelper(ioService)
                 .AddCommand<EviCommand>(subCommands => subCommands
                     .AddCommand<Commands.Evi.JsonCommand>()
                     .AddCommand<Commands.Evi.YouTubeCommand>());
@@ -123,6 +121,82 @@ namespace Etherna.VideoImporter
                 ));
 
             return commandLine;
+        }
+
+        /// <summary>
+        /// Run the program: configure its services from the args, and execute the command line they give. The first
+        /// cancel key pressed cancels the run, so the import stops cleanly, and a second one ends the process at
+        /// once, as it would without this handler
+        /// </summary>
+        /// <param name="args">The args of the program</param>
+        /// <param name="ioService">The io service of the run, which the commands and the services write through,
+        /// and the errors are reported on</param>
+        /// <param name="cancellation">Cancels the run, handing its token to every command</param>
+        /// <returns>The exit code of the program, the one of an interrupted process when the run is canceled</returns>
+        internal static async Task<int> RunAsync(
+            string[] args,
+            IIoService ioService,
+            CancellationTokenSource cancellation)
+        {
+            ArgumentNullException.ThrowIfNull(ioService);
+            ArgumentNullException.ThrowIfNull(cancellation);
+
+            ConsoleCancelEventHandler onCancelKeyPress = (_, e) => e.Cancel = CancelRun(cancellation);
+            ioService.CancelKeyPress += onCancelKeyPress;
+
+#pragma warning disable CA1031
+            try
+            {
+                var services = new ServiceCollection();
+                var commandLine = ConfigureServices(services, ioService, args);
+                await using var serviceProvider = services.BuildServiceProvider();
+
+                // Start evi command.
+                await serviceProvider.GetRequiredService<ICommandManager>().ExecuteAsync(
+                    commandLine,
+                    cancellation.Token);
+
+                //the outcome of the import, recorded by the run: a help leaves it untouched
+                return serviceProvider.GetRequiredService<ImportOutcome>().ExitCode;
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                ioService.WriteErrorLine("Canceled.", false);
+                return ImportOutcome.InterruptedExitCode;
+            }
+            catch (ArgumentException e)
+            {
+                //a mistake in the args: its message is meant for the user
+                ioService.WriteErrorLine(e.Message, false);
+                return ImportOutcome.FailureExitCode;
+            }
+            catch (Exception e)
+            {
+                //the run didn't complete
+                ioService.WriteErrorLine(e.ToString(), false);
+                return ImportOutcome.FailureExitCode;
+            }
+            finally
+            {
+                ioService.CancelKeyPress -= onCancelKeyPress;
+            }
+#pragma warning restore CA1031
+        }
+
+        // Helpers.
+        /// <summary>
+        /// Cancel the run at the first request to stop it, by the cancel key or by a signal, and leave a second one
+        /// to end the process
+        /// </summary>
+        /// <param name="cancellation">Cancels the run</param>
+        /// <returns>Whether the process keeps running, to end the run canceled</returns>
+        private static bool CancelRun(CancellationTokenSource cancellation)
+        {
+            if (cancellation.IsCancellationRequested)
+                return false;
+
+            cancellation.Cancel();
+            return true;
         }
     }
 }
