@@ -16,6 +16,7 @@ using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using System.Threading;
 
 namespace Etherna.VideoImporter.Services
 {
@@ -36,21 +37,24 @@ namespace Etherna.VideoImporter.Services
         /// </summary>
         Task DownloadVideoAsync(
             VideoMetadataBase videoMetadata,
-            ProjectDirectory projectDirectory);
+            ProjectDirectory projectDirectory,
+            CancellationToken cancellationToken);
 
         /// <summary>
         /// Encode a video with its thumbnails and its subtitles, once it is downloaded
         /// </summary>
         Task<SourceVideo> EncodeVideoAsync(
             VideoMetadataBase videoMetadata,
-            ProjectDirectory projectDirectory);
+            ProjectDirectory projectDirectory,
+            CancellationToken cancellationToken);
 
         /// <summary>
         /// List the videos of the sources, and say which published videos the sources own
         /// </summary>
         Task<SourceListing> GetVideosMetadataAsync(
             IEnumerable<string> sourceUris,
-            WorkingDirectory workingDirectory);
+            WorkingDirectory workingDirectory,
+            CancellationToken cancellationToken);
 
         /// <summary>
         /// True when a published video with this source name is of the provider, to be recognized and owned by its
@@ -65,7 +69,8 @@ namespace Etherna.VideoImporter.Services
         /// </summary>
         Task<bool> IsBetterQualityAvailableAsync(
             VideoMetadataBase videoMetadata,
-            ProjectDirectory projectDirectory);
+            ProjectDirectory projectDirectory,
+            CancellationToken cancellationToken);
 
         /// <summary>
         /// What the encoding of a video depends on, beside its own settings: the source of the video, and how it is

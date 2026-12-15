@@ -29,6 +29,7 @@ using Moq;
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -84,7 +85,10 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var video = await EncodeVideoAsync();
             await receiptService.CompleteEncodingAsync(video, SourceState, projectDirectory);
-            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
 
             // Action.
             await receiptService.CompleteContentChunksAsync(video, SourceState, projectDirectory);
@@ -100,7 +104,10 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             var video = await EncodeVideoAsync();
-            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
             var manifestReference = await CreateManifestAsync(video);
 
             // Action.
@@ -145,9 +152,15 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             //its files are not in chunks yet, and their chunks are the ones of the video just encoded
             Assert.NotNull(result);
-            await videoUploaderService.CreateContentChunksAsync(result, projectDirectory);
+            await videoUploaderService.CreateContentChunksAsync(
+                result,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
             var resultManifestReference = await CreateManifestAsync(result);
-            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
             Assert.Equal(await CreateManifestAsync(video), resultManifestReference);
         }
 
@@ -224,7 +237,10 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             var video = await EncodeVideoAsync();
-            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
             await receiptService.CompleteContentChunksAsync(video, SourceState, projectDirectory);
             var sourceState = SourceState;
             switch (change)
@@ -261,7 +277,10 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             //a run stopped right after the receipt of the chunks
             var video = await EncodeVideoAsync();
-            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
             await receiptService.CompleteContentChunksAsync(video, SourceState, projectDirectory);
             var chunksReceipt = await File.ReadAllTextAsync(
                 projectDirectory.ChunksDirectory.ReceiptPath,
@@ -291,7 +310,10 @@ namespace Etherna.VideoImporter.Services
             var video = await EncodeVideoAsync();
             await receiptService.CompleteEncodingAsync(video, null, projectDirectory);
             var hasEncodingReceipt = File.Exists(projectDirectory.EncodedDirectory.ReceiptPath);
-            await videoUploaderService.CreateContentChunksAsync(video, projectDirectory);
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
 
             // Action.
             await receiptService.CompleteContentChunksAsync(video, null, projectDirectory);

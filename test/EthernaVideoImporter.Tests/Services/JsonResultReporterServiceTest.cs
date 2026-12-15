@@ -22,6 +22,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -237,7 +238,10 @@ namespace Etherna.VideoImporter.Services
         {
             var ffMpegServiceMock = new Mock<IFFmpegService>();
             ffMpegServiceMock
-                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(It.IsAny<BasicUUri>(), It.IsAny<SwarmAddress?>()))
+                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(
+                    It.IsAny<BasicUUri>(),
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<SwarmAddress?>()))
                 .ReturnsAsync(TestData.BuildMp4VideoEncoding(
                     TestData.BuildUFileProvider(),
                     tempDirectory.GetPath(sourceId),
@@ -253,7 +257,7 @@ namespace Etherna.VideoImporter.Services
                 null,
                 ffMpegServiceMock.Object,
                 Mock.Of<IVideoProvider>());
-            await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>());
+            await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>(), TestContext.Current.CancellationToken);
             return metadata;
         }
     }

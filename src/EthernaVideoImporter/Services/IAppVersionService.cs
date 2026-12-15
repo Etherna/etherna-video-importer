@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using System.Threading;
 using System;
 using System.Threading.Tasks;
 
@@ -21,6 +22,6 @@ namespace Etherna.VideoImporter.Services
     {
         Version CurrentVersion { get; }
 
-        Task<(Version version, string url)> GetLastVersionAsync();
+        Task<(Version version, string url)> GetLastVersionAsync(CancellationToken cancellationToken);
     }
 }

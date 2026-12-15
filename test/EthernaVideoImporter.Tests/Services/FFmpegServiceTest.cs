@@ -33,6 +33,7 @@ using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 using YoutubeExplode.Videos.ClosedCaptions;
@@ -89,20 +90,17 @@ namespace Etherna.VideoImporter.Services
         [InlineData(nameof(FFmpegService.EncodeVideoAsync))]
         [InlineData(nameof(FFmpegService.ExtractThumbnailAsync))]
         [UnsupportedOSPlatform("windows")]
-        public async Task Commands_AreKilledWhenTheRunIsInterrupted(string commandName)
+        public async Task Commands_AreKilledWhenTheRunIsCanceled(string commandName)
         {
             Assert.SkipWhen(OperatingSystem.IsWindows(), "The FFmpeg of this test is a shell script");
 
             // Setup.
-            //an FFmpeg that goes on for a while, and the handler its command subscribes to the interruption
-            var ffMpegService = BuildFFmpegServiceOverScript("", "exec sleep 10");
+            //an FFmpeg that tells it started, and goes on for a while
+            var startedPath = tempDirectory.GetPath("started");
+            var ffMpegService = BuildFFmpegServiceOverScript("", $"touch '{startedPath}'\nexec sleep 10");
             var inputFile = TestData.CreateFile(uFileProvider, tempDirectory.GetPath("input.mp4"), "content");
             var inputVariant = new SingleFileVideoVariant(inputFile, 720, 1280);
-            var cancelHandler = new TaskCompletionSource<ConsoleCancelEventHandler>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
-            ioServiceMock
-                .SetupAdd(s => s.CancelKeyPress += It.IsAny<ConsoleCancelEventHandler>())
-                .Callback<ConsoleCancelEventHandler>(handler => cancelHandler.TrySetResult(handler));
+            using var cancellation = new CancellationTokenSource();
 
             // Action.
             Task command = commandName switch
@@ -111,41 +109,28 @@ namespace Etherna.VideoImporter.Services
                     ffMpegService.EncodeSubtitlesFromSourceVariantAsync(
                         inputVariant,
                         [new ClosedCaptionTrackInfo("https://example.com/en", new Language("en", "English"), false)],
-                        new EncodedSubtitlesDirectory(tempDirectory.DirPath)),
+                        new EncodedSubtitlesDirectory(tempDirectory.DirPath),
+                        cancellation.Token),
                 nameof(FFmpegService.EncodeVideoAsync) =>
-                    ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, new EncodedVideoDirectory(tempDirectory.DirPath)),
-                _ => ffMpegService.ExtractThumbnailAsync(inputVariant, new SourceDirectory(tempDirectory.DirPath))
+                    ffMpegService.EncodeVideoAsync(
+                        inputVariant,
+                        [360],
+                        VideoType.Mp4,
+                        new EncodedVideoDirectory(tempDirectory.DirPath),
+                        cancellation.Token),
+                _ => ffMpegService.ExtractThumbnailAsync(
+                    inputVariant,
+                    new SourceDirectory(tempDirectory.DirPath),
+                    cancellation.Token)
             };
-            var interrupt = await cancelHandler.Task.WaitAsync(
-                TimeSpan.FromSeconds(5),
-                TestContext.Current.CancellationToken);
-            interrupt(null, null!);
+            while (!File.Exists(startedPath) && !command.IsCompleted)
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+            await cancellation.CancelAsync();
 
             // Assert.
-            //the command ends as failed, and leaves no handler subscribed
-            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => command);
-            Assert.StartsWith("Command failed with exit code", exception.Message, StringComparison.Ordinal);
-            Assert.Equal(
-                ioServiceMock.Invocations.Count(i => i.Method.Name == "add_CancelKeyPress"),
-                ioServiceMock.Invocations.Count(i => i.Method.Name == "remove_CancelKeyPress"));
-        }
-
-        [FFmpegFact]
-        public async Task Commands_DoNotLeaveTheirCancelHandlerSubscribed()
-        {
-            // Setup.
-            var ffMpegService = BuildFFmpegService();
-            var inputVariant = (await DecodeAsync(ffMpegService, samples.VideoPath)).BestVariant;
-
-            // Action.
-            await ffMpegService.ExtractThumbnailAsync(inputVariant, new SourceDirectory(tempDirectory.DirPath));
-            File.Delete(tempDirectory.GetPath("source", "input_1280x720.jpg"));
-            await ffMpegService.ExtractThumbnailAsync(inputVariant, new SourceDirectory(tempDirectory.DirPath));
-
-            // Assert.
-            var subscriptions = ioServiceMock.Invocations.Count(i => i.Method.Name == "add_CancelKeyPress");
-            var unsubscriptions = ioServiceMock.Invocations.Count(i => i.Method.Name == "remove_CancelKeyPress");
-            Assert.InRange(subscriptions - unsubscriptions, 0, 1);
+            //the command ends as canceled, long before FFmpeg would
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => command.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         }
 
         [FFmpegFact]
@@ -246,7 +231,8 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = await ffMpegService.DecodeVideoEncodingFromUUriAsync(
-                new BasicUUri(masterPlaylistUrl, UUriKind.OnlineAbsolute));
+                new BasicUUri(masterPlaylistUrl, UUriKind.OnlineAbsolute),
+                TestContext.Current.CancellationToken);
 
             // Assert.
             var encoding = Assert.IsType<HlsVideoEncoding>(result);
@@ -306,7 +292,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             await Assert.ThrowsAsync<ArgumentNullException>(
-                () => ffMpegService.DecodeVideoEncodingFromUUriAsync(null!));
+                () => ffMpegService.DecodeVideoEncodingFromUUriAsync(null!, TestContext.Current.CancellationToken));
         }
 
         [FFmpegFact]
@@ -324,7 +310,8 @@ namespace Etherna.VideoImporter.Services
                     new ClosedCaptionTrackInfo("https://example.com/en", new Language("en", "English"), false),
                     new ClosedCaptionTrackInfo("https://example.com/it", new Language("it", "Italian"), false)
                 ],
-                outputDirectory);
+                outputDirectory,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.Equal(["0.vtt", "1.vtt"], result.Select(s => s.FileName));
@@ -350,7 +337,8 @@ namespace Etherna.VideoImporter.Services
                 () => ffMpegService.EncodeSubtitlesFromSourceVariantAsync(
                     inputVariant,
                     [new ClosedCaptionTrackInfo("https://example.com/en", new Language("en", "English"), false)],
-                    new EncodedSubtitlesDirectory(tempDirectory.DirPath)));
+                    new EncodedSubtitlesDirectory(tempDirectory.DirPath),
+                    TestContext.Current.CancellationToken));
         }
 
         [FFmpegTheory]
@@ -375,7 +363,8 @@ namespace Etherna.VideoImporter.Services
             var result = await ffMpegService.EncodeThumbnailsAsync(
                 new BasicUUri(sourcePath, UUriKind.LocalAbsolute),
                 [480, 960, 1280],
-                outputDirectory);
+                outputDirectory,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.Equal([480, 960, 1280], result.Select(t => t.Width));
@@ -388,7 +377,9 @@ namespace Etherna.VideoImporter.Services
             //each file is a jpeg of the sizes of its thumbnail
             foreach (var thumbnail in result)
             {
-                var image = (await ffMpegService.GetVideoInfoAsync(thumbnail.UUri.OriginalUri)).Streams.Single();
+                var image = (await ffMpegService.GetVideoInfoAsync(
+                    thumbnail.UUri.OriginalUri,
+                    TestContext.Current.CancellationToken)).Streams.Single();
                 Assert.Equal((thumbnail.Width, thumbnail.Height), (image.Width, image.Height));
                 Assert.Equal(
                     [0xFF, 0xD8, 0xFF],
@@ -412,7 +403,8 @@ namespace Etherna.VideoImporter.Services
             var result = await ffMpegService.EncodeThumbnailsAsync(
                 new BasicUUri(sourcePath, UUriKind.LocalAbsolute),
                 [480, 960, 1280],
-                new EncodedThumbnailDirectory(tempDirectory.DirPath));
+                new EncodedThumbnailDirectory(tempDirectory.DirPath),
+                TestContext.Current.CancellationToken);
 
             // Assert.
             //the image has the single color FFmpeg draws as orange, (254, 164, 0): its blurhash decodes to it on average
@@ -434,11 +426,19 @@ namespace Etherna.VideoImporter.Services
                 FFmpegSamplesFixture.CreateImage(tempDirectory.GetPath("source.png"), 64, 36),
                 UUriKind.LocalAbsolute);
             var outputDirectory = new EncodedThumbnailDirectory(tempDirectory.DirPath);
-            await ffMpegService.EncodeThumbnailsAsync(sourceUri, [480], outputDirectory);
+            await ffMpegService.EncodeThumbnailsAsync(
+                sourceUri,
+                [480],
+                outputDirectory,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             await Assert.ThrowsAsync<IOException>(
-                () => ffMpegService.EncodeThumbnailsAsync(sourceUri, [480], outputDirectory));
+                () => ffMpegService.EncodeThumbnailsAsync(
+                    sourceUri,
+                    [480],
+                    outputDirectory,
+                    TestContext.Current.CancellationToken));
         }
 
         [FFmpegFact]
@@ -579,10 +579,16 @@ namespace Etherna.VideoImporter.Services
                 await ffMpegService.DecodeVideoEncodingFromUUriAsync(
                     new BasicUUri(
                         await PublishOnlineHlsVideoAsync(ffMpegService, mainServer, otherServer),
-                        UUriKind.OnlineAbsolute)) :
+                        UUriKind.OnlineAbsolute),
+                        TestContext.Current.CancellationToken) :
                 await DecodeAsync(ffMpegService, sourceFilePath)).BestVariant;
             var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("reused"));
-            await ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Hls, outputDirectory);
+            await ffMpegService.EncodeVideoAsync(
+                inputVariant,
+                [360],
+                VideoType.Hls,
+                outputDirectory,
+                TestContext.Current.CancellationToken);
             var previousFilePath = Path.Combine(outputDirectory.DirPath, "previous");
             await File.WriteAllTextAsync(previousFilePath, "content", TestContext.Current.CancellationToken);
 
@@ -606,7 +612,12 @@ namespace Etherna.VideoImporter.Services
             }
 
             // Action.
-            var result = await ffMpegService.EncodeVideoAsync(inputVariant, outputHeights, VideoType.Hls, outputDirectory);
+            var result = await ffMpegService.EncodeVideoAsync(
+                inputVariant,
+                outputHeights,
+                VideoType.Hls,
+                outputDirectory,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             //what the output directory held is deleted, and the encoding is the one asked, with the H.264 fallback at
@@ -628,7 +639,8 @@ namespace Etherna.VideoImporter.Services
             var onlineEncoding = await ffMpegService.DecodeVideoEncodingFromUUriAsync(
                 new BasicUUri(
                     await PublishOnlineHlsVideoAsync(ffMpegService, mainServer, otherServer),
-                    UUriKind.OnlineAbsolute));
+                    UUriKind.OnlineAbsolute),
+                    TestContext.Current.CancellationToken);
             var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("encoded-from-online"));
 
             // Action.
@@ -636,7 +648,8 @@ namespace Etherna.VideoImporter.Services
                 onlineEncoding.BestVariant,
                 [720, 360],
                 VideoType.Hls,
-                outputDirectory);
+                outputDirectory,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             //the variant is read from its url, and encoded into local files. Their paths are relative, as in a manifest:
@@ -823,7 +836,9 @@ namespace Etherna.VideoImporter.Services
                         Path.GetDirectoryName(variant.EntryFile.UUri.OriginalUri),
                         Path.GetDirectoryName(f.UUri.OriginalUri)));
 
-                var videoInfo = await ffMpegService.GetVideoInfoAsync(variant.EntryFile.UUri.OriginalUri);
+                var videoInfo = await ffMpegService.GetVideoInfoAsync(
+                    variant.EntryFile.UUri.OriginalUri,
+                    TestContext.Current.CancellationToken);
                 Assert.Equal((variant.Height, variant.Width), (videoInfo.Streams.Single().Height, videoInfo.Streams.Single().Width));
             }
         }
@@ -870,7 +885,12 @@ namespace Etherna.VideoImporter.Services
             var inputVariant = new SingleFileVideoVariant(inputFile, 720, 1280);
 
             // Action.
-            var result = await ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, outputDirectory);
+            var result = await ffMpegService.EncodeVideoAsync(
+                inputVariant,
+                [360],
+                VideoType.Mp4,
+                outputDirectory,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             //the duration is in the last line
@@ -891,7 +911,12 @@ namespace Etherna.VideoImporter.Services
             {
                 var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath($"encoded-{i}"));
                 var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                    () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, outputDirectory));
+                    () => ffMpegService.EncodeVideoAsync(
+                        inputVariant,
+                        [360],
+                        VideoType.Mp4,
+                        outputDirectory,
+                        TestContext.Current.CancellationToken));
 
                 //FFmpeg names the input it can't read
                 Assert.StartsWith("Command failed with exit code", exception.Message, StringComparison.Ordinal);
@@ -917,7 +942,12 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             //the message says how many lines it leaves out
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, new EncodedVideoDirectory(tempDirectory.DirPath)));
+                () => ffMpegService.EncodeVideoAsync(
+                    inputVariant,
+                    [360],
+                    VideoType.Mp4,
+                    new EncodedVideoDirectory(tempDirectory.DirPath),
+                    TestContext.Current.CancellationToken));
             Assert.Equal(
                 "Command failed with exit code 3: " + string.Join(
                     Environment.NewLine,
@@ -945,7 +975,12 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, new EncodedVideoDirectory(tempDirectory.DirPath)));
+                () => ffMpegService.EncodeVideoAsync(
+                    inputVariant,
+                    [360],
+                    VideoType.Mp4,
+                    new EncodedVideoDirectory(tempDirectory.DirPath),
+                    TestContext.Current.CancellationToken));
             Assert.Equal(
                 "Command failed with exit code 3: " + string.Join(
                     Environment.NewLine,
@@ -1070,7 +1105,12 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             //the message is checked by another test
             await Assert.ThrowsAnyAsync<InvalidOperationException>(
-                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Mp4, new EncodedVideoDirectory(tempDirectory.DirPath)));
+                () => ffMpegService.EncodeVideoAsync(
+                    inputVariant,
+                    [360],
+                    VideoType.Mp4,
+                    new EncodedVideoDirectory(tempDirectory.DirPath),
+                    TestContext.Current.CancellationToken));
         }
 
         [FFmpegFact]
@@ -1084,7 +1124,12 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             //a source that FFprobe can't read is not taken for a video without audio
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], VideoType.Hls, new EncodedVideoDirectory(tempDirectory.DirPath)));
+                () => ffMpegService.EncodeVideoAsync(
+                    inputVariant,
+                    [360],
+                    VideoType.Hls,
+                    new EncodedVideoDirectory(tempDirectory.DirPath),
+                    TestContext.Current.CancellationToken));
             Assert.StartsWith("ffprobe command failed with exit code", exception.Message, StringComparison.Ordinal);
         }
 
@@ -1101,7 +1146,12 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             await Assert.ThrowsAsync(
                 expectedException,
-                () => ffMpegService.EncodeVideoAsync(inputVariant, [360], outputType, new EncodedVideoDirectory(tempDirectory.DirPath)));
+                () => ffMpegService.EncodeVideoAsync(
+                    inputVariant,
+                    [360],
+                    outputType,
+                    new EncodedVideoDirectory(tempDirectory.DirPath),
+                    TestContext.Current.CancellationToken));
         }
 
         [FFmpegFact]
@@ -1168,12 +1218,17 @@ namespace Etherna.VideoImporter.Services
             var inputVariant = (await DecodeAsync(ffMpegService, samples.VideoPath)).BestVariant;
 
             // Action.
-            var result = await ffMpegService.ExtractThumbnailAsync(inputVariant, new SourceDirectory(tempDirectory.DirPath));
+            var result = await ffMpegService.ExtractThumbnailAsync(
+                inputVariant,
+                new SourceDirectory(tempDirectory.DirPath),
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.Equal(tempDirectory.GetPath("source", "input_1280x720.jpg"), result);
 
-            var image = (await ffMpegService.GetVideoInfoAsync(result)).Streams.Single();
+            var image = (await ffMpegService.GetVideoInfoAsync(
+                result,
+                TestContext.Current.CancellationToken)).Streams.Single();
             Assert.Equal((720, 1280), (image.Height, image.Width));
             Assert.Equal(
                 [0xFF, 0xD8, 0xFF],
@@ -1332,7 +1387,9 @@ namespace Etherna.VideoImporter.Services
             var ffMpegService = BuildFFmpegService();
 
             // Action.
-            var result = await ffMpegService.GetVideoInfoAsync(samples.VideoPath);
+            var result = await ffMpegService.GetVideoInfoAsync(
+                samples.VideoPath,
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.InRange(result.Format.Duration, 1.9m, 2.2m);
@@ -1348,7 +1405,9 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => ffMpegService.GetVideoInfoAsync(tempDirectory.GetPath("missing.mp4")));
+                () => ffMpegService.GetVideoInfoAsync(
+                    tempDirectory.GetPath("missing.mp4"),
+                    TestContext.Current.CancellationToken));
             Assert.StartsWith("ffprobe command failed with exit code", exception.Message, StringComparison.Ordinal);
         }
 
@@ -1385,7 +1444,9 @@ namespace Etherna.VideoImporter.Services
         }
 
         private static Task<VideoEncodingBase> DecodeAsync(FFmpegService ffMpegService, string filePath) =>
-            ffMpegService.DecodeVideoEncodingFromUUriAsync(new BasicUUri(filePath, UUriKind.LocalAbsolute));
+            ffMpegService.DecodeVideoEncodingFromUUriAsync(
+                new BasicUUri(filePath, UUriKind.LocalAbsolute),
+                TestContext.Current.CancellationToken);
 
         private async Task<VideoEncodingBase> EncodeAsync(
             FFmpegService ffMpegService,
@@ -1397,7 +1458,8 @@ namespace Etherna.VideoImporter.Services
                 (await DecodeAsync(ffMpegService, sourceFilePath)).BestVariant,
                 outputHeights,
                 outputType,
-                outputDirectory ?? new EncodedVideoDirectory(tempDirectory.DirPath));
+                outputDirectory ?? new EncodedVideoDirectory(tempDirectory.DirPath),
+                TestContext.Current.CancellationToken);
 
         /// <summary>
         /// Publish an HLS video on two servers, and get the url of its master playlist. The playlist lists the

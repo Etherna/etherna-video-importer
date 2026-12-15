@@ -26,6 +26,7 @@ using Etherna.VideoImporter.Models.FFmpeg;
 using Etherna.VideoImporter.Options;
 using Medallion.Shell;
 using Microsoft.Extensions.Options;
+using System.Threading;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -170,13 +171,14 @@ namespace Etherna.VideoImporter.Services
         // Methods.
         public async Task<VideoEncodingBase> DecodeVideoEncodingFromUUriAsync(
             BasicUUri mainFileUri,
+            CancellationToken cancellationToken,
             SwarmAddress? swarmAddress = null)
         {
             ArgumentNullException.ThrowIfNull(mainFileUri);
 
             var mainFileAbsoluteUri = mainFileUri.ToAbsoluteUri();
             var mainFile = await uFileProvider.BuildFileAsync(mainFileAbsoluteUri, swarmAddress, chunkStore);
-            var ffProbeResult = await GetVideoInfoAsync(mainFileAbsoluteUri.OriginalUri);
+            var ffProbeResult = await GetVideoInfoAsync(mainFileAbsoluteUri.OriginalUri, cancellationToken);
             var duration = TimeSpan.FromTicks((long)(ffProbeResult.Format.Duration * TimeSpan.TicksPerSecond));
             
             // Get main file directory.
@@ -249,7 +251,8 @@ namespace Etherna.VideoImporter.Services
         public async Task<SubtitleFile[]> EncodeSubtitlesFromSourceVariantAsync(
             VideoVariantBase inputVariant,
             ClosedCaptionTrackInfo[] subtitleTracks,
-            EncodedSubtitlesDirectory outputDirectory)
+            EncodedSubtitlesDirectory outputDirectory,
+            CancellationToken cancellationToken)
         {
             var outputDirectoryPath = outputDirectory.CreateDirectory().FullName;
             
@@ -267,8 +270,7 @@ namespace Etherna.VideoImporter.Services
                 };
                 
                 // Run command, waiting until its end.
-                var result = await WaitInterruptibleCommandAsync(
-                    Command.Run(await GetFFmpegBinaryPathAsync(), args));
+                var result = await StartCommand(await GetFFmpegBinaryPathAsync(), args, cancellationToken).Task;
 
                 // Inspect and print result.
                 if (!result.Success)
@@ -289,7 +291,8 @@ namespace Etherna.VideoImporter.Services
         public async Task<ThumbnailFile[]> EncodeThumbnailsAsync(
             BasicUUri inputImageUri,
             int[] outputWidths,
-            EncodedThumbnailDirectory outputDirectory)
+            EncodedThumbnailDirectory outputDirectory,
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(inputImageUri);
             ArgumentNullException.ThrowIfNull(outputWidths);
@@ -297,7 +300,7 @@ namespace Etherna.VideoImporter.Services
             var outputDirectoryPath = outputDirectory.CreateDirectory().FullName;
 
             var inputImageAbsoluteUri = inputImageUri.ToAbsoluteUri().OriginalUri;
-            var inputImage = (await GetVideoInfoAsync(inputImageAbsoluteUri)).Streams.First();
+            var inputImage = (await GetVideoInfoAsync(inputImageAbsoluteUri, cancellationToken)).Streams.First();
             var aspectRatio = (float)inputImage.Width / inputImage.Height;
 
             // Compute the blurhash, once for all the thumbnails.
@@ -306,16 +309,19 @@ namespace Etherna.VideoImporter.Services
                 (BlurhashImageSide, Math.Max(1, (int)Math.Round(BlurhashImageSide / aspectRatio))) :
                 (Math.Max(1, (int)Math.Round(BlurhashImageSide * aspectRatio)), BlurhashImageSide);
             using var pixelsStream = new MemoryStream();
-            var pixelsResult = await WaitInterruptibleCommandAsync(
-                Command.Run(
-                        await GetFFmpegBinaryPathAsync(),
+            var pixelsResult = await StartCommand(
+                    await GetFFmpegBinaryPathAsync(),
+                    [
                         "-i", inputImageAbsoluteUri,
                         "-vf", $"scale={pixelsWidth}:{pixelsHeight}:flags=area",
                         "-frames:v", "1",
                         "-f", "rawvideo",
                         "-pix_fmt", "rgb24",
-                        "-")
-                    .RedirectTo(pixelsStream));
+                        "-"
+                    ],
+                    cancellationToken)
+                .RedirectTo(pixelsStream)
+                .Task;
             if (!pixelsResult.Success)
                 throw new InvalidOperationException($"Command failed with exit code {pixelsResult.ExitCode}: {pixelsResult.StandardError}");
 
@@ -348,15 +354,17 @@ namespace Etherna.VideoImporter.Services
                 if (File.Exists(outputFilePath))
                     throw new IOException($"The thumbnail {outputFilePath} already exists");
 
-                var result = await WaitInterruptibleCommandAsync(
-                    Command.Run(
-                        await GetFFmpegBinaryPathAsync(),
+                var result = await StartCommand(
+                    await GetFFmpegBinaryPathAsync(),
+                    [
                         "-i", inputImageAbsoluteUri,
                         "-vf", $"scale={width}:{height}",
                         "-frames:v", "1",
                         "-q:v", ThumbnailJpegQuantizer.ToString(CultureInfo.InvariantCulture),
                         "-n",
-                        outputFilePath));
+                        outputFilePath
+                    ],
+                    cancellationToken).Task;
                 if (!result.Success)
                     throw new InvalidOperationException($"Command failed with exit code {result.ExitCode}: {result.StandardError}");
 
@@ -375,7 +383,8 @@ namespace Etherna.VideoImporter.Services
             VideoVariantBase inputVideoVariant,
             int[] outputHeights,
             VideoType outputType,
-            EncodedVideoDirectory outputDirectory)
+            EncodedVideoDirectory outputDirectory,
+            CancellationToken cancellationToken)
         {
             var outputDirectoryPath = outputDirectory.CreateDirectory().FullName;
 
@@ -397,12 +406,15 @@ namespace Etherna.VideoImporter.Services
                     // Find the streams of the input: whether it has an audio stream to encode, and the frame rate of
                     // its video, which the length of a GOP is counted in.
                     //a probe that fails is not an input without audio
-                    var probeResult = await Command.Run(
+                    var probeResult = await StartCommand(
                         await GetFFprobeBinaryPathAsync(),
-                        "-v", "error",
-                        "-show_entries", "stream=codec_type,avg_frame_rate:stream_disposition=attached_pic:format=duration",
-                        "-of", "json",
-                        inputUri.OriginalUri).Task;
+                        [
+                            "-v", "error",
+                            "-show_entries", "stream=codec_type,avg_frame_rate:stream_disposition=attached_pic:format=duration",
+                            "-of", "json",
+                            inputUri.OriginalUri
+                        ],
+                        cancellationToken).Task;
                     if (!probeResult.Success)
                         throw new InvalidOperationException(
                             $"ffprobe command failed with exit code {probeResult.ExitCode}: {probeResult.StandardError}");
@@ -462,7 +474,7 @@ namespace Etherna.VideoImporter.Services
                 try
                 {
                     completion = JsonSerializer.Deserialize(
-                        await File.ReadAllTextAsync(completionFilePath),
+                        await File.ReadAllTextAsync(completionFilePath, cancellationToken),
                         EncodingCompletionJsonSerializerContext.Default.EncodingCompletionDto);
                 }
                 catch (JsonException) { }
@@ -487,7 +499,7 @@ namespace Etherna.VideoImporter.Services
                 ioService.WriteLine($"Encoding variants [{outputHeightsText}]...");
 
                 // Run FFmpeg command.
-                var command = Command.Run(await GetFFmpegBinaryPathAsync(), args);
+                var command = StartCommand(await GetFFmpegBinaryPathAsync(), args, cancellationToken);
 
                 // Print filtered console output, keeping the last of its other lines, and find the duration in them.
                 //the output is read only here: a second reader of the same streams would take a part of the lines
@@ -538,7 +550,7 @@ namespace Etherna.VideoImporter.Services
 
                 // Waiting until end and stop console output.
                 //the command can end before its output is read: what the reading finds is known when it ends
-                var result = await WaitInterruptibleCommandAsync(command);
+                var result = await command.Task;
                 var output = await outputReadingTask;
 
                 // Validate result.
@@ -554,7 +566,8 @@ namespace Etherna.VideoImporter.Services
                     throw new InvalidOperationException($"Didn't identify duration from ffmpeg outputs");
 
                 // Complete the encoding, for the next run.
-                //written last: an output without its completion was not completed
+                //written last: an output without its completion was not completed. Written whole, also when the run is
+                //canceled: a completion cut short would make the next run encode the video again
                 if (inputFile is not null)
                     await File.WriteAllTextAsync(
                         completionFilePath,
@@ -566,7 +579,8 @@ namespace Etherna.VideoImporter.Services
                                 InputLastWriteTimeUtc = inputFile.LastWriteTimeUtc,
                                 InputLength = inputFile.Length
                             },
-                            EncodingCompletionJsonSerializerContext.Default.EncodingCompletionDto));
+                            EncodingCompletionJsonSerializerContext.Default.EncodingCompletionDto),
+                        CancellationToken.None);
             }
 
             switch (outputType)
@@ -607,7 +621,8 @@ namespace Etherna.VideoImporter.Services
         
         public async Task<string> ExtractThumbnailAsync(
             VideoVariantBase inputVideoVariant,
-            SourceDirectory outputDirectory)
+            SourceDirectory outputDirectory,
+            CancellationToken cancellationToken)
         {
             ioService.WriteLine($"Extract random thumbnail");
 
@@ -623,8 +638,7 @@ namespace Etherna.VideoImporter.Services
                 "-y",
                 outputThumbnailFilePath
             };
-            var result = await WaitInterruptibleCommandAsync(
-                Command.Run(await GetFFmpegBinaryPathAsync(), args.Cast<object>()));
+            var result = await StartCommand(await GetFFmpegBinaryPathAsync(), args, cancellationToken).Task;
 
             // Inspect and print result.
             if (!result.Success)
@@ -676,7 +690,9 @@ namespace Etherna.VideoImporter.Services
                 out _).ToArray();
         }
 
-        public async Task<FFProbeResultDto> GetVideoInfoAsync(string videoFileAbsoluteUri)
+        public async Task<FFProbeResultDto> GetVideoInfoAsync(
+            string videoFileAbsoluteUri,
+            CancellationToken cancellationToken)
         {
             var args = new[] {
                 $"-v", "error",
@@ -685,9 +701,7 @@ namespace Etherna.VideoImporter.Services
                 "-of", "json",
                 videoFileAbsoluteUri};
 
-            var command = Command.Run(await GetFFprobeBinaryPathAsync(), args.Cast<object>());
-            command.Wait();
-            var result = command.Result;
+            var result = await StartCommand(await GetFFprobeBinaryPathAsync(), args, cancellationToken).Task;
 
             // Inspect result.
             if (!result.Success)
@@ -940,6 +954,19 @@ namespace Etherna.VideoImporter.Services
         }
 
         /// <summary>
+        /// Start a command, which a cancellation of the run kills: its task is then canceled
+        /// </summary>
+        /// <param name="executable">The binary to run</param>
+        /// <param name="args">The args of the binary</param>
+        /// <param name="cancellationToken">The cancellation token</param>
+        /// <returns>The running command</returns>
+        private static Command StartCommand(
+            string executable,
+            IEnumerable<object> args,
+            CancellationToken cancellationToken) =>
+            Command.Run(executable, args, options => options.CancellationToken(cancellationToken));
+
+        /// <summary>
         /// Check for existing binary file from custom folder, fallback folder or global path
         /// </summary>
         /// <param name="customFolderPath">Optional custom folder path</param>
@@ -1030,24 +1057,5 @@ namespace Etherna.VideoImporter.Services
             return binaryPath;
         }
 
-        /// <summary>
-        /// Wait for the end of a command, which an interruption of the run kills in the meantime
-        /// </summary>
-        /// <param name="command">The running command</param>
-        /// <returns>The result of the command</returns>
-        private async Task<CommandResult> WaitInterruptibleCommandAsync(Command command)
-        {
-            //the handler is of this command alone, and is removed with its end: the service outlives its commands
-            ConsoleCancelEventHandler killCommand = (_, _) => command.Kill();
-            ioService.CancelKeyPress += killCommand;
-            try
-            {
-                return await command.Task;
-            }
-            finally
-            {
-                ioService.CancelKeyPress -= killCommand;
-            }
-        }
     }
 }

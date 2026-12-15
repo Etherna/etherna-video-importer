@@ -37,6 +37,16 @@ namespace Etherna.VideoImporter.Models.Domain
         /// </summary>
         public const int FailureExitCode = 2;
 
+        /// <summary>
+        /// Ctrl+C canceled the run: the exit code a shell reports for a process ended by it, 128 + SIGINT
+        /// </summary>
+        public const int InterruptedExitCode = 130;
+
+        /// <summary>
+        /// SIGTERM canceled the run: the exit code a shell reports for a process ended by it, 128 + SIGTERM
+        /// </summary>
+        public const int TerminatedExitCode = 143;
+
         // Properties.
         public int ExitCode =>
             IsStopped || IsReportIncomplete ? FailureExitCode :

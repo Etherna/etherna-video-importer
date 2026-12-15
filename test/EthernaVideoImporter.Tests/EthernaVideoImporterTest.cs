@@ -96,7 +96,7 @@ namespace Etherna.VideoImporter
 
             appVersionServiceMock.SetupGet(s => s.CurrentVersion).Returns(new Version(0, 4, 0, 0));
             appVersionServiceMock
-                .Setup(s => s.GetLastVersionAsync())
+                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync((new Version(0, 4, 0), "https://example.com/release"));
 
             var authenticatedUserMock = new Mock<IEthernaOpenIdConnectClient>();
@@ -137,8 +137,12 @@ namespace Etherna.VideoImporter
                 .Setup(p => p.HasSourceName(It.IsAny<string>()))
                 .Returns((string sourceProviderName) => sourceProviderName == SourceName);
             videoProviderMock
-                .Setup(p => p.EncodeVideoAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()))
-                .Returns(async (VideoMetadataBase metadata, ProjectDirectory _) => await BuildVideoAsync(metadata));
+                .Setup(p => p.EncodeVideoAsync(
+                    It.IsAny<VideoMetadataBase>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(async (VideoMetadataBase metadata, ProjectDirectory _, CancellationToken _) =>
+                    await BuildVideoAsync(metadata));
 
             videoUploaderServiceMock
                 .Setup(u => u.UploadVideoAsync(
@@ -148,6 +152,7 @@ namespace Etherna.VideoImporter
                     It.IsAny<bool>(),
                     It.IsAny<string>(),
                     It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>(),
                     It.IsAny<PostageBatchId?>()))
                 .Returns((
                     SourceVideo video,
@@ -156,6 +161,7 @@ namespace Etherna.VideoImporter
                     bool fundDownload,
                     string ownerEthAddress,
                     ProjectDirectory projectDirectory,
+                    CancellationToken _,
                     PostageBatchId? batchId) =>
                 {
                     //the uploader works in the project directory
@@ -333,7 +339,10 @@ namespace Etherna.VideoImporter
             //the import of the whole video couldn't succeed either
             Assert.Same(sessionEndedException, exception);
             videoProviderMock.Verify(
-                p => p.EncodeVideoAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()),
+                p => p.EncodeVideoAsync(
+                    It.IsAny<VideoMetadataBase>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()),
                 Times.Never);
             Assert.Empty(uploadCalls);
             Assert.IsType<VideoImportResultFailed>(Assert.Single(reportedResults));
@@ -413,7 +422,10 @@ namespace Etherna.VideoImporter
             Assert.Equal(expectedMessage, result.Exception?.Message);
             Assert.Empty(uploadCalls);
             videoProviderMock.Verify(
-                p => p.EncodeVideoAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()),
+                p => p.EncodeVideoAsync(
+                    It.IsAny<VideoMetadataBase>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()),
                 Times.Never);
         }
 
@@ -574,6 +586,7 @@ namespace Etherna.VideoImporter
                     It.IsAny<bool>(),
                     It.IsAny<string>(),
                     It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>(),
                     It.IsAny<PostageBatchId?>()))
                 .ThrowsAsync(exception);
             var importer = BuildImporter();
@@ -621,11 +634,17 @@ namespace Etherna.VideoImporter
 
             List<string> steps = [];
             videoProviderMock
-                .Setup(p => p.DownloadVideoAsync(sourceMetadata, It.IsAny<ProjectDirectory>()))
+                .Setup(p => p.DownloadVideoAsync(
+                    sourceMetadata,
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
                 .Callback(() => steps.Add("download"))
                 .Returns(Task.CompletedTask);
             videoProviderMock
-                .Setup(p => p.EncodeVideoAsync(sourceMetadata, It.IsAny<ProjectDirectory>()))
+                .Setup(p => p.EncodeVideoAsync(
+                    sourceMetadata,
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
                 .Callback(() => steps.Add("encode"))
                 .ReturnsAsync(keptVideo);
             receiptServiceMock
@@ -633,7 +652,10 @@ namespace Etherna.VideoImporter
                 .Callback(() => steps.Add("complete encoding"))
                 .Returns(Task.CompletedTask);
             videoUploaderServiceMock
-                .Setup(u => u.CreateContentChunksAsync(keptVideo, It.IsAny<ProjectDirectory>()))
+                .Setup(u => u.CreateContentChunksAsync(
+                    keptVideo,
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
                 .Callback(() => steps.Add("create chunks"))
                 .Returns(Task.CompletedTask);
             receiptServiceMock
@@ -666,7 +688,8 @@ namespace Etherna.VideoImporter
             videoProviderMock
                 .Setup(p => p.IsBetterQualityAvailableAsync(
                     sourceMetadata,
-                    It.Is<ProjectDirectory>(d => d.DirPath == projectDirectory.DirPath)))
+                    It.Is<ProjectDirectory>(d => d.DirPath == projectDirectory.DirPath),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(isBetterQualityAvailable);
             bool? isWorkThere = null;
             receiptServiceMock
@@ -744,7 +767,7 @@ namespace Etherna.VideoImporter
             // Setup.
             SetupSourceVideos(BuildSourceMetadata("source-1"));
             appVersionServiceMock
-                .Setup(s => s.GetLastVersionAsync())
+                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync((new Version(0, 4, 1), "https://example.com/release"));
             var importer = BuildImporter();
 
@@ -769,7 +792,7 @@ namespace Etherna.VideoImporter
             // Setup.
             SetupSourceVideos(BuildSourceMetadata("source-1"));
             appVersionServiceMock
-                .Setup(s => s.GetLastVersionAsync())
+                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new InvalidOperationException("GitHub unavailable"));
             var importer = BuildImporter();
 
@@ -818,7 +841,7 @@ namespace Etherna.VideoImporter
             Assert.True(result.IsManifestUploaded);
             Assert.Equal(UploadedManifestReference, result.Reference);
             videoProviderMock.Verify(
-                p => p.EncodeVideoAsync(sourceMetadata, It.IsAny<ProjectDirectory>()),
+                p => p.EncodeVideoAsync(sourceMetadata, It.IsAny<ProjectDirectory>(), It.IsAny<CancellationToken>()),
                 Times.Once);
         }
 
@@ -851,7 +874,7 @@ namespace Etherna.VideoImporter
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.True(result.IsContentUploaded);
             videoProviderMock.Verify(
-                p => p.EncodeVideoAsync(sourceMetadata, It.IsAny<ProjectDirectory>()),
+                p => p.EncodeVideoAsync(sourceMetadata, It.IsAny<ProjectDirectory>(), It.IsAny<CancellationToken>()),
                 Times.Once);
         }
 
@@ -933,38 +956,8 @@ namespace Etherna.VideoImporter
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.True(result.IsContentUploaded);
             videoProviderMock.Verify(
-                p => p.EncodeVideoAsync(sourceMetadata, It.IsAny<ProjectDirectory>()),
+                p => p.EncodeVideoAsync(sourceMetadata, It.IsAny<ProjectDirectory>(), It.IsAny<CancellationToken>()),
                 Times.Once);
-        }
-
-        [Fact]
-        public async Task RunAsync_ImportsNoOtherVideoWhenCanceled()
-        {
-            // Setup.
-            using var cancellationTokenSource = new CancellationTokenSource();
-            var firstMetadata = BuildSourceMetadata("source-1");
-            var secondMetadata = BuildSourceMetadata("source-2");
-            SetupSourceVideos(firstMetadata, secondMetadata);
-            videoProviderMock
-                .Setup(p => p.EncodeVideoAsync(firstMetadata, It.IsAny<ProjectDirectory>()))
-                .Returns(async (VideoMetadataBase metadata, ProjectDirectory _) =>
-                {
-                    await cancellationTokenSource.CancelAsync();
-                    return await BuildVideoAsync(metadata);
-                });
-            var importer = BuildImporter();
-
-            // Action.
-            var exception = await Record.ExceptionAsync(
-                () => RunAsync(importer, cancellationToken: cancellationTokenSource.Token));
-
-            // Assert.
-            //the video in progress ends, then the run stops
-            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
-            Assert.Equal(["source-1"], reportedResults.Select(r => r.SourceMetadata.SourceId));
-            videoProviderMock.Verify(
-                p => p.EncodeVideoAsync(secondMetadata, It.IsAny<ProjectDirectory>()),
-                Times.Never);
         }
 
         [Fact]
@@ -976,8 +969,11 @@ namespace Etherna.VideoImporter
             var refusedMetadata = BuildSourceMetadata("refused", "A title longer than twenty chars");
             SetupSourceVideos(importedMetadata, failedMetadata, refusedMetadata);
             videoProviderMock
-                .Setup(p => p.EncodeVideoAsync(failedMetadata, It.IsAny<ProjectDirectory>()))
-                .Returns((VideoMetadataBase _, ProjectDirectory projectDirectory) =>
+                .Setup(p => p.EncodeVideoAsync(
+                    failedMetadata,
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((VideoMetadataBase _, ProjectDirectory projectDirectory, CancellationToken _) =>
                 {
                     File.WriteAllText(Path.Combine(projectDirectory.DirPath, "partial-download"), "content");
                     return Task.FromException<SourceVideo>(new InvalidOperationException("download failed"));
@@ -1024,7 +1020,7 @@ namespace Etherna.VideoImporter
             // Assert.
             //its pin can be missing, while the video stays as it is
             videoUploaderServiceMock.Verify(
-                u => u.FundPinningAsync(ExistingManifestReference),
+                u => u.FundPinningAsync(ExistingManifestReference, It.IsAny<CancellationToken>()),
                 fundPinning ? Times.Once : Times.Never);
             Assert.Empty(uploadCalls);
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
@@ -1118,7 +1114,7 @@ namespace Etherna.VideoImporter
             // Assert.
             Assert.Same(exception, runException);
             ethernaSignInServiceMock.VerifyNoOtherCalls();
-            appVersionServiceMock.Verify(s => s.GetLastVersionAsync(), Times.Never);
+            appVersionServiceMock.Verify(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()), Times.Never);
             Assert.Empty(uploadCalls);
         }
 
@@ -1131,8 +1127,11 @@ namespace Etherna.VideoImporter
             SetupSourceVideos(sourceMetadata);
             SetupIndexedVideos(BuildIndexedVideo("another-source-id"));
             videoProviderMock
-                .Setup(p => p.EncodeVideoAsync(sourceMetadata, It.IsAny<ProjectDirectory>()))
-                .Returns(async (VideoMetadataBase metadata, ProjectDirectory _) =>
+                .Setup(p => p.EncodeVideoAsync(
+                    sourceMetadata,
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(async (VideoMetadataBase metadata, ProjectDirectory _, CancellationToken _) =>
                 {
                     await cancellationTokenSource.CancelAsync();
                     return await BuildVideoAsync(metadata);
@@ -1159,7 +1158,10 @@ namespace Etherna.VideoImporter
             var sourceMetadata = BuildSourceMetadata("source-1");
             SetupSourceVideos(sourceMetadata);
             videoProviderMock
-                .Setup(p => p.EncodeVideoAsync(sourceMetadata, It.IsAny<ProjectDirectory>()))
+                .Setup(p => p.EncodeVideoAsync(
+                    sourceMetadata,
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new InvalidOperationException("download failed"));
             var projectDirectory = new WorkingDirectory(workingDirectoryPath).GetProjectDirectory(sourceMetadata, hasher);
 
@@ -1227,7 +1229,10 @@ namespace Etherna.VideoImporter
             Assert.Empty(uploadCalls);
             videoManifestServiceMock.VerifyNoOtherCalls();
             videoProviderMock.Verify(
-                p => p.EncodeVideoAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()),
+                p => p.EncodeVideoAsync(
+                    It.IsAny<VideoMetadataBase>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()),
                 Times.Never);
 
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
@@ -1277,6 +1282,7 @@ namespace Etherna.VideoImporter
                     It.IsAny<bool>(),
                     It.IsAny<string>(),
                     It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>(),
                     It.IsAny<PostageBatchId?>()))
                 .ThrowsAsync(sessionEndedException);
             var importer = BuildImporter();
@@ -1293,10 +1299,48 @@ namespace Etherna.VideoImporter
             var result = Assert.IsType<VideoImportResultFailed>(Assert.Single(reportedResults));
             Assert.Same(firstMetadata, result.SourceMetadata);
             videoProviderMock.Verify(
-                p => p.EncodeVideoAsync(secondMetadata, It.IsAny<ProjectDirectory>()),
+                p => p.EncodeVideoAsync(secondMetadata, It.IsAny<ProjectDirectory>(), It.IsAny<CancellationToken>()),
                 Times.Never);
             cleanerVideoServiceMock.VerifyNoOtherCalls();
             Assert.StartsWith("Import stopped.", GetSummary(), StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task RunAsync_StopsAtTheVideoInProgressWhenCanceled()
+        {
+            // Setup.
+            //the run is canceled while the first video is encoded, which stops as the real encoding does
+            using var cancellationTokenSource = new CancellationTokenSource();
+            var firstMetadata = BuildSourceMetadata("source-1");
+            var secondMetadata = BuildSourceMetadata("source-2");
+            SetupSourceVideos(firstMetadata, secondMetadata);
+            videoProviderMock
+                .Setup(p => p.EncodeVideoAsync(
+                    firstMetadata,
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(async (VideoMetadataBase metadata, ProjectDirectory projectDirectory, CancellationToken cancellationToken) =>
+                {
+                    File.WriteAllText(Path.Combine(projectDirectory.DirPath, "partial-encoding"), "content");
+                    await cancellationTokenSource.CancelAsync();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return await BuildVideoAsync(metadata);
+                });
+            var importer = BuildImporter();
+
+            // Action.
+            var exception = await Record.ExceptionAsync(
+                () => RunAsync(importer, cancellationToken: cancellationTokenSource.Token));
+
+            // Assert.
+            //the canceled video is not a failed one, its work is kept for the next run, and no other video starts
+            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
+            Assert.Empty(reportedResults);
+            var firstDirectory = new WorkingDirectory(workingDirectoryPath).GetProjectDirectory(firstMetadata, hasher);
+            Assert.True(File.Exists(Path.Combine(firstDirectory.DirPath, "partial-encoding")));
+            videoProviderMock.Verify(
+                p => p.EncodeVideoAsync(secondMetadata, It.IsAny<ProjectDirectory>(), It.IsAny<CancellationToken>()),
+                Times.Never);
         }
 
         [Fact]
@@ -1335,6 +1379,33 @@ namespace Etherna.VideoImporter
         }
 
         [Fact]
+        public async Task RunAsync_StopsWhenCanceledWhileTheLastVersionIsVerified()
+        {
+            // Setup.
+            using var cancellationTokenSource = new CancellationTokenSource();
+            SetupSourceVideos(BuildSourceMetadata("source-1"));
+            appVersionServiceMock
+                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
+                .Returns(async (CancellationToken cancellationToken) =>
+                {
+                    await cancellationTokenSource.CancelAsync();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return (new Version(0, 4, 0), "https://example.com/release");
+                });
+            var importer = BuildImporter();
+
+            // Action.
+            var exception = await Record.ExceptionAsync(
+                () => RunAsync(importer, cancellationToken: cancellationTokenSource.Token));
+
+            // Assert.
+            //a canceled run is not a version that can't be verified, and goes no further
+            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
+            ioServiceMock.Verify(io => io.WriteErrorLine("Unable to verify last version on GitHub"), Times.Never);
+            ethernaSignInServiceMock.VerifyNoOtherCalls();
+        }
+
+        [Fact]
         public async Task RunAsync_UpdatesOnlyTheManifestOfAnIndexedVideoWithChangedMetadata()
         {
             // Setup.
@@ -1365,7 +1436,10 @@ namespace Etherna.VideoImporter
             Assert.Equal([thumbnail], uploadCall.Video.ThumbnailFiles);
             Assert.Same(videoEncoding, uploadCall.Video.VideoEncoding);
             videoProviderMock.Verify(
-                p => p.EncodeVideoAsync(It.IsAny<VideoMetadataBase>(), It.IsAny<ProjectDirectory>()),
+                p => p.EncodeVideoAsync(
+                    It.IsAny<VideoMetadataBase>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()),
                 Times.Never);
 
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
@@ -1382,8 +1456,11 @@ namespace Etherna.VideoImporter
             SetupSourceVideos();
             WorkingDirectory? providerWorkingDirectory = null;
             videoProviderMock
-                .Setup(p => p.GetVideosMetadataAsync(SourceUris, It.IsAny<WorkingDirectory>()))
-                .Returns((IEnumerable<string> _, WorkingDirectory workingDirectory) =>
+                .Setup(p => p.GetVideosMetadataAsync(
+                    SourceUris,
+                    It.IsAny<WorkingDirectory>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((IEnumerable<string> _, WorkingDirectory workingDirectory, CancellationToken _) =>
                 {
                     providerWorkingDirectory = workingDirectory;
                     return Task.FromResult(new SourceListing(videoProviderMock.Object, []));
@@ -1619,7 +1696,10 @@ namespace Etherna.VideoImporter
         {
             var sourceListing = new SourceListing(videoProviderMock.Object, sourceVideosMetadata);
             videoProviderMock
-                .Setup(p => p.GetVideosMetadataAsync(SourceUris, It.IsAny<WorkingDirectory>()))
+                .Setup(p => p.GetVideosMetadataAsync(
+                    SourceUris,
+                    It.IsAny<WorkingDirectory>(),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(sourceListing);
             return sourceListing;
         }

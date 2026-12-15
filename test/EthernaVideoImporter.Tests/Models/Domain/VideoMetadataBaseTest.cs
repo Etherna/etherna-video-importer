@@ -19,6 +19,7 @@ using Etherna.SwarmSdk.Hashing;
 using Etherna.VideoImporter.Services;
 using Moq;
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -232,7 +233,9 @@ namespace Etherna.VideoImporter.Models.Domain
             var metadata = new TestVideoMetadata(videoProviderMock.Object, "id");
 
             // Action.
-            var result = await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>());
+            var result = await metadata.TryFetchMetadataAsync(
+                Mock.Of<IIoService>(),
+                TestContext.Current.CancellationToken);
 
             // Assert.
             Assert.True(result);

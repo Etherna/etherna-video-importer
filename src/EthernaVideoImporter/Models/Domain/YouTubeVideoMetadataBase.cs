@@ -15,6 +15,7 @@
 using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Services;
 using Etherna.VideoImporter.Utilities;
+using System.Threading;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -64,7 +65,8 @@ namespace Etherna.VideoImporter.Models.Domain
 
         // Methods.
         public override async Task<bool> TryFetchMetadataAsync(
-            IIoService ioService)
+            IIoService ioService,
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(ioService);
             
@@ -76,7 +78,7 @@ namespace Etherna.VideoImporter.Models.Domain
             {
                 try
                 {
-                    var metadata = await YoutubeDownloader.YoutubeClient.Videos.GetAsync(YoutubeUrl);
+                    var metadata = await YoutubeDownloader.YoutubeClient.Videos.GetAsync(YoutubeUrl, cancellationToken);
                     ChannelId = metadata.Author.ChannelId.Value;
                     ChannelName = metadata.Author.ChannelTitle;
                     Description = customDescription ?? metadata.Description;
@@ -120,7 +122,7 @@ namespace Etherna.VideoImporter.Models.Domain
                 if (i + 1 < FetchRetryMax)
                 {
                     ioService.WriteLine($"Retry in {FetchRetryDelay.TotalMinutes} minutes");
-                    await Task.Delay(FetchRetryDelay);
+                    await Task.Delay(FetchRetryDelay, cancellationToken);
                 }
             }
 

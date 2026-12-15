@@ -19,6 +19,7 @@ using Etherna.SwarmSdk.Hashing;
 using Etherna.VideoImporter.Services;
 using Moq;
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -52,7 +53,9 @@ namespace Etherna.VideoImporter.Models.Domain
                 fakeYouTube.BuildDownloader(),
                 $"https://www.youtube.com/watch?v={VideoId}",
                 Mock.Of<IVideoProvider>());
-            Assert.True(await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>()));
+            Assert.True(await metadata.TryFetchMetadataAsync(
+                Mock.Of<IIoService>(),
+                TestContext.Current.CancellationToken));
 
             // Action.
             var result = metadata.BuildSourceVideoId(hasher, $"{{id:{VideoId},c:{FakeYouTube.ChannelId}}}");

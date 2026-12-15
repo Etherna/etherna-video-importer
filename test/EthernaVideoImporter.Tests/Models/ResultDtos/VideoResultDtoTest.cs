@@ -22,6 +22,7 @@ using Moq;
 using System;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -148,14 +149,17 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             // Setup.
             var ffMpegServiceMock = new Mock<IFFmpegService>();
             ffMpegServiceMock
-                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(It.IsAny<BasicUUri>(), It.IsAny<SwarmAddress?>()))
+                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(
+                    It.IsAny<BasicUUri>(),
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<SwarmAddress?>()))
                 .ReturnsAsync(TestData.BuildMp4VideoEncoding(
                     TestData.BuildUFileProvider(),
                     tempDirectory.GetPath("video"),
                     [(720, 1280)],
                     TimeSpan.FromSeconds(42)));
             var metadata = BuildJsonVideoMetadata(ffMpegServiceMock.Object);
-            await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>());
+            await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>(), TestContext.Current.CancellationToken);
 
             // Action.
             var resultDto = new VideoResultDto(new VideoImportResultFailed(metadata));
@@ -352,7 +356,9 @@ namespace Etherna.VideoImporter.Models.ResultDtos
                 null,
                 playlistName,
                 Mock.Of<IVideoProvider>());
-            Assert.True(await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>()));
+            Assert.True(await metadata.TryFetchMetadataAsync(
+                Mock.Of<IIoService>(),
+                TestContext.Current.CancellationToken));
             return metadata;
         }
     }

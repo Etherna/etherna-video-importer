@@ -16,6 +16,7 @@ using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Models.Domain.Directories;
+using System.Threading;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -37,7 +38,8 @@ namespace Etherna.VideoImporter.Services
         public async Task<SubtitleFile[]> EncodeSubtitlesFromSourceVariantAsync(
             VideoVariantBase sourceVariant,
             ClosedCaptionTrackInfo[] subtitleTracks,
-            EncodedDirectory encodedDirectory)
+            EncodedDirectory encodedDirectory,
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(subtitleTracks);
 
@@ -51,7 +53,8 @@ namespace Etherna.VideoImporter.Services
             var encodedSubFiles = await ffMpegService.EncodeSubtitlesFromSourceVariantAsync(
                 sourceVariant,
                 subtitleTracks,
-                encodedDirectory.SubtitlesDir);
+                encodedDirectory.SubtitlesDir,
+                cancellationToken);
             
             ioService.WriteLine($"Encoded subtitles");
 
@@ -60,7 +63,8 @@ namespace Etherna.VideoImporter.Services
 
         public Task<ThumbnailFile[]> EncodeThumbnailsAsync(
             BasicUUri sourceThumbnailUri,
-            EncodedDirectory encodedDirectory)
+            EncodedDirectory encodedDirectory,
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(sourceThumbnailUri);
 
@@ -69,18 +73,21 @@ namespace Etherna.VideoImporter.Services
             return ffMpegService.EncodeThumbnailsAsync(
                 sourceThumbnailUri,
                 ThumbnailHeightResolutions,
-                encodedDirectory.ThumbnailDir);
+                encodedDirectory.ThumbnailDir,
+                cancellationToken);
         }
 
         public Task<VideoEncodingBase> EncodeVideoAsync(
             VideoEncodingBase sourceEncoding,
             EncodedDirectory encodedDirectory,
+            CancellationToken cancellationToken,
             VideoType outputEncoding = DefaultVideoType) =>
-            EncodeVideoAsync(sourceEncoding.BestVariant, encodedDirectory, outputEncoding);
+            EncodeVideoAsync(sourceEncoding.BestVariant, encodedDirectory, cancellationToken, outputEncoding);
 
         public async Task<VideoEncodingBase> EncodeVideoAsync(
             VideoVariantBase sourceVariant,
             EncodedDirectory encodedDirectory,
+            CancellationToken cancellationToken,
             VideoType outputEncoding = DefaultVideoType)
         {
             ArgumentNullException.ThrowIfNull(sourceVariant);
@@ -90,7 +97,8 @@ namespace Etherna.VideoImporter.Services
                 VideoHeightResolutions.OrderDescending()
                                       .ToArray(),
                 outputEncoding,
-                encodedDirectory.VideoDir);
+                encodedDirectory.VideoDir,
+                cancellationToken);
 
             foreach (var variant in encodedVideo.Variants)
                 ioService.WriteLine($"Encoded video variant {variant.Width}x{variant.Height}, size: {variant.TotalByteSize} byte");

@@ -47,7 +47,7 @@ namespace Etherna.VideoImporter.Services
         public IAsyncEnumerable<VideoRemovalResult> DeleteExogenousVideosAsync(
             IEnumerable<IndexedVideo> indexedVideos,
             bool unpinRemovedVideos,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(indexedVideos);
 
@@ -69,7 +69,7 @@ namespace Etherna.VideoImporter.Services
             SourceListing sourceListing,
             IEnumerable<IndexedVideo> indexedVideos,
             bool unpinRemovedVideos,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(indexedVideos);
             ArgumentNullException.ThrowIfNull(sourceListing);

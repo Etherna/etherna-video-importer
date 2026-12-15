@@ -207,7 +207,8 @@ The exit code tells a script whether it can rely on the results:
 | 0         | completed, and every video and removal succeeded                                                                                                                     |
 | 1         | completed, and some videos or removals failed: the results say which, with `"Outcome":"failed"`                                                                      |
 | 2         | did not complete, or its results are incomplete: the args are not valid, an error stopped it (the sign-in, the end of the session), it found a new version without `--ignore-update`, or a result could not be written |
-| 130       | was interrupted with Ctrl+C                                                                                                                                          |
+| 130       | was canceled with Ctrl+C: the video in progress stops, and its work is kept for the next run                                                                         |
+| 143       | was canceled with `SIGTERM`, as with Ctrl+C                                                                                                                          |
 
 ## Issue reports
 If you've discovered a bug, or have an idea for a new feature, please report it to our issue manager based on Jira https://etherna.atlassian.net/projects/EVI.

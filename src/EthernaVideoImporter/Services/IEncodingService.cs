@@ -16,6 +16,7 @@ using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using System.Threading.Tasks;
+using System.Threading;
 using YoutubeExplode.Videos.ClosedCaptions;
 
 namespace Etherna.VideoImporter.Services
@@ -25,20 +26,24 @@ namespace Etherna.VideoImporter.Services
         Task<SubtitleFile[]> EncodeSubtitlesFromSourceVariantAsync(
             VideoVariantBase sourceVariant,
             ClosedCaptionTrackInfo[] subtitleTracks,
-            EncodedDirectory encodedDirectory);
+            EncodedDirectory encodedDirectory,
+            CancellationToken cancellationToken);
         
         Task<ThumbnailFile[]> EncodeThumbnailsAsync(
             BasicUUri sourceThumbnailUri,
-            EncodedDirectory encodedDirectory);
+            EncodedDirectory encodedDirectory,
+            CancellationToken cancellationToken);
         
         Task<VideoEncodingBase> EncodeVideoAsync(
             VideoEncodingBase sourceEncoding,
             EncodedDirectory encodedDirectory,
+            CancellationToken cancellationToken,
             VideoType outputEncoding = EncodingService.DefaultVideoType);
         
         Task<VideoEncodingBase> EncodeVideoAsync(
             VideoVariantBase sourceVariant,
             EncodedDirectory encodedDirectory,
+            CancellationToken cancellationToken,
             VideoType outputEncoding = EncodingService.DefaultVideoType);
 
         /// <summary>
