@@ -37,8 +37,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
-using System.Net.WebSockets;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -272,63 +270,55 @@ namespace Etherna.VideoImporter.Services
             
             int totalUploaded = 0;
             var uploadStartDateTime = timeProvider.GetUtcNow();
-            for (int retry = 0; totalUploaded < chunkFiles.Count; retry++)
+            var lastUpdateDateTime = uploadStartDateTime;
+            //the gateway in dry mode would upload nothing
+            while (!gatewayService.IsDryMode && totalUploaded < chunkFiles.Count)
             {
-                // Skip with the gateway in dry mode, which would upload nothing.
-                if (gatewayService.IsDryMode)
-                    break;
-
-                try
+                var now = timeProvider.GetUtcNow();
+                if (now - lastUpdateDateTime > TimeSpan.FromSeconds(1))
                 {
-                    var lastUpdateDateTime = timeProvider.GetUtcNow();
-                    
-                    while (totalUploaded < chunkFiles.Count)
+                    PrintProgressLine(
+                        "Uploading chunks",
+                        totalUploaded,
+                        chunkFiles.Count,
+                        uploadStartDateTime);
+                    lastUpdateDateTime = now;
+                }
+
+                var chunkBatchFiles = chunkFiles.Skip(totalUploaded).Take(ChunkBatchMaxSize).ToArray();
+                List<SwarmChunk> chunkBatch = [];
+                foreach (var chunkPath in chunkBatchFiles)
+                {
+                    chunkBatch.Add(new SwarmCac(
+                        Path.GetFileNameWithoutExtension(chunkPath),
+                        await File.ReadAllBytesAsync(chunkPath, cancellationToken)));
+                }
+
+                //only the request is tried again: a chunk that can't be read from the disk fails the upload at once
+                for (var attempt = 1; ; attempt++)
+                {
+                    try
                     {
-                        var now = timeProvider.GetUtcNow();
-                        if (now - lastUpdateDateTime > TimeSpan.FromSeconds(1))
-                        {
-                            PrintProgressLine(
-                                "Uploading chunks",
-                                totalUploaded,
-                                chunkFiles.Count,
-                                uploadStartDateTime);
-                            lastUpdateDateTime = now;
-                        }
-                        
-                        var chunkBatchFiles = chunkFiles.Skip(totalUploaded).Take(ChunkBatchMaxSize).ToArray();
-
-                        List<SwarmChunk> chunkBatch = [];
-                        foreach (var chunkPath in chunkBatchFiles)
-                        {
-                            chunkBatch.Add(new SwarmCac(
-                                Path.GetFileNameWithoutExtension(chunkPath),
-                                await File.ReadAllBytesAsync(chunkPath, cancellationToken)));
-                        }
-
                         await gatewayService.ChunksBulkUploadAsync(
                             chunkBatch.ToArray(),
                             batchId.Value,
                             cancellationToken);
-                        retry = 0;
-                        
-                        totalUploaded += chunkBatchFiles.Length;
+                        break;
+                    }
+                    catch (Exception e) when (
+                        attempt < BeeMaxRetry && //the failure of the last attempt fails the upload
+                        UploadRetrier.IsTransientError(e) && //a failure of the network, or an answer a retry can change
+                        e.FindSessionEnded() is null && //no retry can succeed when the session is over
+                        !cancellationToken.IsCancellationRequested) //a canceled run doesn't retry
+                    {
+                        ioService.WriteErrorLine($"Error uploading chunks");
+                        ioService.WriteException(e);
+                        ioService.WriteLine("Retry...");
+                        await Task.Delay(UploadRetryTimeSpan, cancellationToken);
                     }
                 }
-                catch (Exception e) when (
-                    retry + 1 < BeeMaxRetry && //the failure of the last attempt fails the upload
-                    (e is HttpRequestException
-                        or InvalidOperationException
-                        or WebSocketException
-                        or OperationCanceledException
-                        or TimeoutException) &&
-                    e.FindSessionEnded() is null && //no retry can succeed when the session is over
-                    !cancellationToken.IsCancellationRequested) //a canceled run doesn't retry
-                {
-                    ioService.WriteErrorLine($"Error uploading chunks");
-                    ioService.WriteException(e);
-                    ioService.WriteLine("Retry...");
-                    await Task.Delay(UploadRetryTimeSpan, cancellationToken);
-                }
+
+                totalUploaded += chunkBatchFiles.Length;
             }
             
             // Fund pinning.
