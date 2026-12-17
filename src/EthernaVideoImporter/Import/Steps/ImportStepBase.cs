@@ -53,7 +53,8 @@ namespace Etherna.VideoImporter.Import.Steps
         public Task TakePlaceAsync() => place.WaitAsync();
 
         /// <summary>
-        /// Take the place of the step for a video, waiting for it, and only then leave the place it holds
+        /// Take the place of the step for a video, waiting for it, and only then leave the place it holds. A canceled
+        /// wait takes no place
         /// </summary>
         /// <param name="heldStep">The step whose place the video holds</param>
         /// <param name="cancellationToken">The cancellation token</param>
@@ -63,6 +64,14 @@ namespace Etherna.VideoImporter.Import.Steps
             CancellationToken cancellationToken)
         {
             await place.WaitAsync(cancellationToken);
+
+            //a place freed while its wait is canceled is given to the wait anyway
+            if (cancellationToken.IsCancellationRequested)
+            {
+                place.Release();
+                throw new OperationCanceledException(cancellationToken);
+            }
+
             heldStep.LeavePlace();
             return this;
         }
