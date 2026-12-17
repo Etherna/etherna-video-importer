@@ -116,7 +116,6 @@ namespace Etherna.VideoImporter.Services
             // Action.
             var result = (await youTubeVideoProvider.GetVideosMetadataAsync(
                 [channelUrl],
-                new WorkingDirectory(tempDirectory.DirPath),
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -146,7 +145,6 @@ namespace Etherna.VideoImporter.Services
             // Action.
             var result = (await youTubeVideoProvider.GetVideosMetadataAsync(
                 [playlistUrl],
-                new WorkingDirectory(tempDirectory.DirPath),
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -179,7 +177,6 @@ namespace Etherna.VideoImporter.Services
             // Action.
             var result = (await youTubeVideoProvider.GetVideosMetadataAsync(
                 sourceUrls,
-                new WorkingDirectory(tempDirectory.DirPath),
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -207,7 +204,6 @@ namespace Etherna.VideoImporter.Services
             // Action.
             var result = (await youTubeVideoProvider.GetVideosMetadataAsync(
                 sourceUrls,
-                new WorkingDirectory(tempDirectory.DirPath),
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -243,7 +239,6 @@ namespace Etherna.VideoImporter.Services
             // Action.
             var result = await youTubeVideoProvider.GetVideosMetadataAsync(
                 ["https://www.youtube.com/@my-handle"],
-                new WorkingDirectory(tempDirectory.DirPath),
                 TestContext.Current.CancellationToken);
 
             // Assert.
@@ -260,7 +255,6 @@ namespace Etherna.VideoImporter.Services
             // Action.
             var result = await youTubeVideoProvider.GetVideosMetadataAsync(
                 ["https://youtu.be/dQw4w9WgXcQ"],
-                new WorkingDirectory(tempDirectory.DirPath),
                 TestContext.Current.CancellationToken);
 
             // Assert.
@@ -284,7 +278,6 @@ namespace Etherna.VideoImporter.Services
             // Action.
             var result = await youTubeVideoProvider.GetVideosMetadataAsync(
                 ["https://www.youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf"],
-                new WorkingDirectory(tempDirectory.DirPath),
                 TestContext.Current.CancellationToken);
 
             // Assert.
@@ -307,7 +300,6 @@ namespace Etherna.VideoImporter.Services
             // Action.
             var result = (await youTubeVideoProvider.GetVideosMetadataAsync(
                 sourceUrls,
-                new WorkingDirectory(tempDirectory.DirPath),
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -328,7 +320,6 @@ namespace Etherna.VideoImporter.Services
             var exception = await Assert.ThrowsAsync<ArgumentException>(
                 () => youTubeVideoProvider.GetVideosMetadataAsync(
                     [sourceUrl],
-                    new WorkingDirectory(tempDirectory.DirPath),
                     TestContext.Current.CancellationToken));
             Assert.Equal($"Can't parse YouTube url {sourceUrl}", exception.Message);
         }
@@ -344,7 +335,6 @@ namespace Etherna.VideoImporter.Services
             var exception = await Assert.ThrowsAsync<ArgumentException>(
                 () => youTubeVideoProvider.GetVideosMetadataAsync(
                     [],
-                    new WorkingDirectory(tempDirectory.DirPath),
                     TestContext.Current.CancellationToken));
             Assert.StartsWith("Empty YouTube urls", exception.Message, StringComparison.Ordinal);
         }

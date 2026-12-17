@@ -1650,24 +1650,12 @@ namespace Etherna.VideoImporter
         {
             // Setup.
             SetupSourceVideos();
-            WorkingDirectory? providerWorkingDirectory = null;
-            videoProviderMock
-                .Setup(p => p.GetVideosMetadataAsync(
-                    SourceUris,
-                    It.IsAny<WorkingDirectory>(),
-                    It.IsAny<CancellationToken>()))
-                .Returns((IEnumerable<string> _, WorkingDirectory workingDirectory, CancellationToken _) =>
-                {
-                    providerWorkingDirectory = workingDirectory;
-                    return Task.FromResult(new SourceListing(videoProviderMock.Object, []));
-                });
             var importer = BuildImporter();
 
             // Action.
             await RunAsync(importer);
 
             // Assert.
-            Assert.Equal(workingDirectoryPath, providerWorkingDirectory?.DirPath);
             Assert.True(Directory.Exists(workingDirectoryPath));
         }
 
@@ -2043,10 +2031,7 @@ namespace Etherna.VideoImporter
         {
             var sourceListing = new SourceListing(videoProviderMock.Object, sourceVideosMetadata);
             videoProviderMock
-                .Setup(p => p.GetVideosMetadataAsync(
-                    SourceUris,
-                    It.IsAny<WorkingDirectory>(),
-                    It.IsAny<CancellationToken>()))
+                .Setup(p => p.GetVideosMetadataAsync(SourceUris, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(sourceListing);
             return sourceListing;
         }

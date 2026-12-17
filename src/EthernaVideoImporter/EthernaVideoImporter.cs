@@ -100,10 +100,7 @@ namespace Etherna.VideoImporter
             // Get videos info.
             ioService.WriteLine($"Get videos metadata from {videoProvider.SourceName}");
 
-            var sourceListing = await videoProvider.GetVideosMetadataAsync(
-                sourceUris,
-                workingDirectory,
-                cancellationToken);
+            var sourceListing = await videoProvider.GetVideosMetadataAsync(sourceUris, cancellationToken);
             var totalSourceVideo = sourceListing.VideosMetadata.Count;
 
             ioService.WriteLine($"Found {totalSourceVideo} valid distinct videos from source");

@@ -53,7 +53,6 @@ namespace Etherna.VideoImporter.Services
         /// </summary>
         Task<SourceListing> GetVideosMetadataAsync(
             IEnumerable<string> sourceUris,
-            WorkingDirectory workingDirectory,
             CancellationToken cancellationToken);
 
         /// <summary>
