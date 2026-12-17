@@ -270,7 +270,7 @@ namespace Etherna.VideoImporter.Services
                 };
                 
                 // Run command, waiting until its end.
-                var result = await StartCommand(await GetFFmpegBinaryPathAsync(), args, cancellationToken).Task;
+                var result = await (await StartFFmpegCommandAsync(args, cancellationToken)).Task;
 
                 // Inspect and print result.
                 if (!result.Success)
@@ -309,8 +309,7 @@ namespace Etherna.VideoImporter.Services
                 (BlurhashImageSide, Math.Max(1, (int)Math.Round(BlurhashImageSide / aspectRatio))) :
                 (Math.Max(1, (int)Math.Round(BlurhashImageSide * aspectRatio)), BlurhashImageSide);
             using var pixelsStream = new MemoryStream();
-            var pixelsResult = await StartCommand(
-                    await GetFFmpegBinaryPathAsync(),
+            var pixelsResult = await (await StartFFmpegCommandAsync(
                     [
                         "-i", inputImageAbsoluteUri,
                         "-vf", $"scale={pixelsWidth}:{pixelsHeight}:flags=area",
@@ -319,7 +318,7 @@ namespace Etherna.VideoImporter.Services
                         "-pix_fmt", "rgb24",
                         "-"
                     ],
-                    cancellationToken)
+                    cancellationToken))
                 .RedirectTo(pixelsStream)
                 .Task;
             if (!pixelsResult.Success)
@@ -349,22 +348,20 @@ namespace Etherna.VideoImporter.Services
                 var height = (int)(width / aspectRatio);
                 var outputFilePath = Path.Combine(outputDirectoryPath, $"{height}.jpg");
 
-                //a thumbnail that exists is refused here: FFmpeg refuses it too with -n, which keeps it from asking
-                //on its input whether to overwrite, but up to its version 8 it exits with success
+                //a thumbnail that exists is refused here: FFmpeg refuses it too, but up to its version 8 it exits with
+                //success
                 if (File.Exists(outputFilePath))
                     throw new IOException($"The thumbnail {outputFilePath} already exists");
 
-                var result = await StartCommand(
-                    await GetFFmpegBinaryPathAsync(),
+                var result = await (await StartFFmpegCommandAsync(
                     [
                         "-i", inputImageAbsoluteUri,
                         "-vf", $"scale={width}:{height}",
                         "-frames:v", "1",
                         "-q:v", ThumbnailJpegQuantizer.ToString(CultureInfo.InvariantCulture),
-                        "-n",
                         outputFilePath
                     ],
-                    cancellationToken).Task;
+                    cancellationToken)).Task;
                 if (!result.Success)
                     throw new InvalidOperationException($"Command failed with exit code {result.ExitCode}: {result.StandardError}");
 
@@ -499,7 +496,7 @@ namespace Etherna.VideoImporter.Services
                 ioService.WriteLine($"Encoding variants [{outputHeightsText}]...");
 
                 // Run FFmpeg command.
-                var command = StartCommand(await GetFFmpegBinaryPathAsync(), args, cancellationToken);
+                var command = await StartFFmpegCommandAsync(args, cancellationToken);
 
                 // Print filtered console output, keeping the last of its other lines, and find the duration in them.
                 //the output is read only here: a second reader of the same streams would take a part of the lines
@@ -638,7 +635,7 @@ namespace Etherna.VideoImporter.Services
                 "-y",
                 outputThumbnailFilePath
             };
-            var result = await StartCommand(await GetFFmpegBinaryPathAsync(), args, cancellationToken).Task;
+            var result = await (await StartFFmpegCommandAsync(args, cancellationToken)).Task;
 
             // Inspect and print result.
             if (!result.Success)
@@ -965,6 +962,18 @@ namespace Etherna.VideoImporter.Services
             IEnumerable<object> args,
             CancellationToken cancellationToken) =>
             Command.Run(executable, args, options => options.CancellationToken(cancellationToken));
+
+        /// <summary>
+        /// Start an FFmpeg command, which never reads its standard input: there FFmpeg asks whether to overwrite an
+        /// output that exists, and would wait for the answer forever. An output that exists ends the command instead
+        /// </summary>
+        /// <param name="args">The args of FFmpeg</param>
+        /// <param name="cancellationToken">The cancellation token</param>
+        /// <returns>The running command</returns>
+        private async Task<Command> StartFFmpegCommandAsync(
+            IEnumerable<object> args,
+            CancellationToken cancellationToken) =>
+            StartCommand(await GetFFmpegBinaryPathAsync(), ["-nostdin", .. args], cancellationToken);
 
         /// <summary>
         /// Check for existing binary file from custom folder, fallback folder or global path

@@ -133,6 +133,53 @@ namespace Etherna.VideoImporter.Services
                 () => command.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         }
 
+        [Theory]
+        [InlineData(nameof(FFmpegService.EncodeSubtitlesFromSourceVariantAsync))]
+        [InlineData(nameof(FFmpegService.EncodeVideoAsync))]
+        [InlineData(nameof(FFmpegService.ExtractThumbnailAsync))]
+        [UnsupportedOSPlatform("windows")]
+        public async Task Commands_EndWithoutWaitingForTheirInput(string commandName)
+        {
+            Assert.SkipWhen(OperatingSystem.IsWindows(), "The FFmpeg of this test is a shell script");
+
+            // Setup.
+            //an FFmpeg that asks on its input, as the real one does on an output that exists, unless it runs without
+            //its input, and then fails
+            var ffMpegService = BuildFFmpegServiceOverScript(
+                "",
+                "case \" $* \" in *\" -nostdin \"*) exit 1;; esac\nread answer");
+            var inputFile = TestData.CreateFile(uFileProvider, tempDirectory.GetPath("input.mp4"), "content");
+            var inputVariant = new SingleFileVideoVariant(inputFile, 720, 1280);
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            cancellation.CancelAfter(TimeSpan.FromSeconds(5));
+
+            // Action.
+            Task command = commandName switch
+            {
+                nameof(FFmpegService.EncodeSubtitlesFromSourceVariantAsync) =>
+                    ffMpegService.EncodeSubtitlesFromSourceVariantAsync(
+                        inputVariant,
+                        [new ClosedCaptionTrackInfo("https://example.com/en", new Language("en", "English"), false)],
+                        new EncodedSubtitlesDirectory(tempDirectory.DirPath),
+                        cancellation.Token),
+                nameof(FFmpegService.EncodeVideoAsync) =>
+                    ffMpegService.EncodeVideoAsync(
+                        inputVariant,
+                        [360],
+                        VideoType.Mp4,
+                        new EncodedVideoDirectory(tempDirectory.DirPath),
+                        cancellation.Token),
+                _ => ffMpegService.ExtractThumbnailAsync(
+                    inputVariant,
+                    new SourceDirectory(tempDirectory.DirPath),
+                    cancellation.Token)
+            };
+
+            // Assert.
+            //the command fails at once, long before the cancellation would kill it
+            await Assert.ThrowsAsync<InvalidOperationException>(() => command);
+        }
+
         [FFmpegFact]
         public async Task DecodeVideoEncodingFromUUriAsync_DecodesAVideoLongerThanADay()
         {
