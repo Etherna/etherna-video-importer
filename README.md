@@ -150,6 +150,11 @@ Run 'evi json -h' or 'evi json --help' to print help.
 ```
 
 ### Working directory
+`evi` imports more videos at once, each at a different step: while a video is encoded, the next one is downloaded,
+and the one before is uploaded. Each step works on one video at a time, and a video that completed a step waits for
+the next one to be free, so at most 5 videos have files on disk: one for each step from the download to the upload,
+and one with its chunks waiting for the upload.
+
 `evi` works on each video in a directory of its own, in `etherna-video` in the cache directory of the user
 (`$XDG_CACHE_HOME`, or `~/.cache`, on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows), or in the
 directory given with `--working-dir`. The directory of a video is deleted when the video is imported. When the
@@ -165,13 +170,17 @@ Two runs can share the working directory, but not a video: a run fails a video t
 
 ### Log, results and exit codes
 `evi` writes its log on the standard error, and leaves the standard output to the data: the help,
-and the results of `evi -w -`. The log of a run is kept in a file with `2>`:
+and the results of `evi -w -`. The lines of the videos in progress are mixed as they are written, each one starting
+with its step and the number of its video, like `[encode #4]`. On a terminal, an area under the log keeps the progress
+of each step and the question confirming the purchase of a postage batch in view. The log of a run is kept in a file
+with `2>`:
 
 ```
 evi youtube https://www.youtube.com/@my-channel 2> import.log
 ```
 
-With `-w`/`--write-file`, `evi` writes the result of each video as soon as it completes, as a line of JSON
+With `-w`/`--write-file`, `evi` writes the result of each video as soon as it completes, in the order the videos
+complete, as a line of JSON
 ([JSON Lines](https://jsonlines.org)): in a file, created or emptied when the run starts, so a run ending early
 leaves the results of what it did, or on the standard output with `-`, for a script to read while the log stays
 on the terminal:
@@ -207,7 +216,7 @@ The exit code tells a script whether it can rely on the results:
 | 0         | completed, and every video and removal succeeded                                                                                                                     |
 | 1         | completed, and some videos or removals failed: the results say which, with `"Outcome":"failed"`                                                                      |
 | 2         | did not complete, or its results are incomplete: the args are not valid, an error stopped it (the sign-in, the end of the session), it found a new version without `--ignore-update`, or a result could not be written |
-| 130       | was canceled with Ctrl+C: the video in progress stops, and its work is kept for the next run                                                                         |
+| 130       | was canceled with Ctrl+C: the videos in progress stop, and their work is kept for the next run                                                                       |
 | 143       | was canceled with `SIGTERM`, as with Ctrl+C                                                                                                                          |
 
 ## Issue reports

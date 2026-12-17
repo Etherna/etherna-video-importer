@@ -26,6 +26,8 @@ using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Models;
 using Etherna.SwarmSdk.Stores;
+using Etherna.VideoImporter.Import;
+using Etherna.VideoImporter.Import.Steps;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Options;
@@ -78,6 +80,7 @@ namespace Etherna.VideoImporter
         private readonly List<string> reportCalls = [];
         private readonly List<VideoRemovalResult> reportedRemovals = [];
         private readonly List<VideoImportResultBase> reportedResults = [];
+        private readonly List<string> stepEvents = []; //the steps of the videos, as they start and end
         private readonly Mock<IResultReporterService> resultReporterServiceMock = new();
         private readonly TempDirectory tempDirectory = new();
         private readonly FakeTimeProvider timeProvider = new();
@@ -378,6 +381,40 @@ namespace Etherna.VideoImporter
             ioServiceMock.Verify(
                 io => io.WriteLine(It.Is<string>(s => s.StartsWith("The work on the video is kept", StringComparison.Ordinal))),
                 Times.Never);
+        }
+
+        // The upload of the first video ends the session while the second is encoded, the third waits for the
+        // encoding, and the fourth for the download: they all stop, and fail with the end of the session, while the
+        // fifth doesn't start.
+        [Fact]
+        public async Task RunAsync_FailsTheVideosInProgressAtTheEndOfTheSession()
+        {
+            // Setup.
+            var sourceIds = new[] { "source-1", "source-2", "source-3", "source-4", "source-5" };
+            SetupSourceVideos([.. sourceIds.Select(id => BuildSourceMetadata(id))]);
+            var sessionEndedException = new EthernaSessionEndedException("The session is over, sign in again");
+            var firstUpload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            SetupSteps((step, sourceId, cancellationToken) => (step, sourceId) switch
+            {
+                ("upload", "source-1") => firstUpload.Task,
+                ("encode", "source-2") => Task.Delay(Timeout.Infinite, cancellationToken),
+                _ => Task.CompletedTask
+            });
+            var importer = BuildImporter();
+
+            // Action.
+            var run = RunAsync(importer, removeUnrecognizedVideos: true);
+            await WaitUntilAsync(() => GetStepEvents().Contains("check source-4"));
+            firstUpload.SetException(sessionEndedException);
+            var exception = await Record.ExceptionAsync(() => WaitForRunAsync(run));
+
+            // Assert.
+            Assert.Same(sessionEndedException, exception);
+            Assert.Equal(sourceIds[..4], reportedResults.Select(r => r.SourceMetadata.SourceId).Order());
+            Assert.All(reportedResults, r => Assert.Same(sessionEndedException, Assert.IsType<VideoImportResultFailed>(r).Exception));
+            Assert.DoesNotContain("check source-5", GetStepEvents());
+            cleanerVideoServiceMock.VerifyNoOtherCalls();
+            Assert.StartsWith("Import stopped.", GetSummary(), StringComparison.Ordinal);
         }
 
         [Fact]
@@ -960,6 +997,38 @@ namespace Etherna.VideoImporter
                 Times.Once);
         }
 
+        // The first video is encoded: the second, downloaded, keeps the download until the encoding takes it, so the
+        // third, checked, waits for the download keeping the check, and the fourth doesn't start.
+        [Fact]
+        public async Task RunAsync_KeepsAVideoInItsStepUntilTheNextStepTakesIt()
+        {
+            // Setup.
+            SetupSourceVideos(
+                BuildSourceMetadata("source-1"),
+                BuildSourceMetadata("source-2"),
+                BuildSourceMetadata("source-3"),
+                BuildSourceMetadata("source-4"));
+            var firstEncoding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            SetupSteps((step, sourceId, _) =>
+                (step, sourceId) == ("encode", "source-1") ? firstEncoding.Task : Task.CompletedTask);
+            var importer = BuildImporter();
+
+            // Action.
+            var run = RunAsync(importer);
+            await WaitUntilAsync(() => GetStepEvents().Contains("check source-3"));
+            //the third video would take the download meanwhile, and the fourth the check, if they were free
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            var stepsWhileEncoding = GetStepEvents();
+            firstEncoding.SetResult();
+            await WaitForRunAsync(run);
+
+            // Assert.
+            Assert.Contains("download source-2 end", stepsWhileEncoding);
+            Assert.DoesNotContain("download source-3 start", stepsWhileEncoding);
+            Assert.DoesNotContain("check source-4", stepsWhileEncoding);
+            Assert.Equal(4, reportedResults.OfType<VideoImportResultSucceeded>().Count());
+        }
+
         [Fact]
         public async Task RunAsync_KeepsTheWorkOnlyOfTheVideosNotImported()
         {
@@ -1002,6 +1071,23 @@ namespace Etherna.VideoImporter
             ioServiceMock.Verify(
                 io => io.WriteLine(It.Is<string>(s => s.StartsWith("The work on the video is kept", StringComparison.Ordinal))),
                 Times.Once);
+        }
+
+        [Fact]
+        public async Task RunAsync_PrefixesTheLinesOfEachStepWithItsVideo()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"), BuildSourceMetadata("source-2"));
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer);
+
+            // Assert.
+            //the services write as they do, and the io service starts each line with the prefix of its step
+            foreach (var step in new[] { "check", "download", "encode", "chunks", "upload" })
+            foreach (var videoNumber in new[] { 1, 2 })
+                ioServiceMock.Verify(io => io.BeginPrefix($"{step} #{videoNumber}"), Times.AtLeastOnce);
         }
 
         [Theory]
@@ -1187,6 +1273,42 @@ namespace Etherna.VideoImporter
             Assert.True(File.Exists(Path.Combine(projectDirectory.DirPath, "previous-work")));
         }
 
+        [Fact]
+        public async Task RunAsync_ReportsTheResultsOneAtATime()
+        {
+            // Setup.
+            //both videos are skipped: the second one ends at the check while the result of the first is reported
+            SetupSourceVideos(BuildSourceMetadata("source-1"), BuildSourceMetadata("source-2"));
+            SetupIndexedVideos(BuildIndexedVideo("source-1"), BuildIndexedVideo("source-2"));
+            var firstReport = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            resultReporterServiceMock
+                .Setup(r => r.ReportResultAsync(It.IsAny<VideoImportResultBase>()))
+                .Returns(async (VideoImportResultBase result) =>
+                {
+                    var sourceId = result.SourceMetadata.SourceId;
+                    RecordStepEvent($"report {sourceId} start");
+                    if (sourceId == "source-1")
+                        await firstReport.Task;
+                    RecordStepEvent($"report {sourceId} end");
+                });
+            var importer = BuildImporter();
+
+            // Action.
+            var run = RunAsync(importer);
+            await WaitUntilAsync(() => GetStepEvents().Contains("report source-1 start"));
+            //the second video would report its result meanwhile, if the reports weren't one at a time
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            var eventsWhileReporting = GetStepEvents();
+            firstReport.SetResult();
+            await WaitForRunAsync(run);
+
+            // Assert.
+            Assert.DoesNotContain("report source-2 start", eventsWhileReporting);
+            Assert.Equal(
+                ["report source-1 start", "report source-1 end", "report source-2 start", "report source-2 end"],
+                GetStepEvents());
+        }
+
         [Theory]
         [InlineData(null)]
         [InlineData("my-api-key")]
@@ -1267,6 +1389,48 @@ namespace Etherna.VideoImporter
         }
 
         [Fact]
+        public async Task RunAsync_StartsNoVideoOnceCanceled()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"), BuildSourceMetadata("source-2"));
+            using var cancellation = new CancellationTokenSource();
+            var firstCheck = new TaskCompletionSource();
+            videoProviderMock
+                .Setup(p => p.IsBetterQualityAvailableAsync(
+                    It.IsAny<VideoMetadataBase>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(async (VideoMetadataBase metadata, ProjectDirectory _, CancellationToken cancellationToken) =>
+                {
+                    RecordStepEvent($"check {metadata.SourceId}");
+                    await firstCheck.Task;
+
+                    //the first video stops in the cancellation, leaving the place of the check while the second one
+                    //still waits for it: the callbacks of a token run from the last one registered
+                    var stop = new TaskCompletionSource<bool>();
+                    await using var registration = cancellationToken.Register(() => stop.TrySetCanceled(cancellationToken));
+                    RecordStepEvent($"check {metadata.SourceId} stoppable");
+                    return await stop.Task;
+                });
+            var importer = BuildImporter();
+
+            // Action.
+            var run = RunAsync(importer, cancellationToken: cancellation.Token);
+            await WaitUntilAsync(() => GetStepEvents().Contains("check source-1"));
+            firstCheck.SetResult();
+            await WaitUntilAsync(() => GetStepEvents().Contains("check source-1 stoppable"));
+            await cancellation.CancelAsync();
+            var exception = await Record.ExceptionAsync(() => WaitForRunAsync(run));
+
+            // Assert.
+            Assert.IsAssignableFrom<OperationCanceledException>(exception);
+            Assert.DoesNotContain(
+                ioServiceMock.Invocations,
+                i => i.Arguments.FirstOrDefault() is string line &&
+                     line.StartsWith("Processing video #2", StringComparison.Ordinal));
+        }
+
+        [Fact]
         public async Task RunAsync_StopsAtTheEndOfTheSession()
         {
             // Setup.
@@ -1341,6 +1505,38 @@ namespace Etherna.VideoImporter
             videoProviderMock.Verify(
                 p => p.EncodeVideoAsync(secondMetadata, It.IsAny<ProjectDirectory>(), It.IsAny<CancellationToken>()),
                 Times.Never);
+        }
+
+        // The run is canceled while the first video is uploaded and the second is encoded: both stop, and no other
+        // video starts.
+        [Fact]
+        public async Task RunAsync_StopsEveryStepWhenCanceled()
+        {
+            // Setup.
+            using var cancellationTokenSource = new CancellationTokenSource();
+            SetupSourceVideos(
+                BuildSourceMetadata("source-1"),
+                BuildSourceMetadata("source-2"),
+                BuildSourceMetadata("source-3"));
+            SetupSteps((step, sourceId, cancellationToken) => (step, sourceId) switch
+            {
+                ("upload", "source-1") or ("encode", "source-2") => Task.Delay(Timeout.Infinite, cancellationToken),
+                _ => Task.CompletedTask
+            });
+            var importer = BuildImporter();
+
+            // Action.
+            var run = RunAsync(importer, removeUnrecognizedVideos: true, cancellationToken: cancellationTokenSource.Token);
+            await WaitUntilAsync(() => GetStepEvents().Contains("encode source-2 start"));
+            await cancellationTokenSource.CancelAsync();
+            var exception = await Record.ExceptionAsync(() => WaitForRunAsync(run));
+
+            // Assert.
+            //a canceled video is not a failed one: its work is kept for the next run
+            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
+            Assert.Empty(reportedResults);
+            Assert.DoesNotContain("upload source-2 start", GetStepEvents());
+            cleanerVideoServiceMock.VerifyNoOtherCalls();
         }
 
         [Fact]
@@ -1475,6 +1671,62 @@ namespace Etherna.VideoImporter
             Assert.True(Directory.Exists(workingDirectoryPath));
         }
 
+        // The upload of the first video waits: the second, with its chunks, waits for it in the waiting place, so
+        // the chunks of the third are created meanwhile, and the fourth, encoded, waits for them.
+        [Fact]
+        public async Task RunAsync_WaitsForTheUploadWithTheChunksOfAVideo()
+        {
+            // Setup.
+            SetupSourceVideos(
+                BuildSourceMetadata("source-1"),
+                BuildSourceMetadata("source-2"),
+                BuildSourceMetadata("source-3"),
+                BuildSourceMetadata("source-4"));
+            var firstUpload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            SetupSteps((step, sourceId, _) =>
+                (step, sourceId) == ("upload", "source-1") ? firstUpload.Task : Task.CompletedTask);
+            var importer = BuildImporter();
+
+            // Action.
+            var run = RunAsync(importer);
+            await WaitUntilAsync(() => GetStepEvents().Contains("encode source-4 end"));
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            var stepsWhileUploading = GetStepEvents();
+            firstUpload.SetResult();
+            await WaitForRunAsync(run);
+
+            // Assert.
+            Assert.Contains("chunks source-3 end", stepsWhileUploading);
+            Assert.DoesNotContain("chunks source-4 start", stepsWhileUploading);
+            Assert.DoesNotContain("upload source-2 start", stepsWhileUploading);
+            Assert.Equal(4, reportedResults.OfType<VideoImportResultSucceeded>().Count());
+        }
+
+        // The encoding of the first video waits: the download of the second goes on meanwhile.
+        [Fact]
+        public async Task RunAsync_WorksOnEveryStepAtOnceEachOnAVideo()
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1"), BuildSourceMetadata("source-2"));
+            var firstEncoding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            SetupSteps((step, sourceId, _) =>
+                (step, sourceId) == ("encode", "source-1") ? firstEncoding.Task : Task.CompletedTask);
+            var importer = BuildImporter();
+
+            // Action.
+            var run = RunAsync(importer);
+            await WaitUntilAsync(() => GetStepEvents().Contains("download source-2 end"));
+            firstEncoding.SetResult();
+            await WaitForRunAsync(run);
+
+            // Assert.
+            var steps = GetStepEvents();
+            Assert.True(
+                Array.IndexOf(steps, "download source-2 end") < Array.IndexOf(steps, "encode source-1 end"),
+                string.Join(", ", steps));
+            Assert.Equal(2, reportedResults.OfType<VideoImportResultSucceeded>().Count());
+        }
+
         [Fact]
         public async Task RunAsync_WritesTheNoticesAroundTheLogWithoutTheTimeStamp()
         {
@@ -1490,33 +1742,43 @@ namespace Etherna.VideoImporter
             ioServiceMock.Verify(
                 io => io.WriteLine(It.Is<string>(s => s.Contains("Etherna Video Importer (v")), false),
                 Times.Once);
-            ioServiceMock.Verify(io => io.WriteLine("===============================", false), Times.Once);
             ioServiceMock.Verify(io => io.WriteLine("Title: My title", false), Times.Once);
             ioServiceMock.Verify(io => io.WriteLine("Processing video #1 of #1. Source Id: source-1"), Times.Once);
         }
 
         // Helpers.
+        //the steps are the real ones, over the mocked services
         private EthernaVideoImporter BuildImporter(string? apiKey = null) =>
             new(
                 appVersionServiceMock.Object,
-                Mock.Of<ISwarmClient>(),
                 cleanerVideoServiceMock.Object,
                 ethernaIndexClientMock.Object,
                 ethernaSignInServiceMock.Object,
-                hasher,
                 importOutcome,
+                new ImportPipeline(
+                    new CheckStep(
+                        hasher,
+                        ioServiceMock.Object,
+                        receiptServiceMock.Object,
+                        Mock.Of<ISwarmClient>(),
+                        timeProvider,
+                        videoManifestServiceMock.Object,
+                        videoMappingServiceMock.Object,
+                        videoUploaderServiceMock.Object),
+                    new ContentChunksStep(receiptServiceMock.Object, videoUploaderServiceMock.Object),
+                    new DownloadStep(),
+                    new EncodingStep(receiptServiceMock.Object),
+                    ioServiceMock.Object,
+                    new UploadStep(videoUploaderServiceMock.Object),
+                    new UploadWaitingStep()),
                 ioServiceMock.Object,
                 Microsoft.Extensions.Options.Options.Create(new EthernaVideoImporterOptions
                 {
                     ApiKey = apiKey,
                     CustomWorkingDirectory = workingDirectoryPath
                 }),
-                receiptServiceMock.Object,
                 resultReporterServiceMock.Object,
-                timeProvider,
-                videoManifestServiceMock.Object,
-                videoMappingServiceMock.Object,
-                videoUploaderServiceMock.Object);
+                timeProvider);
 
         private IndexedVideo BuildIndexedVideo(
             string sourceId,
@@ -1577,6 +1839,12 @@ namespace Etherna.VideoImporter
             return projectDirectory;
         }
 
+        private string[] GetStepEvents()
+        {
+            lock (stepEvents)
+                return [.. stepEvents];
+        }
+
         private string GetSummary() =>
             ioServiceMock.Invocations
                 .Where(i => i.Method.Name == nameof(IIoService.WriteSuccessLine))
@@ -1608,6 +1876,12 @@ namespace Etherna.VideoImporter
                 ignoreAppUpdates,
                 cancellationToken ?? TestContext.Current.CancellationToken);
 
+        private void RecordStepEvent(string stepEvent)
+        {
+            lock (stepEvents)
+                stepEvents.Add(stepEvent);
+        }
+
         /// <summary>
         /// Give the results, then throw, as the removals do at the end of the session
         /// </summary>
@@ -1620,6 +1894,79 @@ namespace Etherna.VideoImporter
 
             await Task.CompletedTask;
             throw exception;
+        }
+
+        /// <summary>
+        /// Record the steps of every video as they start and end, waiting in each one for what the test gives: the
+        /// check, the download, the encoding, the chunks and the upload
+        /// </summary>
+        private void SetupSteps(Func<string, string, CancellationToken, Task> waitInStep)
+        {
+            async Task RunStepAsync(string step, VideoMetadataBase metadata, CancellationToken cancellationToken)
+            {
+                RecordStepEvent($"{step} {metadata.SourceId} start");
+                await waitInStep(step, metadata.SourceId, cancellationToken);
+                RecordStepEvent($"{step} {metadata.SourceId} end");
+            }
+
+            videoProviderMock
+                .Setup(p => p.IsBetterQualityAvailableAsync(
+                    It.IsAny<VideoMetadataBase>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((VideoMetadataBase metadata, ProjectDirectory _, CancellationToken _) =>
+                {
+                    RecordStepEvent($"check {metadata.SourceId}");
+                    return Task.FromResult(false);
+                });
+            videoProviderMock
+                .Setup(p => p.DownloadVideoAsync(
+                    It.IsAny<VideoMetadataBase>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((VideoMetadataBase metadata, ProjectDirectory _, CancellationToken cancellationToken) =>
+                    RunStepAsync("download", metadata, cancellationToken));
+            videoProviderMock
+                .Setup(p => p.EncodeVideoAsync(
+                    It.IsAny<VideoMetadataBase>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(async (VideoMetadataBase metadata, ProjectDirectory _, CancellationToken cancellationToken) =>
+                {
+                    await RunStepAsync("encode", metadata, cancellationToken);
+                    return await BuildVideoAsync(metadata);
+                });
+            videoUploaderServiceMock
+                .Setup(u => u.CreateContentChunksAsync(
+                    It.IsAny<SourceVideo>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((SourceVideo video, ProjectDirectory _, CancellationToken cancellationToken) =>
+                    RunStepAsync("chunks", video.Metadata, cancellationToken));
+            videoUploaderServiceMock
+                .Setup(u => u.UploadVideoAsync(
+                    It.IsAny<SourceVideo>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<string>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<PostageBatchId?>()))
+                .Returns(async (
+                    SourceVideo video,
+                    bool _,
+                    bool _,
+                    bool _,
+                    string _,
+                    ProjectDirectory _,
+                    CancellationToken cancellationToken,
+                    PostageBatchId? _) =>
+                {
+                    await RunStepAsync("upload", video.Metadata, cancellationToken);
+                    video.EthernaIndexId ??= NewIndexId;
+                    video.EthernaPermalinkReference = UploadedManifestReference;
+                });
         }
 
         private IndexedVideo[] SetupIndexedVideos(params IndexedVideo[] indexedVideos)
@@ -1702,6 +2049,26 @@ namespace Etherna.VideoImporter
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(sourceListing);
             return sourceListing;
+        }
+
+        /// <summary>
+        /// Wait for a run the test let go on, failing the test when the run doesn't end
+        /// </summary>
+        private static Task WaitForRunAsync(Task run) =>
+            run.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        /// <summary>
+        /// Wait for the steps the test waits for, failing it when they don't come
+        /// </summary>
+        private static async Task WaitUntilAsync(Func<bool> condition)
+        {
+            var timeout = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+            while (!condition())
+            {
+                if (DateTime.UtcNow > timeout)
+                    throw new TimeoutException("The steps waited for didn't come");
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+            }
         }
     }
 }

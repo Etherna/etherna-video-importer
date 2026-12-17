@@ -14,15 +14,9 @@
 
 using Etherna.Authentication.Native;
 using Etherna.CliHelper.Services;
-using Etherna.Sdk.Tools.Video.Models;
-using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Index.Clients;
-using Etherna.Sdk.Users.Index.Models;
-using Etherna.SwarmSdk;
-using Etherna.SwarmSdk.Hashing;
-using Etherna.SwarmSdk.Models;
-using Etherna.SwarmSdk.Stores;
 using Etherna.VideoImporter.Extensions;
+using Etherna.VideoImporter.Import;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.ModelView;
@@ -41,31 +35,18 @@ namespace Etherna.VideoImporter
 {
     internal class EthernaVideoImporter(
         IAppVersionService appVersionService,
-        ISwarmClient beeClient,
         ICleanerVideoService cleanerVideoService,
         IEthernaUserIndexClient ethernaIndexClient,
         IEthernaSignInService ethernaSignInService,
-        Hasher hasher,
         ImportOutcome importOutcome,
+        ImportPipeline importPipeline,
         IIoService ioService,
         IOptions<EthernaVideoImporterOptions> options,
-        IReceiptService receiptService,
         IResultReporterService resultReporterService,
-        TimeProvider timeProvider,
-        IVideoManifestService videoManifestService,
-        IVideoMappingService videoMappingService,
-        IVideoUploaderService videoUploaderService)
+        TimeProvider timeProvider)
         : IEthernaVideoImporter
     {
-        // Consts.
-        /// <summary>
-        /// The first version of the importer whose manifests are updated: a video published by an older one, or by a
-        /// version that is not known, is imported again in full. A version written with two parts ("0.4") is the same
-        /// </summary>
-        private static readonly Version FirstUpdatableClientVersion = new(0, 4);
-
         // Fields.
-        private readonly IReadOnlyChunkStore chunkStore = new SwarmClientChunkStore(beeClient);
         private readonly EthernaVideoImporterOptions options = options.Value;
 
         // Public methods.
@@ -137,252 +118,26 @@ namespace Etherna.VideoImporter
 
             ioService.WriteLine($"Found {userVideosOnIndex.Length} videos already published on etherna index");
 
-            // Import each video.
+            // Import the videos, every step working at the same time, each on a different video.
             ioService.WriteLine("Start importing videos");
 
+            using var results = new ImportResults(importOutcome, ioService, resultReporterService);
+            using var run = new ImportRun(
+                videoProvider,
+                workingDirectory,
+                totalSourceVideo,
+                userEthAddress,
+                userVideosOnIndex,
+                ethernaIndexParameters.VideoTitleMaxLength,
+                ethernaIndexParameters.VideoDescriptionMaxLength,
+                forceVideoUpload,
+                fundDownload,
+                fundPinning,
+                results,
+                cancellationToken);
+            await importPipeline.ImportVideosAsync(sourceListing.VideosMetadata, run);
+            var sessionEndedException = run.SessionEndedException;
             var importSummaryModelView = new ImportSummaryModelView();
-            var results = new List<VideoImportResultBase>();
-            EthernaSessionEndedException? sessionEndedException = null;
-            foreach (var (sourceMetadata, i) in sourceListing.VideosMetadata.Select((m, i) => (m, i)))
-            {
-                //a canceled run imports no other video
-                cancellationToken.ThrowIfCancellationRequested();
-
-                VideoImportResultBase? importResult = null;
-                var projectDirectory = workingDirectory.GetProjectDirectory(sourceMetadata, hasher);
-                IDisposable? projectDirectoryLock = null;
-
-                try
-                {
-                    ioService.WriteLine("===============================", false);
-                    ioService.WriteLine($"Processing video #{i + 1} of #{totalSourceVideo}. Source Id: {sourceMetadata.SourceId}");
-
-                    // Take the directory of the video, with the work a run before left in it.
-                    //another run working on the same video would spoil its files
-                    try
-                    {
-                        projectDirectoryLock = projectDirectory.Lock();
-                    }
-                    catch (IOException e)
-                    {
-                        throw new InvalidOperationException(
-                            $"Unable to take the directory \"{projectDirectory.DirPath}\" of the video: another run may be importing it",
-                            e);
-                    }
-                    Directory.SetLastWriteTimeUtc(projectDirectory.DirPath, timeProvider.GetUtcNow().UtcDateTime);
-
-                    // Search already uploaded video. Compare the personal data of its manifest with the source video.
-                    var alreadyIndexedVideo = userVideosOnIndex.FirstOrDefault(
-                        indexedVideo => indexedVideo.PersonalData is not null &&
-                                        sourceMetadata.IsSourceOf(indexedVideo.PersonalData, hasher));
-
-                    // Check minimal required operation, fetching from source only the data it needs.
-                    // Title and description are enough to find that an uploaded video hasn't changed.
-                    var requiredOperation = OperationType.ImportAll;
-                    if (alreadyIndexedVideo is not null && !forceVideoUpload)
-                    {
-                        if (!sourceMetadata.IsTextFetched)
-                            await FetchSourceMetadataAsync(sourceMetadata, cancellationToken);
-
-                        if (Version.TryParse(alreadyIndexedVideo.PersonalData?.ClientVersion, out var clientVersion) &&
-                            clientVersion >= FirstUpdatableClientVersion)
-                            requiredOperation = alreadyIndexedVideo.HasEqualMetadata(sourceMetadata, hasher) ?
-                                OperationType.Skip :
-                                OperationType.UpdateManifest;
-                    }
-                    if (requiredOperation != OperationType.Skip && !sourceMetadata.IsDataFetched)
-                        await FetchSourceMetadataAsync(sourceMetadata, cancellationToken);
-
-                    ioService.WriteLine($"Title: {sourceMetadata.Title}", false);
-
-                    // Validate metadata, before any operation that uploads.
-                    // The index refuses a manifest whose title or description exceeds its limits.
-                    if (requiredOperation != OperationType.Skip)
-                    {
-                        if (sourceMetadata.Title.Length > ethernaIndexParameters.VideoTitleMaxLength)
-                            throw new InvalidOperationException(
-                                $"Error: Title too long, max length: {ethernaIndexParameters.VideoTitleMaxLength}");
-                        if (sourceMetadata.Description.Length > ethernaIndexParameters.VideoDescriptionMaxLength)
-                            throw new InvalidOperationException(
-                                $"Error: Description too long, max length: {ethernaIndexParameters.VideoDescriptionMaxLength}");
-                    }
-
-                    // Read the manifest published for the video, when a new one replaces it.
-                    // The new manifest starts from it: the index is not the source of what a manifest says.
-                    //a manifest that can't be read is replaced as a whole, but not when the session is over
-                    PublishedVideoManifest? lastValidManifest = null;
-                    if (alreadyIndexedVideo?.LastValidManifestReference is not null &&
-                        requiredOperation != OperationType.Skip)
-                    {
-                        try
-                        {
-                            lastValidManifest = await videoManifestService.GetPublishedVideoManifestAsync(
-                                alreadyIndexedVideo.LastValidManifestReference.Value,
-                                chunkStore);
-                        }
-                        catch (Exception e) when (e.FindSessionEnded() is null) { }
-                    }
-                    
-                    // Try to minimize operations as much as possible.
-                    if (alreadyIndexedVideo is not null && !forceVideoUpload)
-                    {
-                        ioService.WriteLine("Video already uploaded on etherna");
-
-                        switch (requiredOperation)
-                        {
-                            case OperationType.Skip:
-                                ioService.WriteLine($"Metadata hasn't changed, skip the import");
-                                var manifestReference = alreadyIndexedVideo.LastValidManifestReference!.Value;
-
-                                //the pin of an uploaded video can be missing: it is required again
-                                if (fundPinning)
-                                    await videoUploaderService.FundPinningAsync(manifestReference, cancellationToken);
-
-                                importResult = VideoImportResultSucceeded.Skipped(
-                                    sourceMetadata,
-                                    alreadyIndexedVideo.Id,
-                                    manifestReference);
-                                break;
-                            
-                            case OperationType.UpdateManifest:
-                                ioService.WriteLine($"Metadata has changed, update the video manifest");
-
-                                var updatedPermalinkHash = await TryMigrateManifestAsync(
-                                    alreadyIndexedVideo,
-                                    lastValidManifest,
-                                    sourceMetadata,
-                                    userEthAddress,
-                                    fundDownload,
-                                    fundPinning,
-                                    projectDirectory,
-                                    cancellationToken);
-
-                                if (updatedPermalinkHash != null)
-                                    importResult = VideoImportResultSucceeded.ManifestUpdated(
-                                        sourceMetadata,
-                                        alreadyIndexedVideo.Id,
-                                        updatedPermalinkHash.Value);
-                                break;
-                        }
-                    }
-                    
-                    //else, full upload the new video on etherna
-                    if(importResult is null)
-                    {
-                        // Get and encode video from source, and create the chunks of its files.
-                        //the steps that a run before completed are not made again, but for a better quality of the video
-                        if (await videoProvider.IsBetterQualityAvailableAsync(
-                                sourceMetadata,
-                                projectDirectory,
-                                cancellationToken))
-                            projectDirectory.DeleteWork();
-                        var sourceState = videoProvider.TryGetSourceState(sourceMetadata);
-                        var video = await receiptService.TryGetVideoInChunksAsync(
-                            sourceMetadata,
-                            sourceState,
-                            projectDirectory);
-                        if (video is null)
-                        {
-                            video = await receiptService.TryGetEncodedVideoAsync(
-                                sourceMetadata,
-                                sourceState,
-                                projectDirectory);
-                            if (video is null)
-                            {
-                                await videoProvider.DownloadVideoAsync(
-                                    sourceMetadata,
-                                    projectDirectory,
-                                    cancellationToken);
-                                video = await videoProvider.EncodeVideoAsync(
-                                    sourceMetadata,
-                                    projectDirectory,
-                                    cancellationToken);
-                                await receiptService.CompleteEncodingAsync(video, sourceState, projectDirectory);
-                            }
-
-                            await videoUploaderService.CreateContentChunksAsync(
-                                video,
-                                projectDirectory,
-                                cancellationToken);
-                            await receiptService.CompleteContentChunksAsync(video, sourceState, projectDirectory);
-                        }
-                        video.EthernaIndexId = alreadyIndexedVideo?.Id;
-                        video.FirstCreatedAt = lastValidManifest?.Manifest?.CreatedAt;
-                        video.IndexedSourceVideoId = alreadyIndexedVideo?.PersonalData?.SourceVideoId;
-
-                        // Upload video and all related data.
-                        await videoUploaderService.UploadVideoAsync(
-                            video,
-                            isContentUploaded: false,
-                            fundPinning,
-                            fundDownload,
-                            userEthAddress,
-                            projectDirectory,
-                            cancellationToken);
-
-                        importResult = VideoImportResultSucceeded.FullUploaded(
-                            sourceMetadata,
-                            video.EthernaIndexId!,
-                            video.EthernaPermalinkReference!.Value);
-                    }
-
-                    // Import succeeded.
-                    ioService.WriteSuccessLine($"#{i + 1} Video imported successfully");
-                }
-                //a canceled import is not a failed one: the run ends, keeping the work on the video for the next one
-                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    importResult = new VideoImportResultFailed(sourceMetadata, ex);
-                    
-                    ioService.WriteErrorLine($"Exception importing video {sourceMetadata.SourceId}");
-                    ioService.WriteException(ex);
-
-                    //with the session over no request of the user can succeed: the run imports no other video
-                    sessionEndedException = ex.FindSessionEnded();
-                }
-                finally
-                {
-                    projectDirectoryLock?.Dispose();
-
-                    //the work on a video not imported is kept for the next run, and a directory taken by another run
-                    //is left to it
-                    if (projectDirectoryLock is not null)
-                    {
-                        try
-                        {
-                            if (importResult is not VideoImportResultSucceeded && projectDirectory.HoldsWork())
-                                ioService.WriteLine(
-                                    $"The work on the video is kept for the next run, in \"{projectDirectory.DirPath}\"");
-                            else
-                                projectDirectory.Delete();
-                        }
-                        catch (Exception e)
-                        {
-                            ioService.WriteException(e);
-                            ioService.WriteErrorLine(
-                                $"Warning: unable to delete some files in \"{projectDirectory.DirPath}\".");
-                        }
-                    }
-                }
-                
-                // Report import result.
-                /*
-                 * Report etherna references even if video is already present on index.
-                 * This handle cases where references are missing for some previous execution error.
-                 */
-                results.Add(importResult);
-                if (importResult is VideoImportResultFailed)
-                    importOutcome.HasFailedResults = true;
-                await TryReportResultAsync(
-                    () => resultReporterService.ReportResultAsync(importResult),
-                    "Unable to report etherna import result");
-
-                if (sessionEndedException is not null)
-                {
-                    ioService.WriteErrorLine("The session is over: the import stops, sign in again to go on");
-                    break;
-                }
-            }
 
             // Clean up user channel on etherna index.
             //a canceled run removes nothing from the index, and neither does a run whose session is over
@@ -401,7 +156,7 @@ namespace Etherna.VideoImporter
                         {
                             if (removalResult.IsRemoved)
                                 importSummaryModelView.TotDeletedRemovedFromSource++;
-                            await ReportRemovalResultAsync(removalResult);
+                            await results.AddAsync(removalResult);
                         }
 
                     if (removeUnrecognizedVideos)
@@ -412,7 +167,7 @@ namespace Etherna.VideoImporter
                         {
                             if (removalResult.IsRemoved)
                                 importSummaryModelView.TotDeletedExogenous++;
-                            await ReportRemovalResultAsync(removalResult);
+                            await results.AddAsync(removalResult);
                         }
                 }
                 catch (Exception ex) when (ex.FindSessionEnded() is { } sessionEnded)
@@ -428,11 +183,11 @@ namespace Etherna.VideoImporter
                 $"""
                  {(sessionEndedException is null ? "Import completed." : "Import stopped.")}
                  
-                 Total video processed: {results.Count}
-                 Total video imported: {results.OfType<VideoImportResultSucceeded>().Count(r => r is { IsManifestUploaded: true, IsContentUploaded: true })}
-                 Total video updated: {results.OfType<VideoImportResultSucceeded>().Count(r => r is { IsManifestUploaded: true, IsContentUploaded: false })}
-                 Total video skipped (already present): {results.OfType<VideoImportResultSucceeded>().Count(r => r is { IsManifestUploaded: false, IsContentUploaded: false })}
-                 Total video with errors: {results.OfType<VideoImportResultFailed>().Count()}
+                 Total video processed: {results.VideoImportResults.Count}
+                 Total video imported: {results.VideoImportResults.OfType<VideoImportResultSucceeded>().Count(r => r is { IsManifestUploaded: true, IsContentUploaded: true })}
+                 Total video updated: {results.VideoImportResults.OfType<VideoImportResultSucceeded>().Count(r => r is { IsManifestUploaded: true, IsContentUploaded: false })}
+                 Total video skipped (already present): {results.VideoImportResults.OfType<VideoImportResultSucceeded>().Count(r => r is { IsManifestUploaded: false, IsContentUploaded: false })}
+                 Total video with errors: {results.VideoImportResults.OfType<VideoImportResultFailed>().Count()}
                  Total video deleted for missing in source: {importSummaryModelView.TotDeletedRemovedFromSource}
                  Total video deleted because not from this tool: {importSummaryModelView.TotDeletedExogenous}
                  """);
@@ -504,23 +259,6 @@ namespace Etherna.VideoImporter
             }
         }
 
-        private async Task FetchSourceMetadataAsync(
-            VideoMetadataBase sourceMetadata,
-            CancellationToken cancellationToken)
-        {
-            if (!await sourceMetadata.TryFetchMetadataAsync(ioService, cancellationToken))
-                throw new InvalidOperationException("Can't fetch source metadata");
-        }
-        
-        private async Task ReportRemovalResultAsync(VideoRemovalResult removalResult)
-        {
-            if (!removalResult.IsRemoved)
-                importOutcome.HasFailedResults = true;
-            await TryReportResultAsync(
-                () => resultReporterService.ReportResultAsync(removalResult),
-                "Unable to report etherna removal result");
-        }
-
         private void PrintStartupHeader()
         {
             ioService.WriteLine(
@@ -547,70 +285,6 @@ namespace Etherna.VideoImporter
                 ioService.WriteException(e);
                 throw;
             }
-        }
-
-        /// <summary>
-        /// Report a result, going on with the run when it can't: the run completes, with its results incomplete
-        /// </summary>
-        private async Task TryReportResultAsync(Func<Task> reportResult, string errorMessage)
-        {
-            try
-            {
-                await reportResult();
-            }
-            catch (Exception ex)
-            {
-                ioService.WriteErrorLine(errorMessage);
-                ioService.WriteException(ex);
-                importOutcome.IsReportIncomplete = true;
-            }
-        }
-
-        private async Task<SwarmReference?> TryMigrateManifestAsync(
-            IndexedVideo alreadyIndexedVideo,
-            PublishedVideoManifest? lastValidManifest,
-            VideoMetadataBase sourceMetadata,
-            string userEthAddress,
-            bool fundDownload,
-            bool fundPinning,
-            ProjectDirectory projectDirectory,
-            CancellationToken cancellationToken)
-        {
-            //a manifest that can't be read falls back on the full import
-            if (lastValidManifest?.Manifest is null)
-                return null;
-            
-            // Rebuild the published video: its files stay on Swarm, with the references they have there.
-            SourceVideo video;
-            try
-            {
-                var publishedVideo = await videoMappingService.BuildVideoAsync(lastValidManifest, chunkStore);
-
-                video = new SourceVideo(
-                    sourceMetadata,
-                    publishedVideo.SubtitleFiles.ToArray(),
-                    publishedVideo.ThumbnailFiles.ToArray(),
-                    publishedVideo.VideoEncoding)
-                {
-                    EthernaIndexId = alreadyIndexedVideo.Id,
-                    FirstCreatedAt = lastValidManifest.Manifest.CreatedAt,
-                    IndexedSourceVideoId = alreadyIndexedVideo.PersonalData?.SourceVideoId
-                };
-            }
-            catch (Exception e) when (e.FindSessionEnded() is null) { return null; }
-
-            // Upload new manifest.
-            await videoUploaderService.UploadVideoAsync(
-                video,
-                isContentUploaded: true,
-                fundPinning,
-                fundDownload,
-                userEthAddress,
-                projectDirectory,
-                cancellationToken,
-                alreadyIndexedVideo.BatchId);
-
-            return video.EthernaPermalinkReference;
         }
     }
 }
