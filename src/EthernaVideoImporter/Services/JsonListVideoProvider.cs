@@ -115,7 +115,6 @@ namespace Etherna.VideoImporter.Services
 
         public async Task<SourceListing> GetVideosMetadataAsync(
             IEnumerable<string> sourceUris,
-            WorkingDirectory workingDirectory,
             CancellationToken cancellationToken)
         {
             // Read json list.

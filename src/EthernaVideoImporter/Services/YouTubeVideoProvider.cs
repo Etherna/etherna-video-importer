@@ -70,7 +70,6 @@ namespace Etherna.VideoImporter.Services
 
         public async Task<SourceListing> GetVideosMetadataAsync(
             IEnumerable<string> sourceUris,
-            WorkingDirectory workingDirectory,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(sourceUris);
