@@ -42,8 +42,6 @@ using Xunit;
 
 namespace Etherna.VideoImporter.Services
 {
-    //the uploader writes its retries on the console
-    [Collection(ConsoleCollection.Name)]
     public sealed class VideoUploaderServiceTest : IDisposable
     {
         // Consts.
