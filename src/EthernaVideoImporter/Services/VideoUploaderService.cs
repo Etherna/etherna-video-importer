@@ -227,15 +227,14 @@ namespace Etherna.VideoImporter.Services
 
             //new video manifest (at first without batchId. See: https://etherna.atlassian.net/browse/EVMS-8).
             //personal data
-            //the channel and the playlist of a YouTube video are in its source video id, where the published videos
-            //have them
+            var sourceIds = video.Metadata.BuildPublishedSourceIds(hasher, video.IndexedPersonalData);
             var personalData = new VideoManifestPersonalData(
                 CommonConsts.ImporterIdentifier,
                 appVersionService.CurrentVersion.ToString(),
                 video.Metadata.PublishedSourceName,
-                video.Metadata.BuildSourceVideoId(hasher, video.IndexedSourceVideoId),
-                sourceChannelId: null,
-                sourcePlaylistId: null);
+                sourceIds.VideoId,
+                sourceIds.ChannelId,
+                sourceIds.PlaylistId);
             
             //video manifest
             //a manifest updating a published one keeps the first creation date of the video

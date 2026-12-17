@@ -1,4 +1,4 @@
-// Copyright 2022-present Etherna SA
+﻿// Copyright 2022-present Etherna SA
 // This file is part of Etherna Video Importer.
 //
 // Etherna Video Importer is free software: you can redistribute it and/or modify it under the terms of the
@@ -26,6 +26,7 @@ namespace Etherna.VideoImporter.Models.Domain
         private const string ChannelY = "UCyyyyyyyyyyyyyyyyyyyyyy";
         private const string PlaylistP = "PLpppppppppppppppppppppppppppppppp";
         private const string PlaylistQ = "PLqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
+        private const string VideoId = "dQw4w9WgXcQ";
 
         // Fields.
         private readonly Mock<IVideoProvider> videoProviderMock = new();
@@ -51,8 +52,8 @@ namespace Etherna.VideoImporter.Models.Domain
                 CommonConsts.ImporterIdentifier,
                 "0.4.0.0",
                 "json",
-                $"{{id:dQw4w9WgXcQ,c:{ChannelX}}}",
-                null,
+                VideoId,
+                ChannelX,
                 null));
 
             // Assert.
@@ -67,7 +68,7 @@ namespace Etherna.VideoImporter.Models.Domain
             var sourceListing = BuildSourceListing(channelIds: [ChannelX], playlistIds: [PlaylistP]);
 
             // Action.
-            var result = sourceListing.Owns(BuildPersonalData(new string('a', 64)));
+            var result = sourceListing.Owns(BuildPersonalData(null, null, new string('a', 64)));
 
             // Assert.
             Assert.False(result);
@@ -81,64 +82,73 @@ namespace Etherna.VideoImporter.Models.Domain
             var sourceListing = BuildSourceListing();
 
             // Action.
-            var result = sourceListing.Owns(BuildPersonalData($"{{id:dQw4w9WgXcQ,c:{ChannelX}}}"));
+            var result = sourceListing.Owns(BuildPersonalData(ChannelX, null));
 
             // Assert.
             Assert.False(result);
         }
 
         [Theory]
-        [InlineData($"{{id:dQw4w9WgXcQ,c:{ChannelX}}}", true)]
-        [InlineData($"{{id:dQw4w9WgXcQ,c:{ChannelX},p:{PlaylistQ}}}", true)] //a channel owns its videos of any playlist
-        [InlineData($"{{id:dQw4w9WgXcQ,c:{ChannelY}}}", false)]
-        [InlineData($"{{id:dQw4w9WgXcQ,c:{ChannelY},p:{PlaylistQ}}}", false)]
-        public void Owns_IsTrueForTheVideosOfAChannelSource(string sourceVideoId, bool expectedResult)
+        [InlineData(ChannelX, null, true)]
+        [InlineData(ChannelX, PlaylistQ, true)] //a channel owns its videos of any playlist
+        [InlineData(ChannelY, null, false)]
+        [InlineData(ChannelY, PlaylistQ, false)]
+        public void Owns_IsTrueForTheVideosOfAChannelSource(string? sourceChannelId, string? sourcePlaylistId, bool expectedResult)
         {
             // Setup.
             var sourceListing = BuildSourceListing(channelIds: [ChannelX]);
 
             // Action.
-            var result = sourceListing.Owns(BuildPersonalData(sourceVideoId));
+            var result = sourceListing.Owns(BuildPersonalData(sourceChannelId, sourcePlaylistId));
 
             // Assert.
             Assert.Equal(expectedResult, result);
         }
 
         [Theory]
-        [InlineData($"{{id:dQw4w9WgXcQ,c:{ChannelX}}}", true)]
-        [InlineData($"{{id:dQw4w9WgXcQ,c:{ChannelY},p:{PlaylistP}}}", true)]
-        [InlineData($"{{id:dQw4w9WgXcQ,c:{ChannelY},p:{PlaylistQ}}}", false)]
-        public void Owns_IsTrueForTheVideosOfAnyOfTheSources(string sourceVideoId, bool expectedResult)
+        [InlineData(ChannelX, null, true)]
+        [InlineData(ChannelY, PlaylistP, true)]
+        [InlineData(ChannelY, PlaylistQ, false)]
+        public void Owns_IsTrueForTheVideosOfAnyOfTheSources(string? sourceChannelId, string? sourcePlaylistId, bool expectedResult)
         {
             // Setup.
             var sourceListing = BuildSourceListing(channelIds: [ChannelX], playlistIds: [PlaylistP]);
 
             // Action.
-            var result = sourceListing.Owns(BuildPersonalData(sourceVideoId));
+            var result = sourceListing.Owns(BuildPersonalData(sourceChannelId, sourcePlaylistId));
 
             // Assert.
             Assert.Equal(expectedResult, result);
         }
 
         [Theory]
-        [InlineData($"{{id:dQw4w9WgXcQ,c:{ChannelY},p:{PlaylistP}}}", true)]
-        [InlineData($"{{id:dQw4w9WgXcQ,c:{ChannelY},p:{PlaylistQ}}}", false)]
-        [InlineData($"{{id:dQw4w9WgXcQ,c:{ChannelY}}}", false)] //a playlist doesn't own the videos of its channels
-        public void Owns_IsTrueForTheVideosPublishedFromAPlaylistSource(string sourceVideoId, bool expectedResult)
+        [InlineData(ChannelY, PlaylistP, true)]
+        [InlineData(ChannelY, PlaylistQ, false)]
+        [InlineData(ChannelY, null, false)] //a playlist doesn't own the videos of its channels
+        public void Owns_IsTrueForTheVideosPublishedFromAPlaylistSource(string? sourceChannelId, string? sourcePlaylistId, bool expectedResult)
         {
             // Setup.
             var sourceListing = BuildSourceListing(playlistIds: [PlaylistP]);
 
             // Action.
-            var result = sourceListing.Owns(BuildPersonalData(sourceVideoId));
+            var result = sourceListing.Owns(BuildPersonalData(sourceChannelId, sourcePlaylistId));
 
             // Assert.
             Assert.Equal(expectedResult, result);
         }
 
         // Helpers.
-        private static VideoManifestPersonalData BuildPersonalData(string sourceVideoId) =>
-            new(CommonConsts.ImporterIdentifier, "0.4.0.0", "youtube", sourceVideoId, null, null);
+        private static VideoManifestPersonalData BuildPersonalData(
+            string? sourceChannelId,
+            string? sourcePlaylistId,
+            string sourceVideoId = VideoId) =>
+            new(
+                CommonConsts.ImporterIdentifier,
+                "0.4.0.0",
+                "youtube",
+                sourceVideoId,
+                sourceChannelId,
+                sourcePlaylistId);
 
         private YouTubeSourceListing BuildSourceListing(
             string[]? channelIds = null,

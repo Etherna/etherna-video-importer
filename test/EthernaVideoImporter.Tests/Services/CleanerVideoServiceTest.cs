@@ -289,14 +289,13 @@ namespace Etherna.VideoImporter.Services
             //a source can recognize its videos by something else than the hash of their ids
             IndexedVideo[] indexedVideos =
             [
-                BuildIndexedVideo("recognized", sourceVideoId: "{id:source-1,c:from-another-collection}"),
-                BuildIndexedVideo("missing", sourceVideoId: "{id:source-2,c:from-another-collection}")
+                BuildIndexedVideo("recognized", sourceVideoId: "clear:source-1"),
+                BuildIndexedVideo("missing", sourceVideoId: "clear:source-2")
             ];
             var sourceMetadata = new TestVideoMetadata(
                 videoProviderMock.Object,
                 "source-1",
-                isSourceOfHandler: personalData =>
-                    personalData.SourceVideoId?.StartsWith("{id:source-1,", StringComparison.Ordinal) == true);
+                isSourceOfHandler: personalData => personalData.SourceVideoId == "clear:source-1");
             var cleanerVideoService = BuildCleanerVideoService();
 
             // Action.

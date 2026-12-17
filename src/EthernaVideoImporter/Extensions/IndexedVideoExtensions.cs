@@ -27,11 +27,13 @@ namespace Etherna.VideoImporter.Extensions
             ArgumentNullException.ThrowIfNull(indexedVideo);
             ArgumentNullException.ThrowIfNull(metadata);
             
-            //the source video id is up to date when a new manifest would give the same
-            return indexedVideo.PersonalData is not null &&
-                   indexedVideo.PersonalData.SourceVideoId == metadata.BuildSourceVideoId(
-                       hasher,
-                       indexedVideo.PersonalData.SourceVideoId) &&
+            //the ids of the source are up to date when a new manifest would give the same
+            if (indexedVideo.PersonalData is not { } personalData)
+                return false;
+            var sourceIds = metadata.BuildPublishedSourceIds(hasher, personalData);
+            return personalData.SourceVideoId == sourceIds.VideoId &&
+                   personalData.SourceChannelId == sourceIds.ChannelId &&
+                   personalData.SourcePlaylistId == sourceIds.PlaylistId &&
                    indexedVideo.Title == metadata.Title &&
                    indexedVideo.Description == metadata.Description;
         }

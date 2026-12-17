@@ -66,16 +66,18 @@ namespace Etherna.VideoImporter.Models.Domain
 
         // Methods.
         /// <summary>
-        /// The source video id that the personal data of a new manifest of the video give. By default it is the
-        /// hash of the source id
+        /// The ids of the source that the personal data of a new manifest of the video give. By default the source
+        /// video id is the hash of the source id, with no channel and no playlist
         /// </summary>
         /// <param name="hasher">The hasher of the source ids</param>
-        /// <param name="indexedSourceVideoId">The source video id of the video already on the index, if any</param>
-        public virtual string BuildSourceVideoId(Hasher hasher, string? indexedSourceVideoId)
+        /// <param name="indexedPersonalData">The personal data of the video already on the index, if any</param>
+        public virtual PublishedSourceIds BuildPublishedSourceIds(
+            Hasher hasher,
+            VideoManifestPersonalData? indexedPersonalData)
         {
             ArgumentNullException.ThrowIfNull(hasher);
 
-            return hasher.ComputeHash(SourceId).ToHex();
+            return new(hasher.ComputeHash(SourceId).ToHex());
         }
 
         /// <summary>

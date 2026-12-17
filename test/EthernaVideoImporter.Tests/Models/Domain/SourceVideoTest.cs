@@ -53,7 +53,7 @@ namespace Etherna.VideoImporter.Models.Domain
             Assert.Null(video.EthernaIndexId);
             Assert.Null(video.EthernaPermalinkReference);
             Assert.Null(video.FirstCreatedAt);
-            Assert.Null(video.IndexedSourceVideoId);
+            Assert.Null(video.IndexedPersonalData);
             Assert.Same(metadata, video.Metadata);
             Assert.Empty(video.SubtitleFiles);
             Assert.Equal([thumbnail], video.ThumbnailFiles);

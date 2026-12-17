@@ -1580,7 +1580,7 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
-        public async Task UploadVideoAsync_WritesTheSourceVideoIdTheMetadataBuildsFromTheIndexedOne()
+        public async Task UploadVideoAsync_WritesTheSourceIdsTheMetadataBuildFromTheIndexedOnes()
         {
             // Setup.
             var metadata = new TestVideoMetadata(
@@ -1589,10 +1589,19 @@ namespace Etherna.VideoImporter.Services
                 "My title",
                 "My description",
                 TimeSpan.FromSeconds(12),
-                buildSourceVideoIdHandler: indexedId => $"built-from:{indexedId}");
+                buildPublishedSourceIdsHandler: indexedPersonalData => new PublishedSourceIds(
+                    $"built-from:{indexedPersonalData?.SourceVideoId}",
+                    "my-channel",
+                    indexedPersonalData?.SourcePlaylistId));
             var video = await BuildHlsVideoAsync(metadata: metadata);
             video.EthernaIndexId = "existing-index-id";
-            video.IndexedSourceVideoId = "indexed-source-video-id";
+            video.IndexedPersonalData = new VideoManifestPersonalData(
+                CommonConsts.ImporterIdentifier,
+                "0.4.0.0",
+                "test-source",
+                "indexed-source-video-id",
+                "indexed-channel",
+                "indexed-playlist");
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
@@ -1602,9 +1611,10 @@ namespace Etherna.VideoImporter.Services
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
                 new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
-            Assert.Equal(
-                "built-from:indexed-source-video-id",
-                publishedManifest.Manifest?.PersonalData?.SourceVideoId);
+            var personalData = publishedManifest.Manifest?.PersonalData;
+            Assert.Equal("built-from:indexed-source-video-id", personalData?.SourceVideoId);
+            Assert.Equal("my-channel", personalData?.SourceChannelId);
+            Assert.Equal("indexed-playlist", personalData?.SourcePlaylistId);
         }
 
         // Helpers.

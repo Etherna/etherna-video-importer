@@ -46,18 +46,13 @@ namespace Etherna.VideoImporter.Models.Domain
         /// The ids of the video, of its channel, and of the playlist it is imported from. A video already on the
         /// index keeps the playlist it was published from: another collection listing it doesn't take it
         /// </summary>
-        public override string BuildSourceVideoId(Hasher hasher, string? indexedSourceVideoId)
-        {
-            var playlistId = YouTubeSourceVideoId.TryParse(indexedSourceVideoId, out var indexedId) &&
-                             indexedId.VideoId == YoutubeId ?
-                indexedId.PlaylistId :
-                PlaylistId;
-
-            return new YouTubeSourceVideoId(
+        public override PublishedSourceIds BuildPublishedSourceIds(
+            Hasher hasher,
+            VideoManifestPersonalData? indexedPersonalData) =>
+            new(
                 YoutubeId,
                 ChannelId ?? throw new InvalidOperationException("Channel is not fetched"),
-                playlistId).ToString();
-        }
+                indexedPersonalData?.SourceVideoId == YoutubeId ? indexedPersonalData.SourcePlaylistId : PlaylistId);
 
         /// <summary>
         /// True when the personal data are of this YouTube video, whatever collection it was published from
@@ -67,8 +62,7 @@ namespace Etherna.VideoImporter.Models.Domain
             ArgumentNullException.ThrowIfNull(personalData);
 
             return personalData.SourceProviderName == SourceName &&
-                   YouTubeSourceVideoId.TryParse(personalData.SourceVideoId, out var sourceVideoId) &&
-                   sourceVideoId.VideoId == YoutubeId;
+                   personalData.SourceVideoId == YoutubeId;
         }
     }
 }
