@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Commands;
 using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
@@ -131,8 +132,9 @@ namespace Etherna.VideoImporter.Services
                     videosMetadata.Add(await GetVideoMetadataFromSingleVideoAsync(
                         sourceUrl));
 
+                //a url of the args, found when the run lists the sources: its message is meant for the user
                 else
-                    throw new ArgumentException($"Can't parse YouTube url {sourceUrl}");
+                    throw new CommandLineException($"Can't parse YouTube url {sourceUrl}");
             }
 
             //remove duplicates by video id

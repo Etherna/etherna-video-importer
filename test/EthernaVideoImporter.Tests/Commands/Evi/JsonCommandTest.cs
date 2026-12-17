@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Commands;
 using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Services;
 using Moq;
@@ -143,7 +144,7 @@ namespace Etherna.VideoImporter.Commands.Evi
             var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object, videoProvider);
 
             // Assert.
-            var exception = await Assert.ThrowsAsync<ArgumentException>(
+            var exception = await Assert.ThrowsAsync<CommandLineException>(
                 () => command.RunAsync(["json", "first.json", "second.json"], TestContext.Current.CancellationToken));
             Assert.Equal("evi json: unexpected argument 'second.json'.", exception.Message);
             importerMock.VerifyNoOtherCalls();

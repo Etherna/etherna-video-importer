@@ -41,7 +41,7 @@
 
   <ItemGroup>
     <PackageReference Include="Blurhash.Core" Version="4.2.1" />
-    <PackageReference Include="Etherna.CliHelper" Version="0.2.0-alpha.82" />
+    <PackageReference Include="Etherna.CliHelper" Version="0.2.0-alpha.86" />
     <PackageReference Include="Etherna.Sdk.Users.Gateway" Version="0.4.0-alpha.326" />
     <PackageReference Include="Etherna.Sdk.Users.Index" Version="0.4.0-alpha.326" />
     <PackageReference Include="Etherna.YoutubeDownloader.Converter" Version="6.6.5" />

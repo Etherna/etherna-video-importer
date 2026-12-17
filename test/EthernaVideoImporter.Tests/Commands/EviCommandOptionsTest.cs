@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Commands;
 using Etherna.VideoImporter.Models.FFmpeg;
 using System;
 using System.IO;
@@ -139,7 +140,7 @@ namespace Etherna.VideoImporter.Commands
             var options = new EviCommandOptions();
 
             // Assert.
-            var exception = Assert.Throws<ArgumentException>(
+            var exception = Assert.Throws<CommandLineException>(
                 () => options.ParseArgs(["--gateway-url", gatewayUrl]));
             Assert.Equal($"'{gatewayUrl}' is not an absolute http or https url for --gateway-url.", exception.Message);
         }
@@ -167,7 +168,7 @@ namespace Etherna.VideoImporter.Commands
 
             // Assert.
             //a batch bought for one day pays exactly for 24 hours, which the node refuses as not enough
-            var exception = Assert.Throws<ArgumentException>(() => options.ParseArgs(["--ttl", ttl]));
+            var exception = Assert.Throws<CommandLineException>(() => options.ParseArgs(["--ttl", ttl]));
             Assert.Equal(
                 $"invalid options:{Environment.NewLine}  --ttl has min value 2.",
                 exception.Message);
@@ -181,7 +182,7 @@ namespace Etherna.VideoImporter.Commands
             var options = new EviCommandOptions();
 
             // Assert.
-            var exception = Assert.Throws<ArgumentException>(
+            var exception = Assert.Throws<CommandLineException>(
                 () => options.ParseArgs(["--yt-cookies-file", cookiesFilePath]));
             Assert.Equal($"Not found the YouTube cookies file {cookiesFilePath}", exception.Message);
         }
@@ -198,11 +199,11 @@ namespace Etherna.VideoImporter.Commands
             //the cookies are verified while the args are parsed, also the ones of a file
             Assert.Equal(
                 "Invalid cookie without-value",
-                Assert.Throws<ArgumentException>(
+                Assert.Throws<CommandLineException>(
                     () => options.ParseArgs(["--yt-cookies", "first=1; without-value"])).Message);
             Assert.Equal(
                 "Invalid cookie without-value",
-                Assert.Throws<ArgumentException>(
+                Assert.Throws<CommandLineException>(
                     () => options.ParseArgs(["--yt-cookies-file", cookiesFilePath])).Message);
         }
 
@@ -215,7 +216,7 @@ namespace Etherna.VideoImporter.Commands
             var options = new EviCommandOptions();
 
             // Assert.
-            var exception = Assert.Throws<ArgumentException>(
+            var exception = Assert.Throws<CommandLineException>(
                 () => options.ParseArgs(
                     ["--yt-cookies", "first=1", "--yt-cookies-file", cookiesFilePath]));
             Assert.Equal(
