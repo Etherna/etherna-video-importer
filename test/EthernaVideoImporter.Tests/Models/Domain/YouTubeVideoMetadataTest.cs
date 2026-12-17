@@ -46,63 +46,69 @@ namespace Etherna.VideoImporter.Models.Domain
 
         // Tests.
         [Theory]
-        [InlineData(null, $"{{id:{VideoId},c:{FakeYouTube.ChannelId}}}")]
-        [InlineData(PlaylistId, $"{{id:{VideoId},c:{FakeYouTube.ChannelId},p:{PlaylistId}}}")]
-        public async Task BuildSourceVideoId_GivesTheVideoItsChannelAndThePlaylistItIsImportedFrom(
-            string? playlistId,
-            string expectedSourceVideoId)
+        [InlineData(null)]
+        [InlineData(PlaylistId)]
+        public async Task BuildPublishedSourceIds_GivesTheVideoItsChannelAndThePlaylistItIsImportedFrom(
+            string? playlistId)
         {
             // Setup.
             var metadata = await BuildFetchedMetadataAsync(playlistId);
 
             // Action.
-            var result = metadata.BuildSourceVideoId(hasher, null);
+            var result = metadata.BuildPublishedSourceIds(hasher, null);
 
             // Assert.
-            Assert.Equal(expectedSourceVideoId, result);
+            //the id of the video in clear
+            Assert.Equal(new PublishedSourceIds(VideoId, FakeYouTube.ChannelId, playlistId), result);
         }
 
         [Theory]
-        [InlineData(null, $"{{id:{VideoId},c:{FakeYouTube.ChannelId},p:PLpublished}}")]
-        [InlineData(PlaylistId, $"{{id:{VideoId},c:{FakeYouTube.ChannelId}}}")]
-        public async Task BuildSourceVideoId_KeepsTheCollectionTheIndexedVideoWasPublishedFrom(
+        [InlineData(null, "PLpublished")]
+        [InlineData(PlaylistId, null)]
+        public async Task BuildPublishedSourceIds_KeepsTheCollectionTheIndexedVideoWasPublishedFrom(
             string? playlistId,
-            string indexedSourceVideoId)
+            string? indexedPlaylistId)
         {
             // Setup.
             //another collection that lists the video doesn't take it
             var metadata = await BuildFetchedMetadataAsync(playlistId);
 
             // Action.
-            var result = metadata.BuildSourceVideoId(hasher, indexedSourceVideoId);
+            var result = metadata.BuildPublishedSourceIds(
+                hasher,
+                BuildPersonalData("youtube", VideoId, FakeYouTube.ChannelId, indexedPlaylistId));
 
             // Assert.
-            Assert.Equal(indexedSourceVideoId, result);
+            Assert.Equal(new PublishedSourceIds(VideoId, FakeYouTube.ChannelId, indexedPlaylistId), result);
         }
 
         [Theory]
-        [InlineData("{id:anotherVideo,c:UCanotherchannelxxxxxxxx,p:PLpublished}")]
-        [InlineData("0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0")]
-        public async Task BuildSourceVideoId_TakesNothingFromTheIdOfAnotherVideo(string indexedSourceVideoId)
+        [InlineData("anotherVideo", "PLpublished")]
+        [InlineData("0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0", null)]
+        public async Task BuildPublishedSourceIds_TakesNothingFromTheIdsOfAnotherVideo(
+            string indexedSourceVideoId,
+            string? indexedPlaylistId)
         {
             // Setup.
             var metadata = await BuildFetchedMetadataAsync(PlaylistId);
 
             // Action.
-            var result = metadata.BuildSourceVideoId(hasher, indexedSourceVideoId);
+            var result = metadata.BuildPublishedSourceIds(
+                hasher,
+                BuildPersonalData("youtube", indexedSourceVideoId, "UCanotherchannelxxxxxxxx", indexedPlaylistId));
 
             // Assert.
-            Assert.Equal($"{{id:{VideoId},c:{FakeYouTube.ChannelId},p:{PlaylistId}}}", result);
+            Assert.Equal(new PublishedSourceIds(VideoId, FakeYouTube.ChannelId, PlaylistId), result);
         }
 
         [Fact]
-        public void BuildSourceVideoId_ThrowsBeforeTheChannelIsFetched()
+        public void BuildPublishedSourceIds_ThrowsBeforeTheChannelIsFetched()
         {
             // Setup.
             var metadata = BuildMetadata(null);
 
             // Assert.
-            Assert.Throws<InvalidOperationException>(() => metadata.BuildSourceVideoId(hasher, null));
+            Assert.Throws<InvalidOperationException>(() => metadata.BuildPublishedSourceIds(hasher, null));
         }
 
         [Fact]
@@ -127,25 +133,24 @@ namespace Etherna.VideoImporter.Models.Domain
         }
 
         [Theory]
-        [InlineData("youtube", $"{{id:{VideoId},c:UCanotherchannelxxxxxxxx}}", true)]
-        [InlineData("youtube", $"{{id:{VideoId},c:UCanotherchannelxxxxxxxx,p:PLanotherplaylist}}", true)]
-        [InlineData("youtube", "{id:anotherVideo,c:UCanotherchannelxxxxxxxx}", false)]
-        [InlineData("json", $"{{id:{VideoId},c:UCanotherchannelxxxxxxxx}}", false)]
+        [InlineData("youtube", VideoId, null, true)]
+        [InlineData("youtube", VideoId, "PLanotherplaylist", true)]
+        [InlineData("youtube", "anotherVideo", null, false)]
+        [InlineData("json", VideoId, null, false)]
         public void IsSourceOf_RecognizesTheVideoByItsIdWhateverItsCollection(
             string sourceProviderName,
             string sourceVideoId,
+            string? sourcePlaylistId,
             bool expectedResult)
         {
             // Setup.
             //it is recognized also before its metadata are fetched
             var metadata = BuildMetadata(PlaylistId);
-            var personalData = new VideoManifestPersonalData(
-                CommonConsts.ImporterIdentifier,
-                "0.4.0.0",
+            var personalData = BuildPersonalData(
                 sourceProviderName,
                 sourceVideoId,
-                null,
-                null);
+                "UCanotherchannelxxxxxxxx",
+                sourcePlaylistId);
 
             // Action.
             var result = metadata.IsSourceOf(personalData, hasher);
@@ -155,6 +160,19 @@ namespace Etherna.VideoImporter.Models.Domain
         }
 
         // Helpers.
+        private static VideoManifestPersonalData BuildPersonalData(
+            string sourceProviderName,
+            string sourceVideoId,
+            string sourceChannelId,
+            string? sourcePlaylistId) =>
+            new(
+                CommonConsts.ImporterIdentifier,
+                "0.4.0.0",
+                sourceProviderName,
+                sourceVideoId,
+                sourceChannelId,
+                sourcePlaylistId);
+
         private async Task<YouTubeVideoMetadata> BuildFetchedMetadataAsync(string? playlistId)
         {
             fakeYouTube.AddVideo(VideoId, "My title", "My description", "My channel", 212);

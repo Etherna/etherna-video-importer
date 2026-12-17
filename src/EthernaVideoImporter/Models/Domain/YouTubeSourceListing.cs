@@ -37,8 +37,7 @@ namespace Etherna.VideoImporter.Models.Domain
         // Methods.
         public override bool Owns(VideoManifestPersonalData personalData) =>
             base.Owns(personalData) &&
-            YouTubeSourceVideoId.TryParse(personalData.SourceVideoId, out var sourceVideoId) &&
-            (channelIds.Contains(sourceVideoId.ChannelId) ||
-             (sourceVideoId.PlaylistId is not null && playlistIds.Contains(sourceVideoId.PlaylistId)));
+            ((personalData.SourceChannelId is { } channelId && channelIds.Contains(channelId)) ||
+             (personalData.SourcePlaylistId is { } playlistId && playlistIds.Contains(playlistId)));
     }
 }

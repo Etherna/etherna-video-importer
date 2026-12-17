@@ -870,7 +870,7 @@ namespace Etherna.VideoImporter
             Assert.Null(uploadCall.BatchId);
             Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
             Assert.Equal(ExistingManifestCreatedAt, uploadCall.Video.FirstCreatedAt);
-            Assert.Equal(indexedVideo.PersonalData!.SourceVideoId, uploadCall.Video.IndexedSourceVideoId);
+            Assert.Same(indexedVideo.PersonalData, uploadCall.Video.IndexedPersonalData);
 
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.Equal(ExistingIndexId, result.IndexId);
@@ -933,7 +933,7 @@ namespace Etherna.VideoImporter
             Assert.False(uploadCall.FundPinning);
             Assert.Equal(UserEthAddress, uploadCall.OwnerEthAddress);
             Assert.Same(sourceMetadata, uploadCall.Video.Metadata);
-            Assert.Null(uploadCall.Video.IndexedSourceVideoId);
+            Assert.Null(uploadCall.Video.IndexedPersonalData);
 
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.Equal(NewIndexId, result.IndexId);
@@ -1150,7 +1150,7 @@ namespace Etherna.VideoImporter
             var uploadCall = Assert.Single(uploadCalls);
             Assert.Equal(ExistingBatchId, uploadCall.BatchId);
             Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
-            Assert.Equal(indexedVideo.PersonalData!.SourceVideoId, uploadCall.Video.IndexedSourceVideoId);
+            Assert.Same(indexedVideo.PersonalData, uploadCall.Video.IndexedPersonalData);
             var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
             Assert.Equal(ExistingIndexId, result.IndexId);
             Assert.False(result.IsContentUploaded);
@@ -1167,10 +1167,10 @@ namespace Etherna.VideoImporter
                 "title",
                 "description",
                 TimeSpan.FromSeconds(10),
-                buildSourceVideoIdHandler: _ => "{id:source-1}",
-                isSourceOfHandler: personalData => personalData.SourceVideoId == "{id:source-1}");
+                buildPublishedSourceIdsHandler: _ => new PublishedSourceIds("clear:source-1"),
+                isSourceOfHandler: personalData => personalData.SourceVideoId == "clear:source-1");
             SetupSourceVideos(sourceMetadata);
-            SetupIndexedVideos(BuildIndexedVideo("source-1"), BuildIndexedVideo("source-1", sourceVideoId: "{id:source-1}"));
+            SetupIndexedVideos(BuildIndexedVideo("source-1"), BuildIndexedVideo("source-1", sourceVideoId: "clear:source-1"));
             var importer = BuildImporter();
 
             // Action.
@@ -1626,7 +1626,7 @@ namespace Etherna.VideoImporter
             Assert.Equal(UserEthAddress, uploadCall.OwnerEthAddress);
             Assert.Equal(ExistingIndexId, uploadCall.Video.EthernaIndexId);
             Assert.Equal(ExistingManifestCreatedAt, uploadCall.Video.FirstCreatedAt);
-            Assert.Equal(indexedVideo.PersonalData!.SourceVideoId, uploadCall.Video.IndexedSourceVideoId);
+            Assert.Same(indexedVideo.PersonalData, uploadCall.Video.IndexedPersonalData);
             Assert.Same(sourceMetadata, uploadCall.Video.Metadata);
             Assert.Equal([subtitle], uploadCall.Video.SubtitleFiles);
             Assert.Equal([thumbnail], uploadCall.Video.ThumbnailFiles);

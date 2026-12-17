@@ -67,16 +67,26 @@ namespace Etherna.VideoImporter.Models.Domain
         [Theory]
         [InlineData(null)]
         [InlineData("indexed-source-video-id")]
-        public void BuildSourceVideoId_IsTheHashOfTheSourceId(string? indexedSourceVideoId)
+        public void BuildPublishedSourceIds_IsTheHashOfTheSourceId(string? indexedSourceVideoId)
         {
             // Setup.
             var metadata = new TestVideoMetadata(videoProviderMock.Object, "current-id", sourceOldIds: ["old-id"]);
+            var indexedPersonalData = indexedSourceVideoId is null ?
+                null :
+                new VideoManifestPersonalData(
+                    CommonConsts.ImporterIdentifier,
+                    "0.4.0.0",
+                    "test-source",
+                    indexedSourceVideoId,
+                    "indexed-channel",
+                    "indexed-playlist");
 
             // Action.
-            var result = metadata.BuildSourceVideoId(hasher, indexedSourceVideoId);
+            var result = metadata.BuildPublishedSourceIds(hasher, indexedPersonalData);
 
             // Assert.
-            Assert.Equal(hasher.ComputeHash("current-id").ToHex(), result);
+            //with no channel and no playlist
+            Assert.Equal(new PublishedSourceIds(hasher.ComputeHash("current-id").ToHex()), result);
         }
 
         [Fact]

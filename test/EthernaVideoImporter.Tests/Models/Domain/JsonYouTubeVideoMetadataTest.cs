@@ -14,6 +14,7 @@
 
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
+using Etherna.Sdk.Tools.Video.Models;
 using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.VideoImporter.Services;
@@ -38,7 +39,7 @@ namespace Etherna.VideoImporter.Models.Domain
 
         // Tests.
         [Fact]
-        public async Task BuildSourceVideoId_IsTheHashOfTheIdOfTheList()
+        public async Task BuildPublishedSourceIds_IsTheHashOfTheIdOfTheList()
         {
             // Setup.
             //a YouTube video of a list is a video of the list, not of a YouTube collection
@@ -58,10 +59,19 @@ namespace Etherna.VideoImporter.Models.Domain
                 TestContext.Current.CancellationToken));
 
             // Action.
-            var result = metadata.BuildSourceVideoId(hasher, $"{{id:{VideoId},c:{FakeYouTube.ChannelId}}}");
+            var result = metadata.BuildPublishedSourceIds(
+                hasher,
+                new VideoManifestPersonalData(
+                    CommonConsts.ImporterIdentifier,
+                    "0.4.0.0",
+                    "youtube",
+                    VideoId,
+                    FakeYouTube.ChannelId,
+                    "PLpublished"));
 
             // Assert.
-            Assert.Equal(hasher.ComputeHash("my-id").ToHex(), result);
+            //with no channel and no playlist
+            Assert.Equal(new PublishedSourceIds(hasher.ComputeHash("my-id").ToHex()), result);
         }
 
         [Fact]

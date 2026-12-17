@@ -25,13 +25,13 @@ using System.Threading.Tasks;
 namespace Etherna.VideoImporter
 {
     /// <summary>
-    /// A source metadata whose data can be set at construction, or fetched later by a handler. Its source video id
-    /// is the hash of its source id, unless handlers give another one
+    /// A source metadata whose data can be set at construction, or fetched later by a handler. Its published source
+    /// ids are the hash of its source id, unless handlers give others
     /// </summary>
     internal sealed class TestVideoMetadata : VideoMetadataBase
     {
         // Fields.
-        private readonly Func<string?, string>? buildSourceVideoIdHandler;
+        private readonly Func<VideoManifestPersonalData?, PublishedSourceIds>? buildPublishedSourceIdsHandler;
         private readonly Func<TestVideoMetadata, IIoService, Task<bool>>? fetchHandler;
         private readonly Func<VideoManifestPersonalData, bool>? isSourceOfHandler;
 
@@ -44,11 +44,11 @@ namespace Etherna.VideoImporter
             TimeSpan? duration = null,
             IEnumerable<string>? sourceOldIds = null,
             Func<TestVideoMetadata, IIoService, Task<bool>>? fetchHandler = null,
-            Func<string?, string>? buildSourceVideoIdHandler = null,
+            Func<VideoManifestPersonalData?, PublishedSourceIds>? buildPublishedSourceIdsHandler = null,
             Func<VideoManifestPersonalData, bool>? isSourceOfHandler = null)
             : base(videoProvider)
         {
-            this.buildSourceVideoIdHandler = buildSourceVideoIdHandler;
+            this.buildPublishedSourceIdsHandler = buildPublishedSourceIdsHandler;
             this.fetchHandler = fetchHandler;
             this.isSourceOfHandler = isSourceOfHandler;
             SourceId = sourceId;
@@ -68,10 +68,12 @@ namespace Etherna.VideoImporter
         public override IEnumerable<string> SourceOldIds { get; }
 
         // Methods.
-        public override string BuildSourceVideoId(Hasher hasher, string? indexedSourceVideoId) =>
-            buildSourceVideoIdHandler is null ?
-                base.BuildSourceVideoId(hasher, indexedSourceVideoId) :
-                buildSourceVideoIdHandler(indexedSourceVideoId);
+        public override PublishedSourceIds BuildPublishedSourceIds(
+            Hasher hasher,
+            VideoManifestPersonalData? indexedPersonalData) =>
+            buildPublishedSourceIdsHandler is null ?
+                base.BuildPublishedSourceIds(hasher, indexedPersonalData) :
+                buildPublishedSourceIdsHandler(indexedPersonalData);
 
         public override bool IsSourceOf(VideoManifestPersonalData personalData, Hasher hasher) =>
             isSourceOfHandler is null ?

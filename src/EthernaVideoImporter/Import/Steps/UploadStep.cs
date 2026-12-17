@@ -32,7 +32,7 @@ namespace Etherna.VideoImporter.Import.Steps
             var video = import.Video!;
             video.EthernaIndexId = import.IndexedVideo?.Id;
             video.FirstCreatedAt = import.LastValidManifest?.Manifest?.CreatedAt;
-            video.IndexedSourceVideoId = import.IndexedVideo?.PersonalData?.SourceVideoId;
+            video.IndexedPersonalData = import.IndexedVideo?.PersonalData;
 
             if (import.IsManifestOnly)
             {

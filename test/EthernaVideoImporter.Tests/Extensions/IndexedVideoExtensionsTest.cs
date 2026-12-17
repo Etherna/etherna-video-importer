@@ -15,6 +15,7 @@
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
+using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Services;
 using Moq;
 using System;
@@ -41,25 +42,36 @@ namespace Etherna.VideoImporter.Extensions
 
         // Tests.
         [Theory]
-        [InlineData("{id:source-id,p:kept}", true)]
-        [InlineData("{id:another-source-id,p:kept}", false)]
-        public void HasEqualMetadata_ComparesTheSourceVideoIdTheMetadataBuildsFromTheIndexedOne(
+        [InlineData("source-id", "my-channel", "kept", true)]
+        [InlineData("another-source-id", "my-channel", "kept", false)]
+        [InlineData("source-id", "another-channel", "kept", false)]
+        [InlineData("source-id", "my-channel", "another-playlist", false)]
+        public void HasEqualMetadata_ComparesTheSourceIdsTheMetadataBuildFromTheIndexedOnes(
             string indexedSourceVideoId,
+            string indexedChannelId,
+            string indexedPlaylistId,
             bool expectedResult)
         {
             // Setup.
-            //a source can keep in a new manifest a part of the source video id of the indexed one
+            //a source can keep in a new manifest a part of the source ids of the indexed one
             var keepingMetadata = new TestVideoMetadata(
                 Mock.Of<IVideoProvider>(),
                 SourceId,
                 Title,
                 Description,
-                buildSourceVideoIdHandler: indexedId => indexedId?.EndsWith(",p:kept}", StringComparison.Ordinal) == true ?
-                    "{id:source-id,p:kept}" :
-                    "{id:source-id}");
+                buildPublishedSourceIdsHandler: indexedPersonalData => new PublishedSourceIds(
+                    "source-id",
+                    "my-channel",
+                    indexedPersonalData?.SourcePlaylistId == "kept" ? "kept" : "new-playlist"));
             var indexedVideo = TestData.BuildIndexedVideo(
                 "index-id",
-                new VideoManifestPersonalData(CommonConsts.ImporterIdentifier, "0.4.0", "test-source", indexedSourceVideoId, null, null),
+                new VideoManifestPersonalData(
+                    CommonConsts.ImporterIdentifier,
+                    "0.4.0",
+                    "test-source",
+                    indexedSourceVideoId,
+                    indexedChannelId,
+                    indexedPlaylistId),
                 Title,
                 Description);
 
