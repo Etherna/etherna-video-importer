@@ -70,7 +70,7 @@ namespace Etherna.VideoImporter
         /// <param name="ioService">The io service of the run, which the commands and the services write through</param>
         /// <param name="args">The args of the program</param>
         /// <returns>The command line parsed from the args, which the services are configured for</returns>
-        /// <exception cref="ArgumentException">The args are not valid. The message is meant for the user</exception>
+        /// <exception cref="CommandLineException">The args are not valid. The message is meant for the user</exception>
         internal static ParsedCommandLine ConfigureServices(
             IServiceCollection services,
             IIoService ioService,
@@ -164,7 +164,7 @@ namespace Etherna.VideoImporter
                 ioService.WriteErrorLine("Canceled.", false);
                 return ImportOutcome.InterruptedExitCode;
             }
-            catch (ArgumentException e)
+            catch (CommandLineException e)
             {
                 //a mistake in the args: its message is meant for the user
                 ioService.WriteErrorLine(e.Message, false);

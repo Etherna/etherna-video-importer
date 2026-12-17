@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Commands;
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Users.Gateway.Clients;
 using Etherna.Sdk.Users.Gateway.Services;
@@ -187,7 +188,7 @@ namespace Etherna.VideoImporter
 
             // Assert.
             //the args are refused before any service is configured with them
-            var exception = Assert.Throws<ArgumentException>(
+            var exception = Assert.Throws<CommandLineException>(
                 () => Program.ConfigureServices(services, Mock.Of<IIoService>(), ["youtube", "--ttl", "1", VideoUrl]));
             Assert.StartsWith("evi youtube: invalid options:", exception.Message, StringComparison.Ordinal);
             Assert.DoesNotContain(services, s => s.ServiceType == typeof(ISwarmClient));
@@ -358,7 +359,7 @@ namespace Etherna.VideoImporter
 
         [Theory]
         [InlineData("evi: 'vimeo' is not a valid command.", "vimeo", VideoUrl)]
-        [InlineData("evi: -k requires 1 args: string.", "-k")]
+        [InlineData("evi: -k requires 1 arg: string.", "-k")]
         [InlineData("evi: 'one-year' is not valid for --ttl int32.", "--ttl", "one-year")]
         [InlineData("evi: Invalid cookie without-value", "--yt-cookies", "first=1; without-value")]
         [InlineData("evi: Not found the YouTube cookies file /missing/cookies.txt", "--yt-cookies-file", "/missing/cookies.txt")]
@@ -435,6 +436,33 @@ namespace Etherna.VideoImporter
             Assert.Equal(130, exitCode);
             Assert.Equal("Canceled.", error.ToString().Trim());
             Assert.DoesNotContain("Exception", output.ToString());
+        }
+
+        [Fact]
+        public async Task RunAsync_ReportsAnArgumentExceptionOfTheRunWhole()
+        {
+            // Setup.
+            //an ArgumentException thrown while the evi command runs is not a mistake in the args
+            var ioServiceMock = new Mock<IIoService>();
+            ioServiceMock.Setup(io => io.WriteLine("Dry Run", false))
+                .Throws(new ArgumentException("Value cannot be null. (Parameter 'batchId')"));
+            using var cancellation = new CancellationTokenSource();
+
+            // Action.
+            var exitCode = await RunDryImportAsync(ioServiceMock.Object, cancellation);
+
+            // Assert.
+            //written with its type and its stack trace, as any other error of the run
+            Assert.Equal(2, exitCode);
+            ioServiceMock.Verify(
+                io => io.WriteErrorLine(
+                    It.Is<string>(e =>
+                        e.StartsWith(
+                            "System.ArgumentException: Value cannot be null. (Parameter 'batchId')",
+                            StringComparison.Ordinal) &&
+                        e.Contains(" at ", StringComparison.Ordinal)),
+                    false),
+                Times.Once);
         }
 
         [Fact]

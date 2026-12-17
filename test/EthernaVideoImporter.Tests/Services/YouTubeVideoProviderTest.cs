@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Commands;
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Models.Domain;
@@ -321,7 +322,8 @@ namespace Etherna.VideoImporter.Services
             var youTubeVideoProvider = BuildYouTubeVideoProvider();
 
             // Assert.
-            var exception = await Assert.ThrowsAsync<ArgumentException>(
+            //a mistake in the args, reported by its message
+            var exception = await Assert.ThrowsAsync<CommandLineException>(
                 () => youTubeVideoProvider.GetVideosMetadataAsync(
                     [sourceUrl],
                     TestContext.Current.CancellationToken));
