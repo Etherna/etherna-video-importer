@@ -20,6 +20,7 @@ using Etherna.Sdk.Users.Index.Clients;
 using Etherna.SwarmSdk.Exceptions;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Hashing.Postage;
+using Etherna.SwarmSdk.Hashing.Signer;
 using Etherna.SwarmSdk.Models;
 using Etherna.SwarmSdk.Services;
 using Etherna.SwarmSdk.Stores;
@@ -209,16 +210,20 @@ namespace Etherna.VideoImporter.Services
             ArgumentNullException.ThrowIfNull(video);
 
             // Count the chunks of the files, to evaluate required postage batch depth.
-            //from their names, since a run before can have created them
+            //from their names, since a run before can have created them. One stamper counts them and the ones of the
+            //manifest, so a chunk of the manifest that repeats one of the files is counted once
             List<string> chunkFiles = [];
-            var stampIssuer = new PostageStampIssuer(PostageBatch.MaxDepthInstance);
+            var postageStamper = new PostageStamper(
+                new FakeSigner(),
+                new PostageStampIssuer(PostageBatch.MaxDepthInstance),
+                new MemoryStampStore());
             if (!isContentUploaded)
             {
                 var contentChunksStore = new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ContentDir.DirPath);
                 foreach (var hash in await contentChunksStore.GetAllHashesAsync())
                 {
                     chunkFiles.Add(GetChunkFilePath(contentChunksStore, hash));
-                    stampIssuer.IncrementBucketCount(hash);
+                    postageStamper.Stamp(hash);
                 }
             }
 
@@ -250,14 +255,14 @@ namespace Etherna.VideoImporter.Services
             var videoManifestReference = await videoManifestService.CreateVideoManifestChunksAsync(
                 videoManifest,
                 manifestChunksStore.DirectoryPath,
-                postageStampIssuer: stampIssuer);
+                postageStamper: postageStamper);
             var manifestChunkHashes = (await manifestChunksStore.GetAllHashesAsync()).ToArray();
             chunkFiles.AddRange(manifestChunkHashes.Select(hash => GetChunkFilePath(manifestChunksStore, hash)));
             video.EthernaPermalinkReference = videoManifestReference;
             
             // Take the batch of a run before, or create a new one, if required.
             batchId ??= await GetPostageBatchAsync(
-                stampIssuer.Buckets.RequiredPostageBatchDepth,
+                postageStamper.StampIssuer.Buckets.RequiredPostageBatchDepth,
                 manifestChunkHashes.Select(hash => hash.ToString()).ToArray(),
                 projectDirectory,
                 cancellationToken);
@@ -393,9 +398,9 @@ namespace Etherna.VideoImporter.Services
 
                 while (validSelection == false)
                 {
-                    ioService.WriteLine($"Confirm the batch purchase? Y to confirm, A to confirm all, N to deny [Y|a|n]");
-
-                    switch (ioService.ReadKey(cancellationToken))
+                    switch (ioService.ReadKey(
+                                "Confirm the batch purchase? Y to confirm, A to confirm all, N to deny [Y|a|n]",
+                                cancellationToken))
                     {
                         case { Key: ConsoleKey.Y }:
                         case { Key: ConsoleKey.Enter }:

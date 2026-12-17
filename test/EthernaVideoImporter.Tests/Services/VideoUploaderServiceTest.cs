@@ -182,7 +182,7 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var video = await BuildHlsVideoAsync();
             var options = new VideoUploaderServiceOptions();
-            ioServiceMock.Setup(io => io.ReadKey(It.IsAny<CancellationToken>())).Returns(new ConsoleKeyInfo('\0', confirmKey, false, false, false));
+            ioServiceMock.Setup(io => io.ReadKey(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(new ConsoleKeyInfo('\0', confirmKey, false, false, false));
             var videoUploaderService = BuildVideoUploaderService(options);
 
             // Action.
@@ -191,7 +191,11 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             Assert.Single(purchasedBatches);
             Assert.False(options.AcceptPurchaseOfAllBatches);
-            ioServiceMock.Verify(io => io.ReadKey(It.IsAny<CancellationToken>()), Times.Once);
+            ioServiceMock.Verify(
+                io => io.ReadKey(
+                    "Confirm the batch purchase? Y to confirm, A to confirm all, N to deny [Y|a|n]",
+                    It.IsAny<CancellationToken>()),
+                Times.Once);
         }
 
         [Fact]
@@ -199,7 +203,7 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             var video = await BuildHlsVideoAsync();
-            ioServiceMock.SetupSequence(io => io.ReadKey(It.IsAny<CancellationToken>()))
+            ioServiceMock.SetupSequence(io => io.ReadKey(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns(new ConsoleKeyInfo('x', ConsoleKey.X, false, false, false))
                 .Returns(new ConsoleKeyInfo('y', ConsoleKey.Y, false, false, false));
             var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions());
@@ -209,7 +213,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             Assert.Single(purchasedBatches);
-            ioServiceMock.Verify(io => io.ReadKey(It.IsAny<CancellationToken>()), Times.Exactly(2));
+            ioServiceMock.Verify(io => io.ReadKey(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
             ioServiceMock.Verify(io => io.WriteLine("Invalid selection"), Times.Once);
         }
 
@@ -232,7 +236,7 @@ namespace Etherna.VideoImporter.Services
             var (depth, amount) = Assert.Single(purchasedBatches);
             Assert.Equal(PostageBatch.CalculateAmount(BzzValue.FromPlurDecimal(24000), ttl), amount);
             Assert.InRange(depth, PostageBatch.MinDepth, PostageBatch.MaxDepth);
-            ioServiceMock.Verify(io => io.ReadKey(It.IsAny<CancellationToken>()), Times.Never);
+            ioServiceMock.Verify(io => io.ReadKey(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Fact]
@@ -270,7 +274,7 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var video = await BuildHlsVideoAsync();
             var options = new VideoUploaderServiceOptions();
-            ioServiceMock.Setup(io => io.ReadKey(It.IsAny<CancellationToken>())).Returns(new ConsoleKeyInfo('a', ConsoleKey.A, false, false, false));
+            ioServiceMock.Setup(io => io.ReadKey(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(new ConsoleKeyInfo('a', ConsoleKey.A, false, false, false));
             var videoUploaderService = BuildVideoUploaderService(options);
 
             // Action.
@@ -705,8 +709,8 @@ namespace Etherna.VideoImporter.Services
             //the run is canceled while the prompt waits for the user
             var video = await BuildHlsVideoAsync();
             using var cancellation = new CancellationTokenSource();
-            ioServiceMock.Setup(io => io.ReadKey(It.IsAny<CancellationToken>()))
-                .Returns((CancellationToken cancellationToken) =>
+            ioServiceMock.Setup(io => io.ReadKey(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, CancellationToken cancellationToken) =>
                 {
                     cancellation.Cancel();
                     cancellationToken.ThrowIfCancellationRequested();
@@ -856,7 +860,7 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             var video = await BuildHlsVideoAsync();
-            ioServiceMock.Setup(io => io.ReadKey(It.IsAny<CancellationToken>())).Returns(new ConsoleKeyInfo('n', ConsoleKey.N, false, false, false));
+            ioServiceMock.Setup(io => io.ReadKey(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(new ConsoleKeyInfo('n', ConsoleKey.N, false, false, false));
             var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions());
 
             // Assert.

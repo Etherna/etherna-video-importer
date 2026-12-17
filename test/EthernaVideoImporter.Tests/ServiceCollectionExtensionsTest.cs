@@ -23,6 +23,8 @@ using Etherna.SwarmSdk;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Services;
 using Etherna.VideoImporter.Commands;
+using Etherna.VideoImporter.Import;
+using Etherna.VideoImporter.Import.Steps;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.FFmpeg;
 using Etherna.VideoImporter.Options;
@@ -117,14 +119,21 @@ namespace Etherna.VideoImporter
 
         [Theory]
         [InlineData(typeof(IAppVersionService), typeof(AppVersionService))]
+        [InlineData(typeof(CheckStep), typeof(CheckStep))]
         [InlineData(typeof(IChunkService), typeof(ChunkService))]
         [InlineData(typeof(ICleanerVideoService), typeof(CleanerVideoService))]
+        [InlineData(typeof(ContentChunksStep), typeof(ContentChunksStep))]
+        [InlineData(typeof(DownloadStep), typeof(DownloadStep))]
         [InlineData(typeof(IEncodingService), typeof(EncodingService))]
+        [InlineData(typeof(EncodingStep), typeof(EncodingStep))]
         [InlineData(typeof(IEthernaVideoImporter), typeof(EthernaVideoImporter))]
         [InlineData(typeof(IGatewayService), typeof(GatewayService))]
         [InlineData(typeof(Hasher), typeof(Hasher))]
         [InlineData(typeof(IHlsService), typeof(HlsService))]
+        [InlineData(typeof(ImportPipeline), typeof(ImportPipeline))]
         [InlineData(typeof(IReceiptService), typeof(ReceiptService))]
+        [InlineData(typeof(UploadStep), typeof(UploadStep))]
+        [InlineData(typeof(UploadWaitingStep), typeof(UploadWaitingStep))]
         [InlineData(typeof(IVideoManifestService), typeof(VideoManifestService))]
         [InlineData(typeof(IVideoMappingService), typeof(VideoMappingService))]
         [InlineData(typeof(IVideoUploaderService), typeof(VideoUploaderService))]

@@ -20,6 +20,8 @@ using Etherna.SwarmSdk;
 using Etherna.SwarmSdk.Hashing;
 using Etherna.SwarmSdk.Services;
 using Etherna.VideoImporter.Commands;
+using Etherna.VideoImporter.Import;
+using Etherna.VideoImporter.Import.Steps;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Services;
@@ -90,6 +92,15 @@ namespace Etherna.VideoImporter
                 provider.UseSwarmUFiles(beeClient);
                 return provider;
             });
+
+            // Add the steps of the import, in their pipeline.
+            services.AddTransient<CheckStep>();
+            services.AddTransient<ContentChunksStep>();
+            services.AddTransient<DownloadStep>();
+            services.AddTransient<EncodingStep>();
+            services.AddTransient<ImportPipeline>();
+            services.AddTransient<UploadStep>();
+            services.AddTransient<UploadWaitingStep>();
 
             // Add youtube services, also a json list can take its videos from it.
             services.AddTransient<IYoutubeClient>(_ => new YoutubeClient(
