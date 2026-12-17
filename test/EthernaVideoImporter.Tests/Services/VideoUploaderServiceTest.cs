@@ -584,28 +584,82 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
-        public async Task UploadVideoAsync_PropagatesAnUploadFailureThatIsNotRetriable()
+        public async Task UploadVideoAsync_PropagatesAChunkThatCanNotBeReadWithoutRetrying()
         {
             // Setup.
+            //a chunk of the video is lost after it is counted, before its upload
             var video = await BuildHlsVideoAsync();
+            var videoUploaderService = BuildVideoUploaderService();
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
+            ioServiceMock
+                .Setup(io => io.WriteLine(It.Is<string?>(
+                    s => s != null && s.StartsWith("Start uploading", StringComparison.Ordinal))))
+                .Callback(() => File.Delete(Directory.EnumerateFiles(
+                        projectDirectory.ChunksDirectory.ContentDir.DirPath,
+                        "*",
+                        SearchOption.AllDirectories)
+                    .First()));
+
+            // Action.
+            var exception = await Record.ExceptionAsync(() => videoUploaderService.UploadVideoAsync(
+                video,
+                false,
+                false,
+                false,
+                OwnerAddress,
+                projectDirectory,
+                TestContext.Current.CancellationToken));
+
+            // Assert.
+            //a retry would not find the chunk either
+            Assert.IsType<FileNotFoundException>(exception, exactMatch: false);
+            ioServiceMock.Verify(io => io.WriteLine("Retry..."), Times.Never);
+            VerifyNotPublished();
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData(400)]
+        public async Task UploadVideoAsync_PropagatesAnUploadFailureThatIsNotRetriable(int? statusCode)
+        {
+            // Setup.
+            //an answer of the gateway that a retry can't change, or a failure that is not of the network
+            var video = await BuildHlsVideoAsync();
+            Exception failure = statusCode is null ?
+                new InvalidOperationException("not a network failure") :
+                BuildApiException(statusCode.Value);
             gatewayServiceMock
                 .Setup(g => g.ChunksBulkUploadAsync(
                     It.IsAny<SwarmChunk[]>(),
                     It.IsAny<PostageBatchId>(),
                     It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new ArgumentException("not a network failure"));
+                .ThrowsAsync(failure);
             var videoUploaderService = BuildVideoUploaderService();
 
+            // Action.
+            var exception = await Record.ExceptionAsync(() => UploadAsync(videoUploaderService, video, true, true));
+
             // Assert.
-            await Assert.ThrowsAsync<ArgumentException>(
-                () => UploadAsync(videoUploaderService, video, true, true));
+            Assert.Same(failure, exception);
+            gatewayServiceMock.Verify(
+                g => g.ChunksBulkUploadAsync(
+                    It.IsAny<SwarmChunk[]>(),
+                    It.IsAny<PostageBatchId>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Once);
             VerifyNotPublished();
         }
 
-        [Fact]
-        public async Task UploadVideoAsync_RetriesTheChunksUploadAfterATransientFailure()
+        [Theory]
+        [InlineData(null)]
+        [InlineData(503)]
+        public async Task UploadVideoAsync_RetriesTheChunksUploadAfterATransientFailure(int? statusCode)
         {
             // Setup.
+            //a failure of the network, or an answer of the gateway that a retry can change
             var video = await BuildHlsVideoAsync();
             var attempts = 0;
             gatewayServiceMock
@@ -616,7 +670,9 @@ namespace Etherna.VideoImporter.Services
                 .Returns((SwarmChunk[] chunks, PostageBatchId batchId, CancellationToken _) =>
                 {
                     if (attempts++ == 0)
-                        return Task.FromException(new TimeoutException("the node did not answer"));
+                        return Task.FromException(statusCode is null ?
+                            new TimeoutException("the node did not answer") :
+                            BuildApiException(statusCode.Value));
 
                     uploadedChunkBatches.Add((chunks, batchId));
                     return Task.CompletedTask;
