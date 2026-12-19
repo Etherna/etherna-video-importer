@@ -19,7 +19,6 @@ using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.SourceDtos;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Utilities;
-using Microsoft.Extensions.Options;
 using System.Threading;
 using System;
 using System.Collections.Generic;
@@ -34,14 +33,11 @@ namespace Etherna.VideoImporter.Services
     internal sealed class JsonListVideoProvider(
         IEncodingService encodingService,
         IFFmpegService ffMpegService,
-        IOptions<JsonListVideoProviderOptions> options,
+        JsonListVideoProviderOptions options,
         IUFileProvider uFileProvider,
         IYoutubeDownloader youtubeDownloader)
-        : IVideoProvider
+        : IVideoProvider<string>
     {
-        // Fields.
-        private readonly JsonListVideoProviderOptions options = options.Value;
-
         // Properties.
         /// <summary>
         /// The json list adds no logic of its own: its videos are published without a source name
@@ -114,11 +110,11 @@ namespace Etherna.VideoImporter.Services
         }
 
         public async Task<SourceListing> GetVideosMetadataAsync(
-            IEnumerable<string> sourceUris,
+            string source,
             CancellationToken cancellationToken)
         {
             // Read json list.
-            var jsonMetadataUri = new BasicUUri(sourceUris.Single(), UUriKind.Local | UUriKind.OnlineAbsolute);
+            var jsonMetadataUri = new BasicUUri(source, UUriKind.Local | UUriKind.OnlineAbsolute);
             string jsonData = await uFileProvider.BuildNewUFile(jsonMetadataUri).ReadToStringAsync();
             string jsonMetadataDirectoryAbsoluteUri = (jsonMetadataUri.TryGetParentDirectoryAsAbsoluteUri() ??
                 throw new InvalidOperationException("Must exist a parent directory")).OriginalUri;
@@ -143,8 +139,8 @@ namespace Etherna.VideoImporter.Services
                         throw new InvalidOperationException($"Duplicate video Id found: {metadataDto.Id} has an already used old id {oldId}");
 
                 // Check video source.
-                var source = metadataDto.Source;
-                if (string.IsNullOrWhiteSpace(source))
+                var videoSource = metadataDto.Source;
+                if (string.IsNullOrWhiteSpace(videoSource))
                     throw new InvalidDataException(
                         $"Video {metadataDto.Id} must have a {nameof(metadataDto.Source)}");
 
@@ -155,11 +151,11 @@ namespace Etherna.VideoImporter.Services
                         baseDirectory: jsonMetadataDirectoryAbsoluteUri);
 
                 // Add video metadata.
-                if (IsYouTubeUrl(source))
+                if (IsYouTubeUrl(videoSource))
                 {
-                    var youtubeId = VideoId.TryParse(source) ??
+                    var youtubeId = VideoId.TryParse(videoSource) ??
                         throw new InvalidDataException(
-                            $"Video {metadataDto.Id} has a YouTube url that is not the url of a video: {source}");
+                            $"Video {metadataDto.Id} has a YouTube url that is not the url of a video: {videoSource}");
 
                     videosMetadataList.Add(
                         new JsonYouTubeVideoMetadata(
@@ -184,7 +180,7 @@ namespace Etherna.VideoImporter.Services
                             metadataDto.Title,
                             metadataDto.Description,
                             metadataDto.OldIds,
-                            (BasicUUri)new BasicUUri(source).ToAbsoluteUri(
+                            (BasicUUri)new BasicUUri(videoSource).ToAbsoluteUri(
                                 baseDirectory: jsonMetadataDirectoryAbsoluteUri),
                             thumbnailUri,
                             ffMpegService,

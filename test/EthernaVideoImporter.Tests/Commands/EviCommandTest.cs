@@ -17,7 +17,6 @@ using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Services;
 using Moq;
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -28,7 +27,7 @@ namespace Etherna.VideoImporter.Commands
     {
         // Fields.
         private readonly Mock<IAppVersionService> appVersionServiceMock = new();
-        private readonly Mock<IVideoImporterService> importerMock = new();
+        private readonly Mock<IImportLauncherService> importLauncherServiceMock = new();
         private readonly ImportOutcome importOutcome = new();
         private readonly Mock<IIoService> ioServiceMock = new();
 
@@ -125,30 +124,7 @@ namespace Etherna.VideoImporter.Commands
             Assert.Contains("Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.", help);
             Assert.Contains("You can find source code at: https://github.com/Etherna/etherna-video-importer", help);
             appVersionServiceMock.VerifyNoOtherCalls();
-            importerMock.VerifyNoOtherCalls();
-        }
-
-        [Theory]
-        [InlineData(typeof(JsonListVideoProvider), "json", "list.json")]
-        [InlineData(typeof(JsonListVideoProvider), "--force", "-m", "json", "list.json")]
-        [InlineData(typeof(JsonListVideoProvider), "json", "--force", "-m", "list.json")]
-        [InlineData(typeof(YouTubeVideoProvider), "youtube", "https://youtu.be/dQw4w9WgXcQ")]
-        public async Task RunAsync_RunsTheSubCommand(Type expectedVideoProviderType, params string[] args)
-        {
-            // Setup.
-            var command = BuildCommand();
-
-            // Action.
-            await command.RunAsync(args, TestContext.Current.CancellationToken);
-
-            // Assert.
-            importerMock.Verify(
-                i => i.RunAsync(
-                    It.Is<IVideoProvider>(p => p.GetType() == expectedVideoProviderType),
-                    It.IsAny<IEnumerable<string>>(),
-                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(),
-                    It.IsAny<bool>(), It.IsAny<CancellationToken>()),
-                Times.Once);
+            importLauncherServiceMock.VerifyNoOtherCalls();
         }
 
         [Fact]
@@ -164,7 +140,7 @@ namespace Etherna.VideoImporter.Commands
             // Assert.
             //a script must not take the run for an import that completed
             Assert.True(importOutcome.IsStopped);
-            importerMock.VerifyNoOtherCalls();
+            importLauncherServiceMock.VerifyNoOtherCalls();
         }
 
         [Theory]
@@ -186,17 +162,16 @@ namespace Etherna.VideoImporter.Commands
         // Helpers.
         private EviCommand BuildCommand() => EviCommandFactory.Create(
             ioServiceMock.Object,
-            importerMock.Object,
-            appVersionService: appVersionServiceMock.Object,
-            importOutcome: importOutcome);
+            importLauncherServiceMock.Object,
+            appVersionServiceMock.Object,
+            importOutcome);
 
         private void VerifyImports(Times times) =>
-            importerMock.Verify(
-                i => i.RunAsync(
-                    It.IsAny<JsonListVideoProvider>(),
-                    It.IsAny<IEnumerable<string>>(),
-                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(),
-                    It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+            importLauncherServiceMock.Verify(
+                s => s.LaunchAsync<JsonListVideoProvider, string>(
+                    "list.json",
+                    It.IsAny<EviCommandOptions>(),
+                    It.IsAny<CancellationToken>()),
                 times);
     }
 }

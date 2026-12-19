@@ -25,7 +25,6 @@ using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.FFmpeg;
 using Etherna.VideoImporter.Options;
 using Medallion.Shell;
-using Microsoft.Extensions.Options;
 using System.Threading;
 using System;
 using System.Collections.Generic;
@@ -142,13 +141,13 @@ namespace Etherna.VideoImporter.Services
             ISwarmClient beeClient,
             IHlsService hlsService,
             IIoService ioService,
-            IOptions<FFmpegServiceOptions> options,
+            FFmpegServiceOptions options,
             IUFileProvider uFileProvider)
         {
             this.chunkStore = new SwarmClientChunkStore(beeClient);
             this.hlsService = hlsService;
             this.ioService = ioService;
-            this.options = options.Value;
+            this.options = options;
             this.uFileProvider = uFileProvider;
             
             // Init tables.

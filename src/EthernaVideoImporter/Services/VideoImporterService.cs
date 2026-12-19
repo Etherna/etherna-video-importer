@@ -21,9 +21,7 @@ using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.ModelView;
 using Etherna.VideoImporter.Options;
-using Microsoft.Extensions.Options;
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
@@ -39,24 +37,15 @@ namespace Etherna.VideoImporter.Services
         ImportOutcome importOutcome,
         ImportPipeline importPipeline,
         IIoService ioService,
-        IOptions<VideoImporterServiceOptions> options,
+        VideoImporterServiceOptions options,
         IResultReporterService resultReporterService,
         TimeProvider timeProvider)
         : IVideoImporterService
     {
-        // Fields.
-        private readonly VideoImporterServiceOptions options = options.Value;
-
         // Public methods.
-        public async Task RunAsync(
-            IVideoProvider videoProvider,
-            IEnumerable<string> sourceUris,
-            bool removeUnrecognizedVideos,
-            bool removeMissingVideosFromSource,
-            bool forceVideoUpload,
-            bool fundDownload,
-            bool fundPinning,
-            bool unpinRemovedVideos,
+        public async Task RunAsync<TSource>(
+            IVideoProvider<TSource> videoProvider,
+            TSource source,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(videoProvider);
@@ -86,7 +75,7 @@ namespace Etherna.VideoImporter.Services
             // Get videos info.
             ioService.WriteLine($"Get videos metadata from {videoProvider.SourceName}");
 
-            var sourceListing = await videoProvider.GetVideosMetadataAsync(sourceUris, cancellationToken);
+            var sourceListing = await videoProvider.GetVideosMetadataAsync(source, cancellationToken);
             var totalSourceVideo = sourceListing.VideosMetadata.Count;
 
             ioService.WriteLine($"Found {totalSourceVideo} valid distinct videos from source");
@@ -113,9 +102,9 @@ namespace Etherna.VideoImporter.Services
                 userVideosOnIndex,
                 ethernaIndexParameters.VideoTitleMaxLength,
                 ethernaIndexParameters.VideoDescriptionMaxLength,
-                forceVideoUpload,
-                fundDownload,
-                fundPinning,
+                options.ForceVideoUpload,
+                options.FundDownload,
+                options.FundPinning,
                 results,
                 cancellationToken);
             await importPipeline.ImportVideosAsync(sourceListing.VideosMetadata, run);
@@ -130,11 +119,11 @@ namespace Etherna.VideoImporter.Services
                 try
                 {
                     //only the videos actually removed from the index are counted
-                    if (removeMissingVideosFromSource)
+                    if (options.RemoveMissingVideosFromSource)
                         await foreach (var removalResult in cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
                                            sourceListing,
                                            userVideosOnIndex,
-                                           unpinRemovedVideos,
+                                           options.UnpinRemovedVideos,
                                            cancellationToken))
                         {
                             if (removalResult.IsRemoved)
@@ -142,10 +131,10 @@ namespace Etherna.VideoImporter.Services
                             await results.AddAsync(removalResult);
                         }
 
-                    if (removeUnrecognizedVideos)
+                    if (options.RemoveUnrecognizedVideos)
                         await foreach (var removalResult in cleanerVideoService.DeleteExogenousVideosAsync(
                                            userVideosOnIndex,
-                                           unpinRemovedVideos,
+                                           options.UnpinRemovedVideos,
                                            cancellationToken))
                         {
                             if (removalResult.IsRemoved)

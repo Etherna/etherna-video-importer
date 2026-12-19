@@ -63,8 +63,8 @@ namespace Etherna.VideoImporter
 
         // Internal methods.
         /// <summary>
-        /// Register the services of the program, configured by the options of the evi command, wherever the args
-        /// give them
+        /// Register the services of the program, with the Etherna clients configured by the options of the evi command,
+        /// wherever the args give them
         /// </summary>
         /// <param name="services">The services to register to</param>
         /// <param name="ioService">The io service of the run, which the commands and the services write through</param>
@@ -82,12 +82,12 @@ namespace Etherna.VideoImporter
                     .AddCommand<Commands.Evi.JsonCommand>()
                     .AddCommand<Commands.Evi.YouTubeCommand>());
 
-            // Parse the args, before the services they configure are built.
+            // Parse the args, before the clients they configure are registered.
             var commandLine = commands.Parse<EviCommand>(args);
             var eviCommandOptions = commandLine.GetOptions<EviCommandOptions>();
 
             //services
-            services.AddImporterServices(eviCommandOptions);
+            services.AddImporterServices();
 
             // Register etherna service clients.
             var ethernaClientsBuilder = services.AddEthernaUserClients(
@@ -149,7 +149,8 @@ namespace Etherna.VideoImporter
             {
                 var services = new ServiceCollection();
                 var commandLine = ConfigureServices(services, ioService, args);
-                await using var serviceProvider = services.BuildServiceProvider();
+                //a service of an import built out of its scope would ignore its options: it fails instead
+                await using var serviceProvider = services.BuildServiceProvider(validateScopes: true);
 
                 // Start evi command.
                 await serviceProvider.GetRequiredService<ICommandManager>().ExecuteAsync(

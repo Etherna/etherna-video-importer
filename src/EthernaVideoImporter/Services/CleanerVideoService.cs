@@ -21,7 +21,6 @@ using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Extensions;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Options;
-using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -37,12 +36,9 @@ namespace Etherna.VideoImporter.Services
         IGatewayService gatewayService,
         Hasher hasher,
         IIoService ioService,
-        IOptions<CleanerVideoServiceOptions> options)
+        CleanerVideoServiceOptions options)
         : ICleanerVideoService
     {
-        // Fields.
-        private readonly CleanerVideoServiceOptions options = options.Value;
-        
         // Methods.
         public IAsyncEnumerable<VideoRemovalResult> DeleteExogenousVideosAsync(
             IEnumerable<IndexedVideo> indexedVideos,

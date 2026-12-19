@@ -44,7 +44,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             Assert.Throws<ArgumentNullException>(() => new JsonResultReporterService(
                 null!,
-                Microsoft.Extensions.Options.Options.Create(new JsonResultReporterOptions())));
+                new JsonResultReporterOptions()));
             Assert.Throws<ArgumentNullException>(() => new JsonResultReporterService(ioServiceMock.Object, null!));
         }
 
@@ -221,10 +221,10 @@ namespace Etherna.VideoImporter.Services
         private JsonResultReporterService BuildJsonResultReporterService(string? outputFilePath) =>
             new(
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new JsonResultReporterOptions
+                new JsonResultReporterOptions
                 {
                     OutputFilePath = outputFilePath
-                }));
+                });
 
         private static async Task<string[]> ReadLinesAsync(string filePath)
         {

@@ -15,23 +15,25 @@
 using Etherna.CliHelper.Commands.Models;
 using Etherna.VideoImporter.Services;
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Etherna.VideoImporter.Commands.Evi
 {
     [CommandDescription("Import from multiple YouTube links. Supports videos, channels and playlists urls")]
-    internal sealed class YouTubeCommand(
-        IVideoImporterService importer,
-        YouTubeVideoProvider videoProvider)
-        : ImportCommandBase<YouTubeCommandArguments>(importer)
+    internal sealed class YouTubeCommand(IImportLauncherService importLauncherService)
+        : CommandWithArgumentsBase<YouTubeCommandArguments>
     {
         // Protected methods.
         protected override async Task ExecuteAsync(string[] commandArgs, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(commandArgs);
 
-            await ImportAsync(videoProvider, Arguments.SourceUris.Values, cancellationToken);
+            await importLauncherService.LaunchAsync<YouTubeVideoProvider, IEnumerable<string>>(
+                Arguments.SourceUris.Values,
+                GetParentCommand<EviCommand>().Options,
+                cancellationToken);
         }
     }
 }

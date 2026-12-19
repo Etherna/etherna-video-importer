@@ -1144,8 +1144,7 @@ namespace Etherna.VideoImporter.Services
                 fakeSwarm.GatewayServiceMock.Object,
                 hasher,
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(
-                    new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true }),
+                new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true },
                 receiptService,
                 TimeProvider.System,
                 videoManifestService,
@@ -1682,8 +1681,7 @@ namespace Etherna.VideoImporter.Services
                 gatewayServiceMock.Object,
                 hasher,
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(
-                    options ?? new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true }),
+                options ?? new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true },
                 customReceiptService ?? receiptService,
                 timeProvider ?? TimeProvider.System,
                 videoManifestService,

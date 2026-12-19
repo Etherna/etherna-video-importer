@@ -1467,12 +1467,12 @@ namespace Etherna.VideoImporter.Services
                 Mock.Of<ISwarmClient>(),
                 new HlsService(uFileProvider),
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new FFmpegServiceOptions
+                new FFmpegServiceOptions
                 {
                     BitrateReduction = bitrateReduction,
                     CustomFFmpegFolderPath = customFFmpegFolderPath,
                     Preset = preset
-                }),
+                },
                 uFileProvider);
 
         /// <summary>

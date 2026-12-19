@@ -653,7 +653,7 @@ namespace Etherna.VideoImporter.Services
                 gatewayServiceMock.Object,
                 hasher,
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new CleanerVideoServiceOptions { IsDryRun = isDryRun }));
+                new CleanerVideoServiceOptions { IsDryRun = isDryRun });
 
         private IndexedVideo BuildIndexedVideo(
             string id,

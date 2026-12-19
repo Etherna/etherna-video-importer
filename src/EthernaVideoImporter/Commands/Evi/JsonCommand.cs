@@ -21,17 +21,18 @@ using System.Threading.Tasks;
 namespace Etherna.VideoImporter.Commands.Evi
 {
     [CommandDescription("Import from json video list (see 'evi json --help' for its format)")]
-    internal sealed class JsonCommand(
-        IVideoImporterService importer,
-        JsonListVideoProvider videoProvider)
-        : ImportCommandBase<JsonCommandArguments>(importer)
+    internal sealed class JsonCommand(IImportLauncherService importLauncherService)
+        : CommandWithArgumentsBase<JsonCommandArguments>
     {
         // Protected methods.
         protected override async Task ExecuteAsync(string[] commandArgs, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(commandArgs);
 
-            await ImportAsync(videoProvider, [Arguments.ListUri.Value!], cancellationToken);
+            await importLauncherService.LaunchAsync<JsonListVideoProvider, string>(
+                Arguments.ListUri.Value!,
+                GetParentCommand<EviCommand>().Options,
+                cancellationToken);
         }
     }
 }

@@ -280,7 +280,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -307,7 +307,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken);
 
             // Assert.
@@ -333,7 +333,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -371,7 +371,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -420,7 +420,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -476,7 +476,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -492,7 +492,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -515,7 +515,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -539,7 +539,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -560,7 +560,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => jsonVideoProvider.GetVideosMetadataAsync(
-                    [listPath],
+                    listPath,
                     TestContext.Current.CancellationToken));
             Assert.Equal("Duplicate video Id found: same-id", exception.Message);
         }
@@ -577,7 +577,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => jsonVideoProvider.GetVideosMetadataAsync(
-                    [listPath],
+                    listPath,
                     TestContext.Current.CancellationToken));
             Assert.Equal("Duplicate video Id found: second-id has an already used old id first-id", exception.Message);
         }
@@ -618,7 +618,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidDataException>(
                 () => jsonVideoProvider.GetVideosMetadataAsync(
-                    [listPath],
+                    listPath,
                     TestContext.Current.CancellationToken));
             Assert.Equal(expectedMessage, exception.Message);
         }
@@ -632,7 +632,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             await Assert.ThrowsAnyAsync<IOException>(() => jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken));
         }
 
@@ -649,7 +649,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             await Assert.ThrowsAsync(expectedException, () => jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken));
         }
 
@@ -795,10 +795,10 @@ namespace Etherna.VideoImporter.Services
             new(
                 encodingServiceMock.Object,
                 ffMpegServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new JsonListVideoProviderOptions
+                new JsonListVideoProviderOptions
                 {
                     ImportAutogeneratedSubtitles = importAutogeneratedSubtitles
-                }),
+                },
                 uFileProvider,
                 youtubeDownloaderMock.Object);
 

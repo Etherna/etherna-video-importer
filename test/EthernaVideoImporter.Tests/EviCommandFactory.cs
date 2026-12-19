@@ -14,53 +14,32 @@
 
 using Etherna.CliHelper;
 using Etherna.CliHelper.Services;
-using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.VideoImporter.Commands;
 using Etherna.VideoImporter.Commands.Evi;
 using Etherna.VideoImporter.Models.Domain;
-using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Services;
-using Etherna.VideoImporter.Utilities;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 
 namespace Etherna.VideoImporter
 {
     /// <summary>
-    /// Builds the evi command on the tree of its commands, as the program registers it, with the importer of the
-    /// test and providers built on mocks
+    /// Builds the evi command on the tree of its commands, as the program registers it, with the import launcher
+    /// of the test
     /// </summary>
     internal static class EviCommandFactory
     {
         // Methods.
-        public static JsonListVideoProvider BuildJsonListVideoProvider() =>
-            new(
-                Mock.Of<IEncodingService>(),
-                Mock.Of<IFFmpegService>(),
-                Microsoft.Extensions.Options.Options.Create(new JsonListVideoProviderOptions()),
-                Mock.Of<IUFileProvider>(),
-                Mock.Of<IYoutubeDownloader>());
-
-        public static YouTubeVideoProvider BuildYouTubeVideoProvider() =>
-            new(
-                Mock.Of<IIoService>(),
-                Microsoft.Extensions.Options.Options.Create(new YouTubeVideoProviderOptions()),
-                Mock.Of<IYoutubeDownloader>());
-
         public static EviCommand Create(
             IIoService ioService,
-            IVideoImporterService importer,
-            JsonListVideoProvider? jsonListVideoProvider = null,
-            YouTubeVideoProvider? youTubeVideoProvider = null,
+            IImportLauncherService importLauncherService,
             IAppVersionService? appVersionService = null,
             ImportOutcome? importOutcome = null)
         {
             var services = new ServiceCollection();
             services.AddSingleton(appVersionService ?? Mock.Of<IAppVersionService>());
-            services.AddSingleton(importer);
+            services.AddSingleton(importLauncherService);
             services.AddSingleton(importOutcome ?? new ImportOutcome());
-            services.AddSingleton(jsonListVideoProvider ?? BuildJsonListVideoProvider());
-            services.AddSingleton(youTubeVideoProvider ?? BuildYouTubeVideoProvider());
             services.AddCliHelper(ioService)
                 .AddCommand<EviCommand>(evi => evi
                     .AddCommand<JsonCommand>()

@@ -52,7 +52,7 @@ namespace Etherna.VideoImporter.Services
         private static readonly SwarmReference ExistingManifestReference = TestData.BuildReference(1);
         private const string NewIndexId = "new-index-id";
         private const string SourceName = "test-source";
-        private static readonly string[] SourceUris = ["source-uri"];
+        private const string SourceUri = "source-uri";
         private static readonly SwarmReference UploadedManifestReference = TestData.BuildReference(2);
         private static readonly string UserEthAddress = TestData.OwnerAddress.ToString();
 
@@ -74,6 +74,7 @@ namespace Etherna.VideoImporter.Services
         private readonly Hasher hasher = new();
         private readonly ImportOutcome importOutcome = new();
         private readonly Mock<IIoService> ioServiceMock = new();
+        private readonly VideoImporterServiceOptions options = new();
         private readonly Mock<IReceiptService> receiptServiceMock = new();
         private readonly List<string> reportCalls = [];
         private readonly List<VideoRemovalResult> reportedRemovals = [];
@@ -86,7 +87,7 @@ namespace Etherna.VideoImporter.Services
         private readonly List<UploadCall> uploadCalls = [];
         private readonly Mock<IVideoManifestService> videoManifestServiceMock = new();
         private readonly Mock<IVideoMappingService> videoMappingServiceMock = new();
-        private readonly Mock<IVideoProvider> videoProviderMock = new();
+        private readonly Mock<IVideoProvider<string>> videoProviderMock = new();
         private readonly Mock<IVideoUploaderService> videoUploaderServiceMock = new();
         private readonly string workingDirectoryPath;
 
@@ -94,6 +95,7 @@ namespace Etherna.VideoImporter.Services
         public VideoImporterServiceTest()
         {
             workingDirectoryPath = tempDirectory.GetPath("working");
+            options.CustomWorkingDirectory = workingDirectoryPath;
 
             var authenticatedUserMock = new Mock<IEthernaOpenIdConnectClient>();
             authenticatedUserMock.Setup(u => u.GetEtherAddressAsync(It.IsAny<CancellationToken>())).ReturnsAsync(UserEthAddress);
@@ -1651,8 +1653,10 @@ namespace Etherna.VideoImporter.Services
 
         // Helpers.
         //the steps are the real ones, over the mocked services
-        private VideoImporterService BuildImporter(string? apiKey = null) =>
-            new(
+        private VideoImporterService BuildImporter(string? apiKey = null)
+        {
+            options.ApiKey = apiKey;
+            return new(
                 cleanerVideoServiceMock.Object,
                 ethernaIndexClientMock.Object,
                 ethernaSignInServiceMock.Object,
@@ -1674,13 +1678,10 @@ namespace Etherna.VideoImporter.Services
                     new UploadStep(videoUploaderServiceMock.Object),
                     new UploadWaitingStep()),
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new VideoImporterServiceOptions
-                {
-                    ApiKey = apiKey,
-                    CustomWorkingDirectory = workingDirectoryPath
-                }),
+                options,
                 resultReporterServiceMock.Object,
                 timeProvider);
+        }
 
         private IndexedVideo BuildIndexedVideo(
             string sourceId,
@@ -1764,17 +1765,19 @@ namespace Etherna.VideoImporter.Services
             bool fundDownload = false,
             bool fundPinning = false,
             bool unpinRemovedVideos = false,
-            CancellationToken? cancellationToken = null) =>
-            importer.RunAsync(
+            CancellationToken? cancellationToken = null)
+        {
+            options.ForceVideoUpload = forceVideoUpload;
+            options.FundDownload = fundDownload;
+            options.FundPinning = fundPinning;
+            options.RemoveMissingVideosFromSource = removeMissingVideosFromSource;
+            options.RemoveUnrecognizedVideos = removeUnrecognizedVideos;
+            options.UnpinRemovedVideos = unpinRemovedVideos;
+            return importer.RunAsync(
                 videoProviderMock.Object,
-                SourceUris,
-                removeUnrecognizedVideos,
-                removeMissingVideosFromSource,
-                forceVideoUpload,
-                fundDownload,
-                fundPinning,
-                unpinRemovedVideos,
+                SourceUri,
                 cancellationToken ?? TestContext.Current.CancellationToken);
+        }
 
         private void RecordStepEvent(string stepEvent)
         {
@@ -1943,7 +1946,7 @@ namespace Etherna.VideoImporter.Services
         {
             var sourceListing = new SourceListing(videoProviderMock.Object, sourceVideosMetadata);
             videoProviderMock
-                .Setup(p => p.GetVideosMetadataAsync(SourceUris, It.IsAny<CancellationToken>()))
+                .Setup(p => p.GetVideosMetadataAsync(SourceUri, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(sourceListing);
             return sourceListing;
         }

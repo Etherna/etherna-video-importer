@@ -14,9 +14,15 @@
 
 namespace Etherna.VideoImporter.Options
 {
-    internal class VideoImporterServiceOptions
+    internal sealed class VideoImporterServiceOptions
     {
         public string? ApiKey { get; set; }
         public string? CustomWorkingDirectory { get; set; }
+        public bool ForceVideoUpload { get; set; }
+        public bool FundDownload { get; set; }
+        public bool FundPinning { get; set; }
+        public bool RemoveMissingVideosFromSource { get; set; }
+        public bool RemoveUnrecognizedVideos { get; set; }
+        public bool UnpinRemovedVideos { get; set; }
     }
 }

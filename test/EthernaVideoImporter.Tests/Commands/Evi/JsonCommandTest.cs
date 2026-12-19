@@ -17,8 +17,6 @@ using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Services;
 using Moq;
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -28,97 +26,57 @@ namespace Etherna.VideoImporter.Commands.Evi
     public class JsonCommandTest
     {
         // Fields.
-        private readonly Mock<IVideoImporterService> importerMock = new();
+        private readonly Mock<IImportLauncherService> importLauncherServiceMock = new();
         private readonly Mock<IIoService> ioServiceMock = new();
-        private readonly JsonListVideoProvider videoProvider = EviCommandFactory.BuildJsonListVideoProvider();
 
         // Tests.
         [Theory]
-        [InlineData("--remove-unrecognized", true, false, false, false, false, false)]
-        [InlineData("--remove-missing", false, true, false, false, false, false)]
-        [InlineData("--force", false, false, true, false, false, false)]
-        [InlineData("--offer", false, false, false, true, false, false)]
-        [InlineData("--pin", false, false, false, false, true, false)]
-        [InlineData("--unpin", false, false, false, false, false, true)]
-        public async Task RunAsync_GivesTheOptionsOfTheRunToTheImporterWhereverTheyAreGiven(
-            string option,
-            bool removeUnrecognizedVideos,
-            bool removeMissingVideosFromSource,
-            bool forceVideoUpload,
-            bool fundDownload,
-            bool fundPinning,
-            bool unpinRemovedVideos)
+        [InlineData("--force", "json", "list.json")]
+        [InlineData("json", "--force", "list.json")]
+        [InlineData("json", "list.json", "--force")]
+        public async Task RunAsync_GivesTheOptionsOfItsParentToTheImportWhereverTheyAreGiven(params string[] args)
         {
             // Setup.
-            var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object, videoProvider);
+            var command = EviCommandFactory.Create(ioServiceMock.Object, importLauncherServiceMock.Object);
 
             // Action.
-            //an option of evi is accepted before its command and after it
-            await command.RunAsync([option, "json", "list.json"], TestContext.Current.CancellationToken);
-            await command.RunAsync(["json", option, "list.json"], TestContext.Current.CancellationToken);
+            await command.RunAsync(args, TestContext.Current.CancellationToken);
 
             // Assert.
-            importerMock.Verify(
-                i => i.RunAsync(
-                    videoProvider,
-                    It.IsAny<IEnumerable<string>>(),
-                    removeUnrecognizedVideos,
-                    removeMissingVideosFromSource,
-                    forceVideoUpload,
-                    fundDownload,
-                    fundPinning,
-                    unpinRemovedVideos,
+            importLauncherServiceMock.Verify(
+                s => s.LaunchAsync<JsonListVideoProvider, string>(
+                    "list.json",
+                    It.Is<EviCommandOptions>(o => o.ForceVideoUpload.IsFound && !o.Pin.IsFound),
                     It.IsAny<CancellationToken>()),
-                Times.Exactly(2));
-        }
-
-        [Fact]
-        public async Task RunAsync_GivesTheCancellationTokenOfTheRunToTheImporter()
-        {
-            // Setup.
-            using var cancellationTokenSource = new CancellationTokenSource();
-            var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object, videoProvider);
-
-            // Action.
-            await command.RunAsync(["json", "list.json"], cancellationTokenSource.Token);
-
-            // Assert.
-            importerMock.Verify(
-                i => i.RunAsync(
-                    videoProvider,
-                    It.IsAny<IEnumerable<string>>(),
-                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(),
-                    It.IsAny<bool>(),
-                    cancellationTokenSource.Token),
                 Times.Once);
+            importLauncherServiceMock.VerifyNoOtherCalls();
         }
 
         [Fact]
         public async Task RunAsync_ImportsTheVideosOfTheList()
         {
             // Setup.
-            var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object, videoProvider);
+            using var cancellationTokenSource = new CancellationTokenSource();
+            var command = EviCommandFactory.Create(ioServiceMock.Object, importLauncherServiceMock.Object);
 
             // Action.
-            await command.RunAsync(["json", "path/to/list.json"], TestContext.Current.CancellationToken);
+            await command.RunAsync(["json", "path/to/list.json"], cancellationTokenSource.Token);
 
             // Assert.
-            //nothing is asked by default, not even the pin
-            importerMock.Verify(
-                i => i.RunAsync(
-                    videoProvider,
-                    It.Is<IEnumerable<string>>(uris => uris.SequenceEqual(new[] { "path/to/list.json" })),
-                    false, false, false, false, false, false,
-                    It.IsAny<CancellationToken>()),
+            importLauncherServiceMock.Verify(
+                s => s.LaunchAsync<JsonListVideoProvider, string>(
+                    "path/to/list.json",
+                    It.IsNotNull<EviCommandOptions>(),
+                    cancellationTokenSource.Token),
                 Times.Once);
-            importerMock.VerifyNoOtherCalls();
+            importLauncherServiceMock.VerifyNoOtherCalls();
         }
 
         [Fact]
         public async Task RunAsync_PrintsTheFormatOfTheListInTheHelp()
         {
             // Setup.
-            var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object, videoProvider);
+            var command = EviCommandFactory.Create(ioServiceMock.Object, importLauncherServiceMock.Object);
 
             // Action.
             await command.RunAsync(["json", "--help"], TestContext.Current.CancellationToken);
@@ -131,20 +89,20 @@ namespace Etherna.VideoImporter.Commands.Evi
             Assert.Contains("Title and Description are mandatory with a video file.", help);
             Assert.True(help.IndexOf("LIST_URI string", StringComparison.Ordinal) < help.IndexOf("Json list format:", StringComparison.Ordinal));
             Assert.True(help.IndexOf("Json list format:", StringComparison.Ordinal) < help.IndexOf("Options of evi:", StringComparison.Ordinal));
-            importerMock.VerifyNoOtherCalls();
+            importLauncherServiceMock.VerifyNoOtherCalls();
         }
 
         [Fact]
         public async Task RunAsync_ThrowsWithMoreThanOneList()
         {
             // Setup.
-            var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object, videoProvider);
+            var command = EviCommandFactory.Create(ioServiceMock.Object, importLauncherServiceMock.Object);
 
             // Assert.
             var exception = await Assert.ThrowsAsync<CommandLineException>(
                 () => command.RunAsync(["json", "first.json", "second.json"], TestContext.Current.CancellationToken));
             Assert.Equal("evi json: unexpected argument 'second.json'.", exception.Message);
-            importerMock.VerifyNoOtherCalls();
+            importLauncherServiceMock.VerifyNoOtherCalls();
         }
     }
 }

@@ -16,7 +16,6 @@ using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.ResultDtos;
 using Etherna.VideoImporter.Options;
-using Microsoft.Extensions.Options;
 using System;
 using System.IO;
 using System.Text.Json;
@@ -38,13 +37,13 @@ namespace Etherna.VideoImporter.Services
         // Constructor.
         public JsonResultReporterService(
             IIoService ioService,
-            IOptions<JsonResultReporterOptions> options)
+            JsonResultReporterOptions options)
         {
             ArgumentNullException.ThrowIfNull(ioService);
             ArgumentNullException.ThrowIfNull(options);
 
             this.ioService = ioService;
-            this.options = options.Value;
+            this.options = options;
         }
 
         // Methods.

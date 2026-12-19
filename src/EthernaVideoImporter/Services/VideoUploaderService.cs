@@ -30,7 +30,6 @@ using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.Receipts;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Utilities;
-using Microsoft.Extensions.Options;
 using System.Threading;
 using System;
 using System.Collections.Generic;
@@ -49,7 +48,7 @@ namespace Etherna.VideoImporter.Services
         IGatewayService gatewayService,
         Hasher hasher,
         IIoService ioService,
-        IOptions<VideoUploaderServiceOptions> options,
+        VideoUploaderServiceOptions options,
         IReceiptService receiptService,
         TimeProvider timeProvider,
         IVideoManifestService videoManifestService,
@@ -66,9 +65,6 @@ namespace Etherna.VideoImporter.Services
         /// </summary>
         public const double MinReusedPostageBatchTtlFactor = 0.5;
         private readonly TimeSpan UploadRetryTimeSpan = TimeSpan.FromSeconds(5);
-
-        // Fields.
-        private readonly VideoUploaderServiceOptions options = options.Value;
 
         // Public methods.
         public async Task CreateContentChunksAsync(
