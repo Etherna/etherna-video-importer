@@ -42,9 +42,10 @@ namespace Etherna.VideoImporter.Commands.Evi
             // Assert.
             var help = ioServiceMock.GetWrittenData();
             Assert.Contains("Usage:  evi import [OPTIONS] COMMAND", help);
-            Assert.Contains("  file       Import a video file", help);
-            Assert.Contains("  json       Import from json video list", help);
-            Assert.Contains("  youtube    Import from multiple YouTube links.", help);
+            Assert.Contains("  directory    Import every video file of a local directory", help);
+            Assert.Contains("  file         Import a video file", help);
+            Assert.Contains("  json         Import from json video list", help);
+            Assert.Contains("  youtube      Import from multiple YouTube links.", help);
             Assert.Contains("  -t, --ttl int32 ", help);
             Assert.Contains("--ttl has min value 2.", help);
             importLauncherServiceMock.VerifyNoOtherCalls();

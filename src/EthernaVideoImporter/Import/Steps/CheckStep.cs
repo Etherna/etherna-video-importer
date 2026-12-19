@@ -133,6 +133,10 @@ namespace Etherna.VideoImporter.Import.Steps
                 catch (Exception e) when (e.FindSessionEnded() is null) { }
             }
 
+            //a default text doesn't replace the one of the published video
+            if (sourceMetadata.HasDefaultText && import.LastValidManifest?.Manifest is { } publishedManifest)
+                sourceMetadata.KeepPublishedText(publishedManifest.Title, publishedManifest.Description);
+
             // Try to minimize operations as much as possible.
             if (alreadyIndexedVideo is not null && !run.ForceVideoUpload)
             {

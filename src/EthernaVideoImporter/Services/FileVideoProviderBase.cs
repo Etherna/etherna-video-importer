@@ -22,7 +22,7 @@ namespace Etherna.VideoImporter.Services
 {
     /// <summary>
     /// Base of the providers of the video files. The id of a video is the uri of its file, the absolute path of a
-    /// local one
+    /// local one, so it is the same video whether its file is imported alone or with its directory
     /// </summary>
     internal abstract class FileVideoProviderBase(
         IEncodingService encodingService)

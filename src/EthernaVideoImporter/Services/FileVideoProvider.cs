@@ -63,7 +63,8 @@ namespace Etherna.VideoImporter.Services
                         thumbnailUri,
                         ffMpegService,
                         swarmFileDownloader,
-                        this)
+                        this,
+                        videoUri.UriKind == UUriKind.LocalAbsolute ? Path.GetDirectoryName(videoUri.OriginalUri) : null)
                 ]));
         }
 

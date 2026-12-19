@@ -28,7 +28,8 @@ namespace Etherna.VideoImporter.Models.Domain
     internal abstract class VideoMetadataBase(
         IVideoProvider videoProvider,
         string? description = null,
-        string? title = null)
+        string? title = null,
+        bool hasDefaultText = false)
     {
         // Fields.
         private string? _description = description;
@@ -37,6 +38,11 @@ namespace Etherna.VideoImporter.Models.Domain
 
         // Properties.
         public IEnumerable<string> AllSourceIds => SourceOldIds.Prepend(SourceId);
+        /// <summary>
+        /// True when title and description are only a default, that the importer gives to a video whose source has no
+        /// text: they are of a new video, while a published one keeps its own
+        /// </summary>
+        public bool HasDefaultText { get; private set; } = hasDefaultText;
         public bool IsDataFetched => IsTextFetched &&
                                      _duration is not null;
         /// <summary>
@@ -91,6 +97,19 @@ namespace Etherna.VideoImporter.Models.Domain
 
             return videoProvider.HasSourceName(personalData.SourceProviderName) &&
                    AllSourceIds.Any(id => hasher.ComputeHash(id).ToHex() == personalData.SourceVideoId);
+        }
+
+        /// <summary>
+        /// Take the text of the published video in place of the default one
+        /// </summary>
+        public void KeepPublishedText(string title, string description)
+        {
+            if (!HasDefaultText)
+                throw new InvalidOperationException("The text of the source replaces the published one");
+
+            _description = description;
+            _title = title;
+            HasDefaultText = false;
         }
 
         public virtual Task<bool> TryFetchMetadataAsync(IIoService ioService, CancellationToken cancellationToken) =>

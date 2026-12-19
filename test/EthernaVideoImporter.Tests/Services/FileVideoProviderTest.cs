@@ -295,6 +295,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var metadata = Assert.Single(result.VideosMetadata);
             Assert.Equal(expectedSourceId, metadata.SourceId);
+            Assert.Null(metadata.BuildPublishedSourceIds(new Hasher(), null).ChannelId);
         }
 
         [Fact]

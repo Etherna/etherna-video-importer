@@ -61,6 +61,7 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
+        [InlineData(typeof(DirectoryVideoProvider))]
         [InlineData(typeof(FileVideoProvider))]
         [InlineData(typeof(JsonListVideoProvider))]
         [InlineData(typeof(IVideoImporterService))]

@@ -20,6 +20,7 @@ A video is encoded in HLS: AV1 variants at each height from 360p up to its own, 
 ```
 evi import youtube https://www.youtube.com/@my-channel --ttl 180
 evi import file path/to/video.mp4 --title "My video" --description "What my video is about"
+evi import directory path/to/videos --remove-missing
 evi import json path/to/list.json --dry
 ```
 
@@ -31,8 +32,15 @@ An option goes anywhere after the command it is of: the ones of `evi` (the acces
 `--title` and `--description` don't give are asked on the terminal. The thumbnail is a frame of the video, unless
 `--thumbnail` gives one.
 
-A local file is known by its absolute path: a run on it finds the video it published, while the same file in another
-place is a new video. A file changed in its place is uploaded again with `--force`.
+**A directory.** `evi import directory` imports every video file that a local directory holds (3gp, avi, flv, m2ts, m4v,
+mkv, mov, mp4, mpeg, mpg, mts, ogv, webm, wmv), without the hidden ones and the ones in its sub directories. A new video
+takes the name of its file as title, with no description, while a video already published keeps its own: give them with
+`evi import file` on the same file. With `--remove-missing` the published videos of the directory whose file is no more
+there are removed from the index, and not the ones of another directory. A directory without video files is refused, as
+the one of a disk that is not mounted.
+
+A local file is known by its absolute path: a run on it, alone or with its directory, finds the video it published,
+while the same file in another place is a new video. A file changed in its place is uploaded again with `--force`.
 
 **EthernaVideoImporter's help**
 ```
@@ -66,9 +74,10 @@ Import videos on Etherna from a source
 Usage:  evi import [OPTIONS] COMMAND
 
 Commands:
-  file       Import a video file, local, online or on Swarm, asking for its title and description when not given
-  json       Import from json video list (see 'evi import json --help' for its format)
-  youtube    Import from multiple YouTube links. Supports videos, channels and playlists urls
+  directory    Import every video file of a local directory, each with the name of its file as title
+  file         Import a video file, local, online or on Swarm, asking for its title and description when not given
+  json         Import from json video list (see 'evi import json --help' for its format)
+  youtube      Import from multiple YouTube links. Supports videos, channels and playlists urls
 
 Options:
   -f, --ffmpeg-path string                          Path to FFmpeg folder (default: search to <app_dir>/FFmpeg or global install)

@@ -15,6 +15,8 @@
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
+using Etherna.SwarmSdk.Extensions;
+using Etherna.SwarmSdk.Hashing;
 using Etherna.VideoImporter.Extensions;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Services;
@@ -28,7 +30,7 @@ using System.Threading.Tasks;
 namespace Etherna.VideoImporter.Models.Domain
 {
     /// <summary>
-    /// A video file, local, online or on Swarm: of a json list, or alone
+    /// A video file, local, online or on Swarm: of a json list, of a directory, or alone
     /// </summary>
     /// <param name="sourceId">The id of the video</param>
     /// <param name="title">The title of the video</param>
@@ -39,6 +41,9 @@ namespace Etherna.VideoImporter.Models.Domain
     /// <param name="ffMpegService">The service reading the file</param>
     /// <param name="swarmFileDownloader">The downloader of the files on Swarm</param>
     /// <param name="videoProvider">The provider of the video</param>
+    /// <param name="directoryPath">The directory that the published video tells it is of, null for none</param>
+    /// <param name="hasDefaultText">Whether title and description are only a default: see
+    /// <see cref="VideoMetadataBase.HasDefaultText"/></param>
     internal sealed class FileVideoMetadata(
         string sourceId,
         string title,
@@ -48,9 +53,18 @@ namespace Etherna.VideoImporter.Models.Domain
         UUri? thumbnailUri,
         IFFmpegService ffMpegService,
         SwarmFileDownloader swarmFileDownloader,
-        IVideoProvider videoProvider)
-        : VideoMetadataBase(videoProvider, description, title)
+        IVideoProvider videoProvider,
+        string? directoryPath = null,
+        bool hasDefaultText = false)
+        : VideoMetadataBase(videoProvider, description, title, hasDefaultText)
     {
+        // Consts.
+        /// <summary>
+        /// The id of a directory is cut to 16 bytes: the index takes up to 200 chars of personal data, where two whole
+        /// hashes don't fit
+        /// </summary>
+        private const int DirectoryIdLength = 32;
+
         // Fields.
         private VideoEncodingBase? _videoEncoding;
 
@@ -61,7 +75,26 @@ namespace Etherna.VideoImporter.Models.Domain
         public VideoEncodingBase VideoEncoding =>
             _videoEncoding ?? throw new InvalidOperationException("Video encoding is not fetched");
 
+        // Static methods.
+        /// <summary>
+        /// The id of a directory in the personal data of its videos
+        /// </summary>
+        public static string BuildDirectoryId(string directoryPath, Hasher hasher)
+        {
+            ArgumentNullException.ThrowIfNull(hasher);
+
+            return hasher.ComputeHash(directoryPath).ToHex()[..DirectoryIdLength];
+        }
+
         // Methods.
+        public override PublishedSourceIds BuildPublishedSourceIds(
+            Hasher hasher,
+            VideoManifestPersonalData? indexedPersonalData) =>
+            base.BuildPublishedSourceIds(hasher, indexedPersonalData) with
+            {
+                ChannelId = directoryPath is null ? null : BuildDirectoryId(directoryPath, hasher)
+            };
+
         /// <summary>
         /// Download the video and its thumbnail when they are on Swarm: FFmpeg reads the other ones where they are
         /// </summary>

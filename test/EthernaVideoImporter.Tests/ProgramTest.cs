@@ -174,6 +174,7 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
+        [InlineData(typeof(DirectoryVideoProvider), "videos", "import", "directory", "videos")]
         [InlineData(typeof(JsonListVideoProvider), "list.json", "import", "json", "list.json")]
         [InlineData(typeof(JsonListVideoProvider), "list.json", "import", "--force", "-m", "json", "list.json")]
         [InlineData(typeof(JsonListVideoProvider), "list.json", "import", "json", "--force", "-m", "list.json")]
@@ -244,6 +245,8 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
+        [InlineData("directory", false, "Usage:  evi import directory [OPTIONS] DIRECTORY")]
+        [InlineData("directory", true, "Usage:  evi import directory [OPTIONS] DIRECTORY")]
         [InlineData("file", false, "Usage:  evi import file [OPTIONS] VIDEO_URI")]
         [InlineData("file", true, "Usage:  evi import file [OPTIONS] VIDEO_URI")]
         [InlineData("json", false, "Usage:  evi import json [OPTIONS] LIST_URI")]
@@ -346,6 +349,7 @@ namespace Etherna.VideoImporter
         [InlineData(new[] { "--dry", "--help" }, "Usage:  evi [OPTIONS] COMMAND")]
         [InlineData(new[] { "import" }, "Usage:  evi import [OPTIONS] COMMAND")]
         [InlineData(new[] { "import", "--force", "--help" }, "Usage:  evi import [OPTIONS] COMMAND")]
+        [InlineData(new[] { "import", "directory" }, "Usage:  evi import directory [OPTIONS] DIRECTORY")]
         [InlineData(new[] { "import", "file" }, "Usage:  evi import file [OPTIONS] VIDEO_URI")]
         [InlineData(new[] { "import", "file", "--title", "My title", "--help" }, "Usage:  evi import file [OPTIONS] VIDEO_URI")]
         [InlineData(new[] { "import", "json" }, "Usage:  evi import json [OPTIONS] LIST_URI")]

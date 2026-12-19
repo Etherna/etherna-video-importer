@@ -16,7 +16,8 @@ namespace Etherna.VideoImporter.Models.Domain
 {
     /// <summary>
     /// The ids of the source of a video that the personal data of its manifest give: the source video id, and the
-    /// channel and the playlist it is imported from, for a source that has them
+    /// channel and the playlist it is imported from, for a source that has them. The channel of a video file is its
+    /// directory
     /// </summary>
     internal sealed record PublishedSourceIds(
         string VideoId,

@@ -44,6 +44,7 @@ namespace Etherna.VideoImporter
             services.AddCliHelper(ioService)
                 .AddCommand<EviCommand>(evi => evi
                     .AddCommand<ImportCommand>(import => import
+                        .AddCommand<DirectoryCommand>()
                         .AddCommand<FileCommand>()
                         .AddCommand<JsonCommand>()
                         .AddCommand<YouTubeCommand>()));

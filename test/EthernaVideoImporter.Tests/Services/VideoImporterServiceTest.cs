@@ -1521,6 +1521,30 @@ namespace Etherna.VideoImporter.Services
             Assert.StartsWith("Import stopped.", GetSummary(), StringComparison.Ordinal);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task RunAsync_KeepsTheTextOfAPublishedVideoWhoseSourceHasOnlyADefaultOne(bool forceVideoUpload)
+        {
+            // Setup.
+            SetupSourceVideos(new TestVideoMetadata(
+                videoProviderMock.Object, "source-1", "my-file", "", TimeSpan.FromSeconds(10), hasDefaultText: true));
+            SetupIndexedVideos(BuildIndexedVideo("source-1"));
+            SetupPublishedManifest();
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer, forceVideoUpload: forceVideoUpload);
+
+            // Assert.
+            //nothing to update without uploading the video again, whose new manifest has the text of the published one
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.Equal(forceVideoUpload, result.IsManifestUploaded);
+            Assert.Equal(
+                forceVideoUpload ? [("title", "description")] : [],
+                uploadCalls.Select(c => (c.Video.Title, c.Video.Description)));
+        }
+
         [Fact]
         public async Task RunAsync_UpdatesOnlyTheManifestOfAnIndexedVideoWithChangedMetadata()
         {
