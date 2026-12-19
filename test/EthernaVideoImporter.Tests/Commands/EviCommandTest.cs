@@ -26,7 +26,7 @@ namespace Etherna.VideoImporter.Commands
     public class EviCommandTest
     {
         // Fields.
-        private readonly Mock<IEthernaVideoImporter> importerMock = new();
+        private readonly Mock<IVideoImporterService> importerMock = new();
         private readonly Mock<IIoService> ioServiceMock = new();
 
         // Tests.

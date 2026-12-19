@@ -49,7 +49,7 @@ namespace Etherna.VideoImporter
             {
                 cleanerOptions.IsDryRun = options.IsDryRun.IsFound;
             });
-            services.Configure<EthernaVideoImporterOptions>(videoImporterOptions =>
+            services.Configure<VideoImporterServiceOptions>(videoImporterOptions =>
             {
                 videoImporterOptions.ApiKey = options.ApiKey.Value;
                 videoImporterOptions.CustomWorkingDirectory = options.CustomWorkingDirectory.Value;
@@ -72,11 +72,11 @@ namespace Etherna.VideoImporter
             services.AddTransient<IChunkService, ChunkService>();
             services.AddTransient<ICleanerVideoService, CleanerVideoService>();
             services.AddTransient<IEncodingService, EncodingService>();
-            services.AddTransient<IEthernaVideoImporter, EthernaVideoImporter>();
             services.AddTransient<IGatewayService, GatewayService>();
             services.AddTransient<Hasher>();
             services.AddTransient<IHlsService, HlsService>();
             services.AddTransient<IReceiptService, ReceiptService>();
+            services.AddTransient<IVideoImporterService, VideoImporterService>();
             services.AddTransient<IVideoManifestService, VideoManifestService>();
             services.AddTransient<IVideoMappingService, VideoMappingService>();
             services.AddTransient<IVideoUploaderService, VideoUploaderService>();

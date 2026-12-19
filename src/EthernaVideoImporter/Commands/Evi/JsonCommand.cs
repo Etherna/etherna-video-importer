@@ -22,7 +22,7 @@ namespace Etherna.VideoImporter.Commands.Evi
 {
     [CommandDescription("Import from json video list (see 'evi json --help' for its format)")]
     internal sealed class JsonCommand(
-        IEthernaVideoImporter importer,
+        IVideoImporterService importer,
         JsonListVideoProvider videoProvider)
         : ImportCommandBase<JsonCommandArguments>(importer)
     {

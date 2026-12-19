@@ -23,7 +23,10 @@ using System.Threading.Tasks;
 
 namespace Etherna.VideoImporter.Models.Domain
 {
-    internal sealed class JsonVideoMetadata(
+    /// <summary>
+    /// A video file, local or online
+    /// </summary>
+    internal sealed class FileVideoMetadata(
         string sourceId,
         string title,
         string description,

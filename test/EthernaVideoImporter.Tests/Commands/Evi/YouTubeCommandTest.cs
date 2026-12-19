@@ -30,7 +30,7 @@ namespace Etherna.VideoImporter.Commands.Evi
         private const string VideoUrl = "https://youtu.be/dQw4w9WgXcQ";
 
         // Fields.
-        private readonly Mock<IEthernaVideoImporter> importerMock = new();
+        private readonly Mock<IVideoImporterService> importerMock = new();
         private readonly Mock<IIoService> ioServiceMock = new();
         private readonly YouTubeVideoProvider videoProvider = EviCommandFactory.BuildYouTubeVideoProvider();
 

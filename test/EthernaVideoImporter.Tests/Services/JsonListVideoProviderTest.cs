@@ -377,7 +377,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             Assert.Equal(2, result.Count);
 
-            var firstMetadata = Assert.IsType<JsonVideoMetadata>(result[0]);
+            var firstMetadata = Assert.IsType<FileVideoMetadata>(result[0]);
             Assert.Equal(["first-id", "first-old-id-1", "first-old-id-2"], firstMetadata.AllSourceIds);
             Assert.Equal("First description", firstMetadata.Description);
             Assert.True(firstMetadata.IsTextFetched);
@@ -385,7 +385,7 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal("json", firstMetadata.SourceName);
             Assert.Equal("First title", firstMetadata.Title);
 
-            var secondMetadata = Assert.IsType<JsonVideoMetadata>(result[1]);
+            var secondMetadata = Assert.IsType<FileVideoMetadata>(result[1]);
             Assert.Equal(["second-id"], secondMetadata.AllSourceIds);
             Assert.Null(secondMetadata.ThumbnailUri);
             Assert.Equal("Second title", secondMetadata.Title);
@@ -520,7 +520,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             //also when it carries the id of a YouTube video: only an http url of YouTube is a YouTube video
-            Assert.IsType<JsonVideoMetadata>(Assert.Single(result));
+            Assert.IsType<FileVideoMetadata>(Assert.Single(result));
         }
 
         [Theory]
@@ -774,11 +774,11 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
-        private async Task<JsonVideoMetadata> BuildFetchedVideoMetadataAsync(
+        private async Task<FileVideoMetadata> BuildFetchedVideoMetadataAsync(
             JsonListVideoProvider jsonVideoProvider,
             string? thumbnailPath)
         {
-            var metadata = new JsonVideoMetadata(
+            var metadata = new FileVideoMetadata(
                 "my-id",
                 "My title",
                 "My description",

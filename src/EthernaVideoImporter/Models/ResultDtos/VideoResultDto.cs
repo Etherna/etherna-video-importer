@@ -41,7 +41,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
             CompletedDateTimeUtc = result.CompletedDateTime;
             SourceMetadata = result.SourceMetadata switch
             {
-                JsonVideoMetadata jsonSource => new JsonSourceMetadataDto(jsonSource),
+                FileVideoMetadata fileSource => new FileSourceMetadataDto(fileSource),
                 YouTubeVideoMetadataBase ytSource => new YouTubeSourceMetadataDto(ytSource),
                 _ => throw new InvalidOperationException()
             };

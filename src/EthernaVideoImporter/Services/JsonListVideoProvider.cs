@@ -74,7 +74,7 @@ namespace Etherna.VideoImporter.Services
 
             switch (videoMetadata)
             {
-                case JsonVideoMetadata fileVideoMetadata:
+                case FileVideoMetadata fileVideoMetadata:
                 {
                     // Transcode video resolutions.
                     var encodedVideoFiles = await encodingService.EncodeVideoAsync(
@@ -179,7 +179,7 @@ namespace Etherna.VideoImporter.Services
                             $"Video {metadataDto.Id} must have {nameof(metadataDto.Title)} and {nameof(metadataDto.Description)}");
 
                     videosMetadataList.Add(
-                        new JsonVideoMetadata(
+                        new FileVideoMetadata(
                             metadataDto.Id,
                             metadataDto.Title,
                             metadataDto.Description,
@@ -217,7 +217,7 @@ namespace Etherna.VideoImporter.Services
         {
             switch (videoMetadata)
             {
-                case JsonVideoMetadata fileVideoMetadata:
+                case FileVideoMetadata fileVideoMetadata:
                     var videoUri = fileVideoMetadata.VideoEncoding.BestVariant.EntryFile.UUri as BasicUUri;
                     return videoUri?.ToAbsoluteUri().UriKind == UUriKind.LocalAbsolute ?
                         [
@@ -239,7 +239,7 @@ namespace Etherna.VideoImporter.Services
 
         // Helpers.
         private static ArgumentException BuildMetadataTypeException(string paramName) => new(
-            $"Metadata must be of type {nameof(JsonVideoMetadata)} or {nameof(JsonYouTubeVideoMetadata)}",
+            $"Metadata must be of type {nameof(FileVideoMetadata)} or {nameof(JsonYouTubeVideoMetadata)}",
             paramName);
 
         /// <summary>

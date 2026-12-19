@@ -31,7 +31,6 @@ using Etherna.VideoImporter.Import.Steps;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Options;
-using Etherna.VideoImporter.Services;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using System;
@@ -42,9 +41,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
-namespace Etherna.VideoImporter
+namespace Etherna.VideoImporter.Services
 {
-    public sealed class EthernaVideoImporterTest : IDisposable
+    public sealed class VideoImporterServiceTest : IDisposable
     {
         // Consts.
         private static readonly PostageBatchId ExistingBatchId = PostageBatchId.FromString(new string('e', 64));
@@ -93,7 +92,7 @@ namespace Etherna.VideoImporter
         private readonly string workingDirectoryPath;
 
         // Constructor and dispose.
-        public EthernaVideoImporterTest()
+        public VideoImporterServiceTest()
         {
             workingDirectoryPath = tempDirectory.GetPath("working");
 
@@ -1736,7 +1735,7 @@ namespace Etherna.VideoImporter
 
         // Helpers.
         //the steps are the real ones, over the mocked services
-        private EthernaVideoImporter BuildImporter(string? apiKey = null) =>
+        private VideoImporterService BuildImporter(string? apiKey = null) =>
             new(
                 appVersionServiceMock.Object,
                 cleanerVideoServiceMock.Object,
@@ -1760,7 +1759,7 @@ namespace Etherna.VideoImporter
                     new UploadStep(videoUploaderServiceMock.Object),
                     new UploadWaitingStep()),
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new EthernaVideoImporterOptions
+                Microsoft.Extensions.Options.Options.Create(new VideoImporterServiceOptions
                 {
                     ApiKey = apiKey,
                     CustomWorkingDirectory = workingDirectoryPath
@@ -1843,7 +1842,7 @@ namespace Etherna.VideoImporter
         /// Run the import, canceled by the token of the test unless the test gives one
         /// </summary>
         private Task RunAsync(
-            EthernaVideoImporter importer,
+            VideoImporterService importer,
             bool removeUnrecognizedVideos = false,
             bool removeMissingVideosFromSource = false,
             bool forceVideoUpload = false,

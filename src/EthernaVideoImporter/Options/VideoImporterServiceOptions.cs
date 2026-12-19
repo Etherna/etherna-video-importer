@@ -14,7 +14,7 @@
 
 namespace Etherna.VideoImporter.Options
 {
-    internal class EthernaVideoImporterOptions
+    internal class VideoImporterServiceOptions
     {
         public string? ApiKey { get; set; }
         public string? CustomWorkingDirectory { get; set; }

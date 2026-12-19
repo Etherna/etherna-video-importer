@@ -21,7 +21,6 @@ using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.ModelView;
 using Etherna.VideoImporter.Options;
-using Etherna.VideoImporter.Services;
 using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
@@ -31,9 +30,9 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Etherna.VideoImporter
+namespace Etherna.VideoImporter.Services
 {
-    internal class EthernaVideoImporter(
+    internal sealed class VideoImporterService(
         IAppVersionService appVersionService,
         ICleanerVideoService cleanerVideoService,
         IEthernaUserIndexClient ethernaIndexClient,
@@ -41,13 +40,13 @@ namespace Etherna.VideoImporter
         ImportOutcome importOutcome,
         ImportPipeline importPipeline,
         IIoService ioService,
-        IOptions<EthernaVideoImporterOptions> options,
+        IOptions<VideoImporterServiceOptions> options,
         IResultReporterService resultReporterService,
         TimeProvider timeProvider)
-        : IEthernaVideoImporter
+        : IVideoImporterService
     {
         // Fields.
-        private readonly EthernaVideoImporterOptions options = options.Value;
+        private readonly VideoImporterServiceOptions options = options.Value;
 
         // Public methods.
         public async Task RunAsync(

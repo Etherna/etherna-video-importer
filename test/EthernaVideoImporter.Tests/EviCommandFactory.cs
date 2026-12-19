@@ -48,7 +48,7 @@ namespace Etherna.VideoImporter
 
         public static EviCommand Create(
             IIoService ioService,
-            IEthernaVideoImporter importer,
+            IVideoImporterService importer,
             JsonListVideoProvider? jsonListVideoProvider = null,
             YouTubeVideoProvider? youTubeVideoProvider = null)
         {

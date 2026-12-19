@@ -24,7 +24,7 @@ namespace Etherna.VideoImporter.Commands.Evi
     /// Base of the commands importing the videos of a source, with the options of the evi command
     /// </summary>
     internal abstract class ImportCommandBase<TArguments>(
-        IEthernaVideoImporter importer)
+        IVideoImporterService importer)
         : CommandWithArgumentsBase<TArguments>
         where TArguments : CommandArgumentsBase, new()
     {

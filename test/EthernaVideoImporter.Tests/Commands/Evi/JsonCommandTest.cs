@@ -28,7 +28,7 @@ namespace Etherna.VideoImporter.Commands.Evi
     public class JsonCommandTest
     {
         // Fields.
-        private readonly Mock<IEthernaVideoImporter> importerMock = new();
+        private readonly Mock<IVideoImporterService> importerMock = new();
         private readonly Mock<IIoService> ioServiceMock = new();
         private readonly JsonListVideoProvider videoProvider = EviCommandFactory.BuildJsonListVideoProvider();
 

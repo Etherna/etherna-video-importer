@@ -16,10 +16,10 @@ using Etherna.VideoImporter.Models.Domain;
 
 namespace Etherna.VideoImporter.Models.ResultDtos
 {
-    internal sealed class JsonSourceMetadataDto : SourceMetadataDtoBase
+    internal sealed class FileSourceMetadataDto : SourceMetadataDtoBase
     {
-        internal JsonSourceMetadataDto(JsonVideoMetadata jsonSource)
-            : base(jsonSource)
+        internal FileSourceMetadataDto(FileVideoMetadata fileSource)
+            : base(fileSource)
         { }
     }
 }

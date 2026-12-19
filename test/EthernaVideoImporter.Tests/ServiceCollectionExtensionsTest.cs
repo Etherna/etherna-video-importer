@@ -56,7 +56,7 @@ namespace Etherna.VideoImporter
             // Assert.
             Assert.False(GetOptions<CleanerVideoServiceOptions>(serviceProvider).IsDryRun);
 
-            var videoImporterOptions = GetOptions<EthernaVideoImporterOptions>(serviceProvider);
+            var videoImporterOptions = GetOptions<VideoImporterServiceOptions>(serviceProvider);
             Assert.Null(videoImporterOptions.ApiKey);
             Assert.Null(videoImporterOptions.CustomWorkingDirectory);
 
@@ -95,7 +95,7 @@ namespace Etherna.VideoImporter
             // Assert.
             Assert.True(GetOptions<CleanerVideoServiceOptions>(serviceProvider).IsDryRun);
 
-            var videoImporterOptions = GetOptions<EthernaVideoImporterOptions>(serviceProvider);
+            var videoImporterOptions = GetOptions<VideoImporterServiceOptions>(serviceProvider);
             Assert.Equal("id.secret", videoImporterOptions.ApiKey);
             Assert.Equal(tempDirectory.GetPath("working"), videoImporterOptions.CustomWorkingDirectory);
 
@@ -126,7 +126,6 @@ namespace Etherna.VideoImporter
         [InlineData(typeof(DownloadStep), typeof(DownloadStep))]
         [InlineData(typeof(IEncodingService), typeof(EncodingService))]
         [InlineData(typeof(EncodingStep), typeof(EncodingStep))]
-        [InlineData(typeof(IEthernaVideoImporter), typeof(EthernaVideoImporter))]
         [InlineData(typeof(IGatewayService), typeof(GatewayService))]
         [InlineData(typeof(Hasher), typeof(Hasher))]
         [InlineData(typeof(IHlsService), typeof(HlsService))]
@@ -134,6 +133,7 @@ namespace Etherna.VideoImporter
         [InlineData(typeof(IReceiptService), typeof(ReceiptService))]
         [InlineData(typeof(UploadStep), typeof(UploadStep))]
         [InlineData(typeof(UploadWaitingStep), typeof(UploadWaitingStep))]
+        [InlineData(typeof(IVideoImporterService), typeof(VideoImporterService))]
         [InlineData(typeof(IVideoManifestService), typeof(VideoManifestService))]
         [InlineData(typeof(IVideoMappingService), typeof(VideoMappingService))]
         [InlineData(typeof(IVideoUploaderService), typeof(VideoUploaderService))]

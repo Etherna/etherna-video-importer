@@ -12,14 +12,13 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
-using Etherna.VideoImporter.Services;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Etherna.VideoImporter
+namespace Etherna.VideoImporter.Services
 {
-    internal interface IEthernaVideoImporter
+    internal interface IVideoImporterService
     {
         Task RunAsync(
             IVideoProvider videoProvider,

@@ -22,7 +22,7 @@ namespace Etherna.VideoImporter.Commands.Evi
 {
     [CommandDescription("Import from multiple YouTube links. Supports videos, channels and playlists urls")]
     internal sealed class YouTubeCommand(
-        IEthernaVideoImporter importer,
+        IVideoImporterService importer,
         YouTubeVideoProvider videoProvider)
         : ImportCommandBase<YouTubeCommandArguments>(importer)
     {
