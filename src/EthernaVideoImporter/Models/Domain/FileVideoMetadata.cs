@@ -28,7 +28,7 @@ using System.Threading.Tasks;
 namespace Etherna.VideoImporter.Models.Domain
 {
     /// <summary>
-    /// A video file of a json list, local, online or on Swarm
+    /// A video file, local, online or on Swarm: of a json list, or alone
     /// </summary>
     /// <param name="sourceId">The id of the video</param>
     /// <param name="title">The title of the video</param>

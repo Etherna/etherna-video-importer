@@ -74,7 +74,8 @@ namespace Etherna.VideoImporter.Services
     /// <summary>
     /// A provider of the videos of a source
     /// </summary>
-    /// <typeparam name="TSource">What tells the source, as the uri of a list</typeparam>
+    /// <typeparam name="TSource">What tells the source: the uri of a list, or a file with the texts of its video
+    /// </typeparam>
     internal interface IVideoProvider<in TSource> : IVideoProvider
     {
         // Methods.

@@ -320,6 +320,7 @@ namespace Etherna.VideoImporter.Services
         [Theory]
         [InlineData("json", "hash-of-a-removed-id", true)]
         [InlineData("devcon", "hash-of-a-removed-id", true)]
+        [InlineData("file", "hash-of-a-removed-id", false)]
         [InlineData("youtube", "hash-of-a-removed-id", false)]
         [InlineData(null, "hash-of-a-removed-id", true)]
         [InlineData("json", "", false)]
@@ -496,6 +497,7 @@ namespace Etherna.VideoImporter.Services
         [Theory]
         [InlineData("json", true)]
         [InlineData("devcon", true)]
+        [InlineData("file", false)]
         [InlineData("youtube", false)]
         [InlineData(null, true)]
         public async Task GetVideosMetadataAsync_RecognizesThePublishedVideosWithASourceNameNotOfAnotherProvider(

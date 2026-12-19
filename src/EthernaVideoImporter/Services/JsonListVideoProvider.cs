@@ -194,7 +194,9 @@ namespace Etherna.VideoImporter.Services
         /// its videos. The name the list wrote before, <c>json</c>, tells nothing more. Today it takes the videos
         /// published by the Devcon importer too (<c>devcon</c>)
         /// </summary>
-        public bool HasSourceName(string? sourceProviderName) => sourceProviderName != YouTubeVideoProvider.Name;
+        public bool HasSourceName(string? sourceProviderName) =>
+            sourceProviderName != FileVideoProviderBase.Name &&
+            sourceProviderName != YouTubeVideoProvider.Name;
 
         public async Task<bool> IsBetterQualityAvailableAsync(
             VideoMetadataBase videoMetadata,

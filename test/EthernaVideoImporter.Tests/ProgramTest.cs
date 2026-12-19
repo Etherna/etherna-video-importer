@@ -17,6 +17,7 @@ using Etherna.CliHelper.Services;
 using Etherna.Sdk.Users.Gateway.Clients;
 using Etherna.Sdk.Users.Gateway.Services;
 using Etherna.SwarmSdk;
+using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -190,6 +191,18 @@ namespace Etherna.VideoImporter
         }
 
         [Fact]
+        public async Task ConfigureServices_LetsTheFileCommandImportAVideoWithTheTextsOfTheArgs()
+        {
+            // Action.
+            var import = await ExecuteImportAsync(
+                "import", "file", "--title", "My title", "video.mp4", "--description", "My description", "--thumbnail", "thumbnail.jpg");
+
+            // Assert.
+            Assert.IsType<FileVideoProvider>(import.VideoProvider);
+            Assert.Equal(new FileVideoSource("video.mp4", "My title", "My description", "thumbnail.jpg"), import.Source);
+        }
+
+        [Fact]
         public async Task ConfigureServices_LetsTheYouTubeCommandImportItsUrls()
         {
             // Action.
@@ -231,6 +244,8 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
+        [InlineData("file", false, "Usage:  evi import file [OPTIONS] VIDEO_URI")]
+        [InlineData("file", true, "Usage:  evi import file [OPTIONS] VIDEO_URI")]
         [InlineData("json", false, "Usage:  evi import json [OPTIONS] LIST_URI")]
         [InlineData("json", true, "Usage:  evi import json [OPTIONS] LIST_URI")]
         [InlineData("youtube", false, "Usage:  evi import youtube [OPTIONS] SOURCE_URI [SOURCE_URI ...]")]
@@ -331,6 +346,8 @@ namespace Etherna.VideoImporter
         [InlineData(new[] { "--dry", "--help" }, "Usage:  evi [OPTIONS] COMMAND")]
         [InlineData(new[] { "import" }, "Usage:  evi import [OPTIONS] COMMAND")]
         [InlineData(new[] { "import", "--force", "--help" }, "Usage:  evi import [OPTIONS] COMMAND")]
+        [InlineData(new[] { "import", "file" }, "Usage:  evi import file [OPTIONS] VIDEO_URI")]
+        [InlineData(new[] { "import", "file", "--title", "My title", "--help" }, "Usage:  evi import file [OPTIONS] VIDEO_URI")]
         [InlineData(new[] { "import", "json" }, "Usage:  evi import json [OPTIONS] LIST_URI")]
         [InlineData(new[] { "import", "json", "-h" }, "Usage:  evi import json [OPTIONS] LIST_URI")]
         [InlineData(new[] { "import", "json", "--dry", "--help" }, "Usage:  evi import json [OPTIONS] LIST_URI")]

@@ -19,13 +19,20 @@ A video is encoded in HLS: AV1 variants at each height from 360p up to its own, 
 
 ```
 evi import youtube https://www.youtube.com/@my-channel --ttl 180
+evi import file path/to/video.mp4 --title "My video" --description "What my video is about"
 evi import json path/to/list.json --dry
 ```
 
 An option goes anywhere after the command it is of: the ones of `evi` (the access to Etherna, the dry mode) also before
 `import`, the ones of `import` before or after the source, and among or after its args too.
 
-A video of a json list can be on Swarm too (`bzz://REFERENCE[/PATH]`): it is read from the gateway the program works with.
+**A video file.** `evi import file` takes the path of a file, its url, or its address on Swarm
+(`bzz://REFERENCE[/PATH]`), which is read from the gateway the program works with. The title and the description that
+`--title` and `--description` don't give are asked on the terminal. The thumbnail is a frame of the video, unless
+`--thumbnail` gives one.
+
+A local file is known by its absolute path: a run on it finds the video it published, while the same file in another
+place is a new video. A file changed in its place is uploaded again with `--force`.
 
 **EthernaVideoImporter's help**
 ```
@@ -59,6 +66,7 @@ Import videos on Etherna from a source
 Usage:  evi import [OPTIONS] COMMAND
 
 Commands:
+  file       Import a video file, local, online or on Swarm, asking for its title and description when not given
   json       Import from json video list (see 'evi import json --help' for its format)
   youtube    Import from multiple YouTube links. Supports videos, channels and playlists urls
 
