@@ -44,7 +44,6 @@ namespace Etherna.VideoImporter.Commands.Evi
                 options.FundVideosDownload.IsFound,
                 options.Pin.IsFound,
                 options.DefundRemovedVideosPin.IsFound,
-                options.IgnoreUpdate.IsFound,
                 cancellationToken);
         }
     }

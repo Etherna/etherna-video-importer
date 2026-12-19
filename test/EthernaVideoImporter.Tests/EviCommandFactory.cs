@@ -17,6 +17,7 @@ using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.VideoImporter.Commands;
 using Etherna.VideoImporter.Commands.Evi;
+using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Services;
 using Etherna.VideoImporter.Utilities;
@@ -50,10 +51,14 @@ namespace Etherna.VideoImporter
             IIoService ioService,
             IVideoImporterService importer,
             JsonListVideoProvider? jsonListVideoProvider = null,
-            YouTubeVideoProvider? youTubeVideoProvider = null)
+            YouTubeVideoProvider? youTubeVideoProvider = null,
+            IAppVersionService? appVersionService = null,
+            ImportOutcome? importOutcome = null)
         {
             var services = new ServiceCollection();
+            services.AddSingleton(appVersionService ?? Mock.Of<IAppVersionService>());
             services.AddSingleton(importer);
+            services.AddSingleton(importOutcome ?? new ImportOutcome());
             services.AddSingleton(jsonListVideoProvider ?? BuildJsonListVideoProvider());
             services.AddSingleton(youTubeVideoProvider ?? BuildYouTubeVideoProvider());
             services.AddCliHelper(ioService)

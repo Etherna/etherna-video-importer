@@ -53,7 +53,7 @@ namespace Etherna.VideoImporter.Commands.Evi
                 i => i.RunAsync(
                     videoProvider,
                     It.Is<IEnumerable<string>>(uris => uris.SequenceEqual(new[] { VideoUrl, "https://www.youtube.com/@etherna" })),
-                    false, true, false, false, false, false, false,
+                    false, true, false, false, false, false,
                     It.IsAny<CancellationToken>()),
                 Times.Once);
             importerMock.VerifyNoOtherCalls();
@@ -76,7 +76,7 @@ namespace Etherna.VideoImporter.Commands.Evi
                     videoProvider,
                     It.IsAny<IEnumerable<string>>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(),
-                    It.IsAny<bool>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(),
                     cancellationTokenSource.Token),
                 Times.Once);
         }
@@ -96,7 +96,7 @@ namespace Etherna.VideoImporter.Commands.Evi
                 i => i.RunAsync(
                     videoProvider,
                     It.Is<IEnumerable<string>>(uris => uris.SequenceEqual(new[] { VideoUrl, "https://www.youtube.com/@etherna" })),
-                    false, false, true, false, false, false, false,
+                    false, false, true, false, false, false,
                     It.IsAny<CancellationToken>()),
                 Times.Once);
             importerMock.VerifyNoOtherCalls();

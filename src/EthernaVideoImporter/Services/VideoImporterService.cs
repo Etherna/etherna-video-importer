@@ -33,7 +33,6 @@ using System.Threading.Tasks;
 namespace Etherna.VideoImporter.Services
 {
     internal sealed class VideoImporterService(
-        IAppVersionService appVersionService,
         ICleanerVideoService cleanerVideoService,
         IEthernaUserIndexClient ethernaIndexClient,
         IEthernaSignInService ethernaSignInService,
@@ -58,7 +57,6 @@ namespace Etherna.VideoImporter.Services
             bool fundDownload,
             bool fundPinning,
             bool unpinRemovedVideos,
-            bool ignoreAppUpdates,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(videoProvider);
@@ -66,20 +64,9 @@ namespace Etherna.VideoImporter.Services
             //a run canceled before the import imports nothing
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Startup operations.
-            PrintStartupHeader();
-
             //the output of the results is ready before anything can fail: a wrong path fails the run at once
             await resultReporterService.StartReportAsync();
 
-            var newVersionAvailable = await CheckNewAppVersionsAsync(cancellationToken);
-            if (newVersionAvailable && !ignoreAppUpdates)
-            {
-                //the run stops, importing nothing
-                importOutcome.IsStopped = true;
-                return;
-            }
-            
             await SignInUserAsync(cancellationToken);
 
             // Get info from authenticated user.
@@ -194,32 +181,6 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
-        private async Task<bool> CheckNewAppVersionsAsync(CancellationToken cancellationToken)
-        {
-            try
-            {
-                var (lastVersion, lastVersionUrl) = await appVersionService.GetLastVersionAsync(cancellationToken);
-                if (lastVersion > appVersionService.CurrentVersion)
-                {
-                    ioService.WriteLine(
-                        $"""
-                         A new release is available: {lastVersion}
-                         Upgrade now, or check out the release page at:
-                          {lastVersionUrl}
-                         """, false);
-
-                    return true;
-                }
-            }
-            catch (Exception e) when (!cancellationToken.IsCancellationRequested)
-            {
-                ioService.WriteErrorLine("Unable to verify last version on GitHub");
-                ioService.WriteException(e);
-            }
-
-            return false;
-        }
-
         /// <summary>
         /// Delete the directories of the videos that no run took for their lifetime, but the ones another run has
         /// taken now. A directory that can't be deleted is left, with a warning
@@ -253,16 +214,6 @@ namespace Etherna.VideoImporter.Services
                         $"Warning: unable to delete the expired directory \"{projectDirectory.DirPath}\".");
                 }
             }
-        }
-
-        private void PrintStartupHeader()
-        {
-            ioService.WriteLine(
-                $"""
-
-                 Etherna Video Importer (v{appVersionService.CurrentVersion})
-
-                 """, false);
         }
 
         private async Task SignInUserAsync(CancellationToken cancellationToken)

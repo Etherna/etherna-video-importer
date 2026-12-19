@@ -512,7 +512,7 @@ namespace Etherna.VideoImporter
         /// </summary>
         private Task<int> RunDryImportAsync(IIoService ioService, CancellationTokenSource cancellation) =>
             Program.RunAsync(
-                ["--dry", "-w", tempDirectory.GetPath("missing", "results.json"), "youtube", VideoUrl],
+                ["--dry", "--ignore-update", "-w", tempDirectory.GetPath("missing", "results.json"), "youtube", VideoUrl],
                 ioService,
                 cancellation);
 

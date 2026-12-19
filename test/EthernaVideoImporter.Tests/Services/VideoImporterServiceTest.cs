@@ -68,7 +68,6 @@ namespace Etherna.VideoImporter.Services
             bool ProjectDirectoryExisted);
 
         // Fields.
-        private readonly Mock<IAppVersionService> appVersionServiceMock = new();
         private readonly Mock<ICleanerVideoService> cleanerVideoServiceMock = new();
         private readonly Mock<IEthernaUserIndexClient> ethernaIndexClientMock = new();
         private readonly Mock<IEthernaSignInService> ethernaSignInServiceMock = new();
@@ -95,11 +94,6 @@ namespace Etherna.VideoImporter.Services
         public VideoImporterServiceTest()
         {
             workingDirectoryPath = tempDirectory.GetPath("working");
-
-            appVersionServiceMock.SetupGet(s => s.CurrentVersion).Returns(new Version(0, 4, 0, 0));
-            appVersionServiceMock
-                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync((new Version(0, 4, 0), "https://example.com/release"));
 
             var authenticatedUserMock = new Mock<IEthernaOpenIdConnectClient>();
             authenticatedUserMock.Setup(u => u.GetEtherAddressAsync(It.IsAny<CancellationToken>())).ReturnsAsync(UserEthAddress);
@@ -796,53 +790,6 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Theory]
-        [InlineData(true, 1)]
-        [InlineData(false, 0)]
-        public async Task RunAsync_GoesOnWithANewVersionOnlyWhenUpdatesAreIgnored(bool ignoreAppUpdates, int expectedSignIns)
-        {
-            // Setup.
-            SetupSourceVideos(BuildSourceMetadata("source-1"));
-            appVersionServiceMock
-                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync((new Version(0, 4, 1), "https://example.com/release"));
-            var importer = BuildImporter();
-
-            // Action.
-            await RunAsync(importer, ignoreAppUpdates: ignoreAppUpdates);
-
-            // Assert.
-            ethernaSignInServiceMock.Verify(s => s.SignInAsync(It.IsAny<CancellationToken>()), Times.Exactly(expectedSignIns));
-            Assert.Equal(expectedSignIns, uploadCalls.Count);
-            ioServiceMock.Verify(
-                io => io.WriteLine(It.Is<string>(s => s.Contains("A new release is available: 0.4.1")), false),
-                Times.Once);
-
-            //a run stopping for the new version imports nothing, with the report started, and so emptied
-            Assert.Equal(!ignoreAppUpdates, importOutcome.IsStopped);
-            resultReporterServiceMock.Verify(r => r.StartReportAsync(), Times.Once);
-        }
-
-        [Fact]
-        public async Task RunAsync_GoesOnWhenTheLastVersionCanNotBeVerified()
-        {
-            // Setup.
-            SetupSourceVideos(BuildSourceMetadata("source-1"));
-            appVersionServiceMock
-                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new InvalidOperationException("GitHub unavailable"));
-            var importer = BuildImporter();
-
-            // Action.
-            await RunAsync(importer);
-
-            // Assert.
-            Assert.Single(uploadCalls);
-            ioServiceMock.Verify(
-                io => io.WriteErrorLine("Unable to verify last version on GitHub"),
-                Times.Once);
-        }
-
-        [Theory]
         [InlineData("0.3.11", "title", false)] //published by an old version
         [InlineData("0.4.0.0", "title", true)] //forced, while unchanged
         [InlineData("0.4.0.0", "New title", true)] //forced, while its manifest would be updated
@@ -1199,7 +1146,6 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             Assert.Same(exception, runException);
             ethernaSignInServiceMock.VerifyNoOtherCalls();
-            appVersionServiceMock.Verify(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()), Times.Never);
             Assert.Empty(uploadCalls);
         }
 
@@ -1574,33 +1520,6 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
-        public async Task RunAsync_StopsWhenCanceledWhileTheLastVersionIsVerified()
-        {
-            // Setup.
-            using var cancellationTokenSource = new CancellationTokenSource();
-            SetupSourceVideos(BuildSourceMetadata("source-1"));
-            appVersionServiceMock
-                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
-                .Returns(async (CancellationToken cancellationToken) =>
-                {
-                    await cancellationTokenSource.CancelAsync();
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return (new Version(0, 4, 0), "https://example.com/release");
-                });
-            var importer = BuildImporter();
-
-            // Action.
-            var exception = await Record.ExceptionAsync(
-                () => RunAsync(importer, cancellationToken: cancellationTokenSource.Token));
-
-            // Assert.
-            //a canceled run is not a version that can't be verified, and goes no further
-            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
-            ioServiceMock.Verify(io => io.WriteErrorLine("Unable to verify last version on GitHub"), Times.Never);
-            ethernaSignInServiceMock.VerifyNoOtherCalls();
-        }
-
-        [Fact]
         public async Task RunAsync_UpdatesOnlyTheManifestOfAnIndexedVideoWithChangedMetadata()
         {
             // Setup.
@@ -1715,7 +1634,7 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
-        public async Task RunAsync_WritesTheNoticesAroundTheLogWithoutTheTimeStamp()
+        public async Task RunAsync_WritesTheTitleOfAVideoWithoutTheTimeStamp()
         {
             // Setup.
             SetupSourceVideos(BuildSourceMetadata("source-1", "My title"));
@@ -1725,10 +1644,7 @@ namespace Etherna.VideoImporter.Services
             await RunAsync(importer);
 
             // Assert.
-            //the io service stamps the lines of the log by default, these lines refuse it
-            ioServiceMock.Verify(
-                io => io.WriteLine(It.Is<string>(s => s.Contains("Etherna Video Importer (v")), false),
-                Times.Once);
+            //the io service stamps the lines of the log by default, this one refuses it
             ioServiceMock.Verify(io => io.WriteLine("Title: My title", false), Times.Once);
             ioServiceMock.Verify(io => io.WriteLine("Processing video #1 of #1. Source Id: source-1"), Times.Once);
         }
@@ -1737,7 +1653,6 @@ namespace Etherna.VideoImporter.Services
         //the steps are the real ones, over the mocked services
         private VideoImporterService BuildImporter(string? apiKey = null) =>
             new(
-                appVersionServiceMock.Object,
                 cleanerVideoServiceMock.Object,
                 ethernaIndexClientMock.Object,
                 ethernaSignInServiceMock.Object,
@@ -1849,7 +1764,6 @@ namespace Etherna.VideoImporter.Services
             bool fundDownload = false,
             bool fundPinning = false,
             bool unpinRemovedVideos = false,
-            bool ignoreAppUpdates = false,
             CancellationToken? cancellationToken = null) =>
             importer.RunAsync(
                 videoProviderMock.Object,
@@ -1860,7 +1774,6 @@ namespace Etherna.VideoImporter.Services
                 fundDownload,
                 fundPinning,
                 unpinRemovedVideos,
-                ignoreAppUpdates,
                 cancellationToken ?? TestContext.Current.CancellationToken);
 
         private void RecordStepEvent(string stepEvent)

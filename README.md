@@ -181,7 +181,7 @@ evi youtube https://www.youtube.com/@my-channel 2> import.log
 
 With `-w`/`--write-file`, `evi` writes the result of each video as soon as it completes, in the order the videos
 complete, as a line of JSON
-([JSON Lines](https://jsonlines.org)): in a file, created or emptied when the run starts, so a run ending early
+([JSON Lines](https://jsonlines.org)): in a file, created or emptied when the import starts, so a run ending early
 leaves the results of what it did, or on the standard output with `-`, for a script to read while the log stays
 on the terminal:
 

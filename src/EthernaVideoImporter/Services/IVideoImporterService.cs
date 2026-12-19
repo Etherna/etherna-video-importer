@@ -29,7 +29,6 @@ namespace Etherna.VideoImporter.Services
             bool fundDownload,
             bool fundPinning,
             bool unpinRemovedVideos,
-            bool ignoreAppUpdates,
             CancellationToken cancellationToken);
     }
 }

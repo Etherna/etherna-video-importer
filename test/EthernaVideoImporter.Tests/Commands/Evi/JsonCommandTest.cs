@@ -34,13 +34,12 @@ namespace Etherna.VideoImporter.Commands.Evi
 
         // Tests.
         [Theory]
-        [InlineData("--remove-unrecognized", true, false, false, false, false, false, false)]
-        [InlineData("--remove-missing", false, true, false, false, false, false, false)]
-        [InlineData("--force", false, false, true, false, false, false, false)]
-        [InlineData("--offer", false, false, false, true, false, false, false)]
-        [InlineData("--pin", false, false, false, false, true, false, false)]
-        [InlineData("--unpin", false, false, false, false, false, true, false)]
-        [InlineData("--ignore-update", false, false, false, false, false, false, true)]
+        [InlineData("--remove-unrecognized", true, false, false, false, false, false)]
+        [InlineData("--remove-missing", false, true, false, false, false, false)]
+        [InlineData("--force", false, false, true, false, false, false)]
+        [InlineData("--offer", false, false, false, true, false, false)]
+        [InlineData("--pin", false, false, false, false, true, false)]
+        [InlineData("--unpin", false, false, false, false, false, true)]
         public async Task RunAsync_GivesTheOptionsOfTheRunToTheImporterWhereverTheyAreGiven(
             string option,
             bool removeUnrecognizedVideos,
@@ -48,8 +47,7 @@ namespace Etherna.VideoImporter.Commands.Evi
             bool forceVideoUpload,
             bool fundDownload,
             bool fundPinning,
-            bool unpinRemovedVideos,
-            bool ignoreAppUpdates)
+            bool unpinRemovedVideos)
         {
             // Setup.
             var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object, videoProvider);
@@ -70,7 +68,6 @@ namespace Etherna.VideoImporter.Commands.Evi
                     fundDownload,
                     fundPinning,
                     unpinRemovedVideos,
-                    ignoreAppUpdates,
                     It.IsAny<CancellationToken>()),
                 Times.Exactly(2));
         }
@@ -91,7 +88,7 @@ namespace Etherna.VideoImporter.Commands.Evi
                     videoProvider,
                     It.IsAny<IEnumerable<string>>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(),
-                    It.IsAny<bool>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(),
                     cancellationTokenSource.Token),
                 Times.Once);
         }
@@ -111,7 +108,7 @@ namespace Etherna.VideoImporter.Commands.Evi
                 i => i.RunAsync(
                     videoProvider,
                     It.Is<IEnumerable<string>>(uris => uris.SequenceEqual(new[] { "path/to/list.json" })),
-                    false, false, false, false, false, false, false,
+                    false, false, false, false, false, false,
                     It.IsAny<CancellationToken>()),
                 Times.Once);
             importerMock.VerifyNoOtherCalls();
