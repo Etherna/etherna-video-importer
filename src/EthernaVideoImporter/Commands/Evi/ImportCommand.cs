@@ -1,4 +1,4 @@
-﻿// Copyright 2022-present Etherna SA
+// Copyright 2022-present Etherna SA
 // This file is part of Etherna Video Importer.
 // 
 // Etherna Video Importer is free software: you can redistribute it and/or modify it under the terms of the
@@ -13,26 +13,9 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Commands.Models;
-using Etherna.VideoImporter.Services;
-using System;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace Etherna.VideoImporter.Commands.Evi
 {
-    [CommandDescription("Import from json video list (see 'evi json --help' for its format)")]
-    internal sealed class JsonCommand(IImportLauncherService importLauncherService)
-        : CommandWithArgumentsBase<JsonCommandArguments>
-    {
-        // Protected methods.
-        protected override async Task ExecuteAsync(string[] commandArgs, CancellationToken cancellationToken)
-        {
-            ArgumentNullException.ThrowIfNull(commandArgs);
-
-            await importLauncherService.LaunchAsync<JsonListVideoProvider, string>(
-                Arguments.ListUri.Value!,
-                GetParentCommand<EviCommand>().Options,
-                cancellationToken);
-        }
-    }
+    [CommandDescription("Import videos on Etherna from a source")]
+    internal sealed class ImportCommand : CommandWithOptionsBase<ImportCommandOptions>;
 }

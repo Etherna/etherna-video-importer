@@ -14,7 +14,7 @@
 
 using Etherna.CliHelper.Commands.Models;
 
-namespace Etherna.VideoImporter.Commands.Evi
+namespace Etherna.VideoImporter.Commands.Evi.Import
 {
     internal sealed class YouTubeCommandArguments : CommandArgumentsBase
     {

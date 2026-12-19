@@ -22,7 +22,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
-namespace Etherna.VideoImporter.Commands.Evi
+namespace Etherna.VideoImporter.Commands.Evi.Import
 {
     public class YouTubeCommandTest
     {
@@ -35,9 +35,9 @@ namespace Etherna.VideoImporter.Commands.Evi
 
         // Tests.
         [Theory]
-        [InlineData(false, "youtube", VideoUrl, ChannelUrl)]
-        [InlineData(true, "youtube", "-m", VideoUrl, ChannelUrl)]
-        [InlineData(true, "youtube", VideoUrl, "-m", ChannelUrl)] //an option is never taken as a source
+        [InlineData(false, "import", "youtube", VideoUrl, ChannelUrl)]
+        [InlineData(true, "import", "youtube", "-m", VideoUrl, ChannelUrl)]
+        [InlineData(true, "import", "youtube", VideoUrl, "-m", ChannelUrl)] //an option is never taken as a source
         public async Task RunAsync_ImportsTheVideosOfEverySource(bool expectedRemoveMissing, params string[] args)
         {
             // Setup.
@@ -51,7 +51,8 @@ namespace Etherna.VideoImporter.Commands.Evi
             importLauncherServiceMock.Verify(
                 s => s.LaunchAsync<YouTubeVideoProvider, IEnumerable<string>>(
                     It.Is<IEnumerable<string>>(urls => urls.SequenceEqual(new[] { VideoUrl, ChannelUrl })),
-                    It.Is<EviCommandOptions>(o => o.RemoveMissingVideosFromSource.IsFound == expectedRemoveMissing),
+                    It.IsNotNull<EviCommandOptions>(),
+                    It.Is<ImportCommandOptions>(o => o.RemoveMissingVideosFromSource.IsFound == expectedRemoveMissing),
                     cancellationTokenSource.Token),
                 Times.Once);
             importLauncherServiceMock.VerifyNoOtherCalls();

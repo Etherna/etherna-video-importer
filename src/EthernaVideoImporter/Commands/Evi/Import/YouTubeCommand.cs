@@ -19,7 +19,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Etherna.VideoImporter.Commands.Evi
+namespace Etherna.VideoImporter.Commands.Evi.Import
 {
     [CommandDescription("Import from multiple YouTube links. Supports videos, channels and playlists urls")]
     internal sealed class YouTubeCommand(IImportLauncherService importLauncherService)
@@ -33,6 +33,7 @@ namespace Etherna.VideoImporter.Commands.Evi
             await importLauncherService.LaunchAsync<YouTubeVideoProvider, IEnumerable<string>>(
                 Arguments.SourceUris.Values,
                 GetParentCommand<EviCommand>().Options,
+                GetParentCommand<ImportCommand>().Options,
                 cancellationToken);
         }
     }

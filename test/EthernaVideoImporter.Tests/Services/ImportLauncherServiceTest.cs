@@ -18,6 +18,7 @@ using Etherna.Sdk.Users.Gateway.Clients;
 using Etherna.Sdk.Users.Index.Clients;
 using Etherna.SwarmSdk;
 using Etherna.VideoImporter.Commands;
+using Etherna.VideoImporter.Commands.Evi;
 using Etherna.VideoImporter.Models.FFmpeg;
 using Etherna.VideoImporter.Options;
 using Microsoft.Extensions.DependencyInjection;
@@ -69,7 +70,7 @@ namespace Etherna.VideoImporter.Services
         public async Task LaunchAsync_ConfiguresTheServicesWithTheDefaultsWithoutOptions()
         {
             // Action.
-            var import = await LaunchAsync([]);
+            var import = await LaunchAsync([], []);
 
             // Assert.
             Assert.False(import.CleanerOptions.IsDryRun);
@@ -94,13 +95,12 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
-        public async Task LaunchAsync_ConfiguresTheServicesWithTheOptionsOfTheArgs()
+        public async Task LaunchAsync_ConfiguresTheServicesWithTheOptionsOfTheCommands()
         {
             // Action.
             var import = await LaunchAsync(
+                ["--api-key", "id.secret", "--dry"],
                 [
-                    "--api-key", "id.secret",
-                    "--dry",
                     "--ffmpeg-path", tempDirectory.GetPath("ffmpeg"),
                     "--auto-purchase",
                     "--write-file", tempDirectory.GetPath("results.json"),
@@ -137,8 +137,8 @@ namespace Etherna.VideoImporter.Services
         public async Task LaunchAsync_ConfiguresEachImportByItsOptionsAlone()
         {
             // Action.
-            var firstImport = await LaunchAsync(["--dry", "--ttl", "30"]);
-            var secondImport = await LaunchAsync([]);
+            var firstImport = await LaunchAsync(["--dry"], ["--ttl", "30"]);
+            var secondImport = await LaunchAsync([], []);
 
             // Assert.
             Assert.True(firstImport.UploaderOptions.IsDryRun);
@@ -154,7 +154,7 @@ namespace Etherna.VideoImporter.Services
             using var cancellationTokenSource = new CancellationTokenSource();
 
             // Action.
-            var import = await LaunchAsync([], cancellationTokenSource.Token);
+            var import = await LaunchAsync([], [], cancellationTokenSource.Token);
 
             // Assert.
             Assert.IsType<JsonListVideoProvider>(import.VideoProvider);
@@ -169,10 +169,10 @@ namespace Etherna.VideoImporter.Services
         [InlineData("--remove-missing", nameof(VideoImporterServiceOptions.RemoveMissingVideosFromSource))]
         [InlineData("--remove-unrecognized", nameof(VideoImporterServiceOptions.RemoveUnrecognizedVideos))]
         [InlineData("--unpin", nameof(VideoImporterServiceOptions.UnpinRemovedVideos))]
-        public async Task LaunchAsync_GivesEachFlagToTheImporter(string arg, string expectedFlag)
+        public async Task LaunchAsync_GivesEachFlagOfTheImportCommandToTheImporter(string arg, string expectedFlag)
         {
             // Action.
-            var import = await LaunchAsync([arg]);
+            var import = await LaunchAsync([], [arg]);
 
             // Assert.
             Assert.Equal([expectedFlag], GetFlags(import.ImporterOptions));
@@ -186,7 +186,7 @@ namespace Etherna.VideoImporter.Services
             await File.WriteAllTextAsync(cookiesFilePath, "first=1; second=2", TestContext.Current.CancellationToken);
 
             // Action.
-            var import = await LaunchAsync(["--yt-cookies-file", cookiesFilePath]);
+            var import = await LaunchAsync([], ["--yt-cookies-file", cookiesFilePath]);
 
             // Assert.
             Assert.Equal(["first=1", "second=2"], import.YoutubeClientOptions.Cookies.Select(c => $"{c.Name}={c.Value}"));
@@ -203,16 +203,20 @@ namespace Etherna.VideoImporter.Services
         /// Launch the import of a json list with the options of the args
         /// </summary>
         private async Task<FakeVideoImporterService.Import> LaunchAsync(
-            string[] args,
+            string[] eviArgs,
+            string[] importArgs,
             CancellationToken? cancellationToken = null)
         {
-            var options = new EviCommandOptions();
-            options.ParseArgs(args);
+            var eviOptions = new EviCommandOptions();
+            eviOptions.ParseArgs(eviArgs);
+            var importOptions = new ImportCommandOptions();
+            importOptions.ParseArgs(importArgs);
 
             imports.Clear();
             await serviceProvider.GetRequiredService<IImportLauncherService>().LaunchAsync<JsonListVideoProvider, string>(
                 "list.json",
-                options,
+                eviOptions,
+                importOptions,
                 cancellationToken ?? TestContext.Current.CancellationToken);
             return Assert.Single(imports);
         }

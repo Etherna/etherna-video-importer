@@ -78,7 +78,7 @@ namespace Etherna.VideoImporter
             var services = new ServiceCollection();
 
             // Action.
-            Program.ConfigureServices(services, Mock.Of<IIoService>(), ["youtube", VideoUrl]);
+            Program.ConfigureServices(services, Mock.Of<IIoService>(), ["import", "youtube", VideoUrl]);
 
             // Assert.
             using var serviceProvider = services.BuildServiceProvider();
@@ -92,9 +92,9 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
-        [InlineData("--bee-node", "--dry", "--gateway-url", "http://localhost:1633", "youtube", VideoUrl)]
-        [InlineData("youtube", "--bee-node", "--dry", "--gateway-url", "http://localhost:1633", VideoUrl)]
-        [InlineData("--dry", "youtube", "--gateway-url", "http://localhost:1633", "--bee-node", VideoUrl)]
+        [InlineData("--bee-node", "--dry", "--gateway-url", "http://localhost:1633", "import", "youtube", VideoUrl)]
+        [InlineData("import", "youtube", "--bee-node", "--dry", "--gateway-url", "http://localhost:1633", VideoUrl)]
+        [InlineData("--dry", "import", "--gateway-url", "http://localhost:1633", "youtube", "--bee-node", VideoUrl)]
         public void ConfigureServices_ConfiguresTheClientsWithTheOptionsWhereverGiven(params string[] args)
         {
             // Setup.
@@ -121,7 +121,7 @@ namespace Etherna.VideoImporter
             // Setup.
             var ioService = Mock.Of<IIoService>();
             var services = new ServiceCollection();
-            Program.ConfigureServices(services, ioService, ["youtube", VideoUrl]);
+            Program.ConfigureServices(services, ioService, ["import", "youtube", VideoUrl]);
             using var serviceProvider = services.BuildServiceProvider();
 
             // Assert.
@@ -138,8 +138,8 @@ namespace Etherna.VideoImporter
             // Assert.
             //the args are refused before any service is configured with them
             var exception = Assert.Throws<CommandLineException>(
-                () => Program.ConfigureServices(services, Mock.Of<IIoService>(), ["youtube", "--ttl", "1", VideoUrl]));
-            Assert.StartsWith("evi youtube: invalid options:", exception.Message, StringComparison.Ordinal);
+                () => Program.ConfigureServices(services, Mock.Of<IIoService>(), ["import", "youtube", "--ttl", "1", VideoUrl]));
+            Assert.StartsWith("evi import youtube: invalid options:", exception.Message, StringComparison.Ordinal);
             Assert.DoesNotContain(services, s => s.ServiceType == typeof(ISwarmClient));
         }
 
@@ -160,8 +160,8 @@ namespace Etherna.VideoImporter
 
             // Action.
             var import = await ExecuteImportAsync(optionsAfterCommand ?
-                ["json", .. options, "list.json"] :
-                [.. options, "json", "list.json"]);
+                ["import", "json", .. options, "list.json"] :
+                ["import", .. options, "json", "list.json"]);
 
             // Assert.
             Assert.Equal("id.secret", import.ImporterOptions.ApiKey);
@@ -173,9 +173,9 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
-        [InlineData(typeof(JsonListVideoProvider), "list.json", "json", "list.json")]
-        [InlineData(typeof(JsonListVideoProvider), "list.json", "--force", "-m", "json", "list.json")]
-        [InlineData(typeof(JsonListVideoProvider), "list.json", "json", "--force", "-m", "list.json")]
+        [InlineData(typeof(JsonListVideoProvider), "list.json", "import", "json", "list.json")]
+        [InlineData(typeof(JsonListVideoProvider), "list.json", "import", "--force", "-m", "json", "list.json")]
+        [InlineData(typeof(JsonListVideoProvider), "list.json", "import", "json", "--force", "-m", "list.json")]
         public async Task ConfigureServices_LetsACommandImportItsSource(
             Type expectedVideoProviderType,
             string expectedSource,
@@ -193,7 +193,7 @@ namespace Etherna.VideoImporter
         public async Task ConfigureServices_LetsTheYouTubeCommandImportItsUrls()
         {
             // Action.
-            var import = await ExecuteImportAsync("youtube", VideoUrl);
+            var import = await ExecuteImportAsync("import", "youtube", VideoUrl);
 
             // Assert.
             Assert.IsType<YouTubeVideoProvider>(import.VideoProvider);
@@ -201,8 +201,8 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
-        [InlineData("-w", "-", "youtube", VideoUrl)]
-        [InlineData("youtube", VideoUrl, "--write-file", "-")]
+        [InlineData("import", "-w", "-", "youtube", VideoUrl)]
+        [InlineData("import", "youtube", VideoUrl, "--write-file", "-")]
         public async Task ConfigureServices_LetsAnImportTakeADashAsTheStandardOutputOfTheResults(params string[] args)
         {
             // Action.
@@ -231,10 +231,10 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
-        [InlineData("json", false, "Usage:  evi json [OPTIONS] LIST_URI")]
-        [InlineData("json", true, "Usage:  evi json [OPTIONS] LIST_URI")]
-        [InlineData("youtube", false, "Usage:  evi youtube [OPTIONS] SOURCE_URI [SOURCE_URI ...]")]
-        [InlineData("youtube", true, "Usage:  evi youtube [OPTIONS] SOURCE_URI [SOURCE_URI ...]")]
+        [InlineData("json", false, "Usage:  evi import json [OPTIONS] LIST_URI")]
+        [InlineData("json", true, "Usage:  evi import json [OPTIONS] LIST_URI")]
+        [InlineData("youtube", false, "Usage:  evi import youtube [OPTIONS] SOURCE_URI [SOURCE_URI ...]")]
+        [InlineData("youtube", true, "Usage:  evi import youtube [OPTIONS] SOURCE_URI [SOURCE_URI ...]")]
         public async Task Main_AcceptsEveryOptionBeforeAndAfterTheCommand(
             string command,
             bool optionsAfterCommand,
@@ -243,14 +243,19 @@ namespace Etherna.VideoImporter
             // Setup.
             var cookiesFilePath = tempDirectory.GetPath("cookies.txt");
             await File.WriteAllTextAsync(cookiesFilePath, "first=1; second=2", TestContext.Current.CancellationToken);
-            string[] options =
+            string[] eviOptions =
             [
                 "--api-key", "id.secret",
-                "--ffmpeg-path", tempDirectory.DirPath,
                 "--ignore-update",
+                "--dry",
+                "--bee-node",
+                "--gateway-url", "http://localhost:1633"
+            ];
+            string[] importOptions =
+            [
+                "--ffmpeg-path", tempDirectory.DirPath,
                 "--auto-purchase",
                 "--write-file", tempDirectory.GetPath("results.json"),
-                "--dry",
                 "--working-dir", tempDirectory.GetPath("working"),
                 "--yt-autogen-sub",
                 "--yt-cookies-file", cookiesFilePath,
@@ -262,16 +267,14 @@ namespace Etherna.VideoImporter
                 "--remove-unrecognized",
                 "--unpin",
                 "--bitrate-reduction", "high",
-                "--ffmpeg-preset", "slow",
-                "--bee-node",
-                "--gateway-url", "http://localhost:1633"
+                "--ffmpeg-preset", "slow"
             ];
 
             // Action.
             //the help of the command ends the run before the import
             var exitCode = await Program.Main(optionsAfterCommand ?
-                [command, .. options, "--help"] :
-                [.. options, command, "--help"]);
+                ["import", command, .. importOptions, .. eviOptions, "--help"] :
+                [.. eviOptions, "import", .. importOptions, command, "--help"]);
 
             // Assert.
             Assert.Equal(0, exitCode);
@@ -283,7 +286,7 @@ namespace Etherna.VideoImporter
         public async Task Main_ExitsWithAnErrorCodeWhenTheArgsAreNotValid()
         {
             // Action.
-            var exitCode = await RunProgramProcessAsync("youtube", "--not-an-option");
+            var exitCode = await RunProgramProcessAsync("import", "youtube", "--not-an-option");
 
             // Assert.
             Assert.Equal(2, exitCode); //the run doesn't complete
@@ -301,7 +304,8 @@ namespace Etherna.VideoImporter
 
         [Theory]
         [InlineData("**EthernaVideoImporter's help**", "--help")]
-        [InlineData("**Help of the json command, with the format of the list**", "json", "--help")]
+        [InlineData("**Help of the import command**", "import", "--help")]
+        [InlineData("**Help of the import of a json list, with the format of the list**", "import", "json", "--help")]
         public async Task Main_PrintsTheHelpEmbeddedInTheReadme(string readmeTitle, params string[] args)
         {
             // Setup.
@@ -325,11 +329,13 @@ namespace Etherna.VideoImporter
         [InlineData(new[] { "-h" }, "Usage:  evi [OPTIONS] COMMAND")]
         [InlineData(new[] { "--help" }, "Usage:  evi [OPTIONS] COMMAND")]
         [InlineData(new[] { "--dry", "--help" }, "Usage:  evi [OPTIONS] COMMAND")]
-        [InlineData(new[] { "json" }, "Usage:  evi json [OPTIONS] LIST_URI")]
-        [InlineData(new[] { "json", "-h" }, "Usage:  evi json [OPTIONS] LIST_URI")]
-        [InlineData(new[] { "json", "--dry", "--help" }, "Usage:  evi json [OPTIONS] LIST_URI")]
-        [InlineData(new[] { "youtube" }, "Usage:  evi youtube [OPTIONS] SOURCE_URI [SOURCE_URI ...]")]
-        [InlineData(new[] { "youtube", "--help" }, "Usage:  evi youtube [OPTIONS] SOURCE_URI [SOURCE_URI ...]")]
+        [InlineData(new[] { "import" }, "Usage:  evi import [OPTIONS] COMMAND")]
+        [InlineData(new[] { "import", "--force", "--help" }, "Usage:  evi import [OPTIONS] COMMAND")]
+        [InlineData(new[] { "import", "json" }, "Usage:  evi import json [OPTIONS] LIST_URI")]
+        [InlineData(new[] { "import", "json", "-h" }, "Usage:  evi import json [OPTIONS] LIST_URI")]
+        [InlineData(new[] { "import", "json", "--dry", "--help" }, "Usage:  evi import json [OPTIONS] LIST_URI")]
+        [InlineData(new[] { "import", "youtube" }, "Usage:  evi import youtube [OPTIONS] SOURCE_URI [SOURCE_URI ...]")]
+        [InlineData(new[] { "import", "youtube", "--help" }, "Usage:  evi import youtube [OPTIONS] SOURCE_URI [SOURCE_URI ...]")]
         public async Task Main_PrintsTheHelpOfEveryCommand(string[] args, string expectedUsage)
         {
             // Action.
@@ -343,9 +349,9 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
-        [InlineData("evi: '--dri' is not a valid option.", "--dri", "json")]
-        [InlineData("evi json: '--dri' is not a valid option.", "json", "--dri")]
-        [InlineData("evi youtube: '--dri' is not a valid option.", "youtube", "--dri")]
+        [InlineData("evi: '--dri' is not a valid option.", "--dri", "import", "json")]
+        [InlineData("evi import json: '--dri' is not a valid option.", "import", "json", "--dri")]
+        [InlineData("evi import youtube: '--dri' is not a valid option.", "import", "youtube", "--dri")]
         public async Task Main_RefusesAnOptionThatDoesNotExist(string expectedError, params string[] args)
         {
             // Action.
@@ -359,8 +365,8 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
-        [InlineData("evi youtube", "--ttl", "1", "youtube", "--force")]
-        [InlineData("evi youtube", "youtube", "--ttl", "1")]
+        [InlineData("evi import youtube", "import", "--ttl", "1", "youtube", "--force")]
+        [InlineData("evi import youtube", "import", "youtube", "--ttl", "1")]
         public async Task Main_ReportsOnceTheViolatedRequirementsOfTheOptions(string expectedCommandPath, params string[] args)
         {
             // Action.
@@ -377,15 +383,15 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
-        [InlineData("evi: 'vimeo' is not a valid command.", "vimeo", VideoUrl)]
+        [InlineData("evi import: 'vimeo' is not a valid command.", "import", "vimeo", VideoUrl)]
         [InlineData("evi: -k requires 1 arg: string.", "-k")]
-        [InlineData("evi: 'one-year' is not valid for --ttl int32.", "--ttl", "one-year")]
-        [InlineData("evi: Invalid cookie without-value", "--yt-cookies", "first=1; without-value")]
-        [InlineData("evi: Not found the YouTube cookies file /missing/cookies.txt", "--yt-cookies-file", "/missing/cookies.txt")]
-        [InlineData("evi: 'huge' is not valid for --bitrate-reduction ffmpegbitratereduction.", "--bitrate-reduction", "huge")]
-        [InlineData("evi: 'fastest' is not valid for --ffmpeg-preset ffmpegh264preset.", "--ffmpeg-preset", "fastest")]
+        [InlineData("evi import: 'one-year' is not valid for --ttl int32.", "import", "--ttl", "one-year")]
+        [InlineData("evi import: Invalid cookie without-value", "import", "--yt-cookies", "first=1; without-value")]
+        [InlineData("evi import: Not found the YouTube cookies file /missing/cookies.txt", "import", "--yt-cookies-file", "/missing/cookies.txt")]
+        [InlineData("evi import: 'huge' is not valid for --bitrate-reduction ffmpegbitratereduction.", "import", "--bitrate-reduction", "huge")]
+        [InlineData("evi import: 'fastest' is not valid for --ffmpeg-preset ffmpegh264preset.", "import", "--ffmpeg-preset", "fastest")]
         [InlineData("evi: 'not a url' is not an absolute http or https url for --gateway-url.", "--gateway-url", "not a url")]
-        [InlineData("evi youtube: 'not a url' is not an absolute http or https url for --gateway-url.", "youtube", "--gateway-url", "not a url")]
+        [InlineData("evi import youtube: 'not a url' is not an absolute http or https url for --gateway-url.", "import", "youtube", "--gateway-url", "not a url")]
         public async Task Main_ReturnsAnErrorCodeWhenTheArgsAreNotValid(string expectedError, params string[] args)
         {
             // Action.
@@ -546,7 +552,7 @@ namespace Etherna.VideoImporter
         /// </summary>
         private Task<int> RunDryImportAsync(IIoService ioService, CancellationTokenSource cancellation) =>
             Program.RunAsync(
-                ["--dry", "--ignore-update", "-w", tempDirectory.GetPath("missing", "results.json"), "youtube", VideoUrl],
+                ["--dry", "--ignore-update", "import", "-w", tempDirectory.GetPath("missing", "results.json"), "youtube", VideoUrl],
                 ioService,
                 cancellation);
 

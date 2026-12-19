@@ -19,6 +19,8 @@ using Etherna.Sdk.Users;
 using Etherna.Sdk.Users.Index.Clients;
 using Etherna.SwarmSdk;
 using Etherna.VideoImporter.Commands;
+using Etherna.VideoImporter.Commands.Evi;
+using Etherna.VideoImporter.Commands.Evi.Import;
 using Etherna.VideoImporter.Models.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using System;
@@ -78,9 +80,10 @@ namespace Etherna.VideoImporter
         {
             //commands
             var commands = services.AddCliHelper(ioService)
-                .AddCommand<EviCommand>(subCommands => subCommands
-                    .AddCommand<Commands.Evi.JsonCommand>()
-                    .AddCommand<Commands.Evi.YouTubeCommand>());
+                .AddCommand<EviCommand>(evi => evi
+                    .AddCommand<ImportCommand>(import => import
+                        .AddCommand<JsonCommand>()
+                        .AddCommand<YouTubeCommand>()));
 
             // Parse the args, before the clients they configure are registered.
             var commandLine = commands.Parse<EviCommand>(args);

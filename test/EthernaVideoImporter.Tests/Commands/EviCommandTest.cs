@@ -13,6 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Services;
+using Etherna.VideoImporter.Commands.Evi;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Services;
 using Moq;
@@ -53,7 +54,7 @@ namespace Etherna.VideoImporter.Commands
             var command = BuildCommand();
 
             // Action.
-            await command.RunAsync(["json", "list.json"], cancellationTokenSource.Token);
+            await command.RunAsync(["import", "json", "list.json"], cancellationTokenSource.Token);
 
             // Assert.
             appVersionServiceMock.Verify(v => v.CheckNewVersionAsync(cancellationTokenSource.Token), Times.Once);
@@ -62,9 +63,9 @@ namespace Etherna.VideoImporter.Commands
         }
 
         [Theory]
-        [InlineData("-i", "json", "list.json")]
-        [InlineData("--ignore-update", "json", "list.json")]
-        [InlineData("json", "-i", "list.json")]
+        [InlineData("-i", "import", "json", "list.json")]
+        [InlineData("--ignore-update", "import", "json", "list.json")]
+        [InlineData("import", "json", "-i", "list.json")]
         public async Task RunAsync_DoesNotCheckTheNewVersionsWhenUpdatesAreIgnored(params string[] args)
         {
             // Setup.
@@ -81,9 +82,9 @@ namespace Etherna.VideoImporter.Commands
         }
 
         [Theory]
-        [InlineData(1, "--dry", "json", "list.json")]
-        [InlineData(1, "json", "--dry", "list.json")]
-        [InlineData(0, "json", "list.json")]
+        [InlineData(1, "--dry", "import", "json", "list.json")]
+        [InlineData(1, "import", "json", "--dry", "list.json")]
+        [InlineData(0, "import", "json", "list.json")]
         public async Task RunAsync_PrintsThatTheRunIsDryOnlyInDryMode(int expectedPrints, params string[] args)
         {
             // Setup.
@@ -114,12 +115,9 @@ namespace Etherna.VideoImporter.Commands
             // Assert.
             var help = ioServiceMock.GetWrittenData();
             Assert.Contains("Usage:  evi [OPTIONS] COMMAND", help);
-            Assert.Contains("  json       Import from json video list", help);
-            Assert.Contains("  youtube    Import from multiple YouTube links.", help);
+            Assert.Contains("  import    Import videos on Etherna from a source", help);
             Assert.Contains("  -k, --api-key string ", help);
             Assert.Contains("      --dry ", help);
-            Assert.Contains("  -t, --ttl int32 ", help);
-            Assert.Contains("--ttl has min value 2.", help);
             Assert.Contains("Run 'evi COMMAND -h' or 'evi COMMAND --help' for more information on a command.", help);
             Assert.Contains("Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.", help);
             Assert.Contains("You can find source code at: https://github.com/Etherna/etherna-video-importer", help);
@@ -135,7 +133,7 @@ namespace Etherna.VideoImporter.Commands
             var command = BuildCommand();
 
             // Action.
-            await command.RunAsync(["json", "list.json"], TestContext.Current.CancellationToken);
+            await command.RunAsync(["import", "json", "list.json"], TestContext.Current.CancellationToken);
 
             // Assert.
             //a script must not take the run for an import that completed
@@ -144,8 +142,8 @@ namespace Etherna.VideoImporter.Commands
         }
 
         [Theory]
-        [InlineData("json", "list.json")]
-        [InlineData("-i", "json", "list.json")]
+        [InlineData("import", "json", "list.json")]
+        [InlineData("-i", "import", "json", "list.json")]
         public async Task RunAsync_WritesTheRunningVersionWithoutTheTimeStamp(params string[] args)
         {
             // Setup.
@@ -171,6 +169,7 @@ namespace Etherna.VideoImporter.Commands
                 s => s.LaunchAsync<JsonListVideoProvider, string>(
                     "list.json",
                     It.IsAny<EviCommandOptions>(),
+                    It.IsAny<ImportCommandOptions>(),
                     It.IsAny<CancellationToken>()),
                 times);
     }

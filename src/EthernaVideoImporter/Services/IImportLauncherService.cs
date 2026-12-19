@@ -13,6 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.VideoImporter.Commands;
+using Etherna.VideoImporter.Commands.Evi;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -20,7 +21,7 @@ namespace Etherna.VideoImporter.Services
 {
     /// <summary>
     /// Launches an import for the command of its source: it configures the services of the import with the options of the
-    /// args, builds them, and leaves the import to <see cref="IVideoImporterService"/>
+    /// commands, builds them, and leaves the import to <see cref="IVideoImporterService"/>
     /// </summary>
     internal interface IImportLauncherService
     {
@@ -28,13 +29,15 @@ namespace Etherna.VideoImporter.Services
         /// Launch the import of the videos of a source, and wait for its end
         /// </summary>
         /// <param name="source">The source of the videos</param>
-        /// <param name="options">The options of the evi command</param>
+        /// <param name="eviOptions">The options of the evi command</param>
+        /// <param name="importOptions">The options of the import command</param>
         /// <param name="cancellationToken">The cancellation token of the run</param>
         /// <typeparam name="TVideoProvider">The provider listing the videos of the source</typeparam>
         /// <typeparam name="TSource">The type of the source</typeparam>
         Task LaunchAsync<TVideoProvider, TSource>(
             TSource source,
-            EviCommandOptions options,
+            EviCommandOptions eviOptions,
+            ImportCommandOptions importOptions,
             CancellationToken cancellationToken)
             where TVideoProvider : IVideoProvider<TSource>;
     }

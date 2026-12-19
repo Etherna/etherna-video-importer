@@ -16,6 +16,7 @@ using Etherna.CliHelper;
 using Etherna.CliHelper.Services;
 using Etherna.VideoImporter.Commands;
 using Etherna.VideoImporter.Commands.Evi;
+using Etherna.VideoImporter.Commands.Evi.Import;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -42,8 +43,9 @@ namespace Etherna.VideoImporter
             services.AddSingleton(importOutcome ?? new ImportOutcome());
             services.AddCliHelper(ioService)
                 .AddCommand<EviCommand>(evi => evi
-                    .AddCommand<JsonCommand>()
-                    .AddCommand<YouTubeCommand>());
+                    .AddCommand<ImportCommand>(import => import
+                        .AddCommand<JsonCommand>()
+                        .AddCommand<YouTubeCommand>()));
 
             return services.BuildServiceProvider().GetRequiredService<EviCommand>();
         }

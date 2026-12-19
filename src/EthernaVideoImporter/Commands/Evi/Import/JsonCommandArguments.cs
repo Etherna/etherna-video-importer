@@ -15,7 +15,7 @@
 using Etherna.CliHelper.Commands.Models;
 using System;
 
-namespace Etherna.VideoImporter.Commands.Evi
+namespace Etherna.VideoImporter.Commands.Evi.Import
 {
     internal sealed class JsonCommandArguments : CommandArgumentsBase
     {
