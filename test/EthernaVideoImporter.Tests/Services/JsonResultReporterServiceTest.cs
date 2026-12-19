@@ -256,6 +256,7 @@ namespace Etherna.VideoImporter.Services
                 new BasicUUri(tempDirectory.GetPath($"{sourceId}.mp4"), UUriKind.LocalAbsolute),
                 null,
                 ffMpegServiceMock.Object,
+                TestData.BuildSwarmFileDownloader(),
                 Mock.Of<IVideoProvider>());
             await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>(), TestContext.Current.CancellationToken);
             return metadata;

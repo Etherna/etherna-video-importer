@@ -12,11 +12,13 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.UniversalFiles.Extensions;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Users.Index.Models;
 using Etherna.SwarmSdk.Models;
+using Etherna.VideoImporter.Utilities;
 using Moq;
 using System;
 using System.Collections.Generic;
@@ -173,6 +175,11 @@ namespace Etherna.VideoImporter
 
         public static SwarmReference BuildReference(int seed) =>
             SwarmReference.FromString(seed.ToString("x64", CultureInfo.InvariantCulture));
+
+        public static SwarmFileDownloader BuildSwarmFileDownloader(
+            IUFileProvider? uFileProvider = null,
+            IIoService? ioService = null) =>
+            new(ioService ?? Mock.Of<IIoService>(), TimeProvider.System, uFileProvider ?? BuildUFileProvider());
 
         public static IUFileProvider BuildUFileProvider() =>
             new UFileProvider(Mock.Of<IHttpClientFactory>());

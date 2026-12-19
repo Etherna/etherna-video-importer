@@ -19,8 +19,9 @@ using Xunit;
 
 namespace Etherna.VideoImporter.Extensions
 {
-    public class BasicUUriExtensionsTest
+    public class UUriExtensionsTest
     {
+        // Tests.
         [Fact]
         public void ToFileState_IsTheUrlOfAnOnlineFile()
         {
@@ -43,6 +44,14 @@ namespace Etherna.VideoImporter.Extensions
             Assert.Equal(
                 $"{filePath}, 7 byte, 2026-12-14T10:30:00.0000000Z",
                 new BasicUUri(filePath, UUriKind.LocalAbsolute).ToFileState());
+        }
+
+        [Fact]
+        public void ToFileState_IsTheAddressOfAFileOnSwarm()
+        {
+            // Assert.
+            var reference = TestData.BuildReference(1);
+            Assert.Equal($"bzz://{reference}/video.mp4", new SwarmUUri($"{reference}/video.mp4").ToFileState());
         }
     }
 }

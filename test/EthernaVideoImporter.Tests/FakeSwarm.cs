@@ -173,6 +173,17 @@ namespace Etherna.VideoImporter
         public IUFileProvider BuildUFileProvider() =>
             new UFileProvider(Mock.Of<IHttpClientFactory>()).UseSwarmUFiles(ClientMock.Object);
 
+        /// <summary>
+        /// Put a file on the node, with the manifest that gives it its name
+        /// </summary>
+        public async Task<SwarmReference> AddFileAsync(byte[] content, string fileName) =>
+            (await chunkService.UploadSingleFileAsync(
+                content,
+                "application/octet-stream",
+                fileName,
+                new Hasher(),
+                chunkStore: ChunkStore)).Reference;
+
         // Helpers.
         private static SwarmResponseHeaders BuildHeaders(long contentLength) =>
             new([new("Content-Length", [contentLength.ToString(CultureInfo.InvariantCulture)])]);
@@ -182,7 +193,7 @@ namespace Etherna.VideoImporter
             //the node holds every chunk: no need to look for their replicas
             await using var stream = await chunkService.GetFileStreamFromAddressAsync(
                 address,
-                ManifestPathResolver.IdentityResolver,
+                ManifestPathResolver.BrowserResolver,
                 ChunkStore,
                 RedundancyLevel.None);
             using var content = new MemoryStream();

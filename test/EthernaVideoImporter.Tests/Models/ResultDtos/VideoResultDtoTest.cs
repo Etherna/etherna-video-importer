@@ -345,6 +345,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
                 new BasicUUri(tempDirectory.GetPath("video.mp4"), UUriKind.LocalAbsolute),
                 null,
                 ffMpegService,
+                TestData.BuildSwarmFileDownloader(),
                 Mock.Of<IVideoProvider>());
 
         private async Task<YouTubeVideoMetadata> BuildFetchedYouTubeVideoMetadataAsync(string? playlistName = null)

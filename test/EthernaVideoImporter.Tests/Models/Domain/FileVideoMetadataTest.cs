@@ -119,6 +119,7 @@ namespace Etherna.VideoImporter.Models.Domain
                 videoUri,
                 null,
                 ffMpegServiceMock.Object,
+                TestData.BuildSwarmFileDownloader(),
                 Mock.Of<IVideoProvider>());
     }
 }

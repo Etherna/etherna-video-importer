@@ -25,6 +25,8 @@ evi import json path/to/list.json --dry
 An option goes anywhere after the command it is of: the ones of `evi` (the access to Etherna, the dry mode) also before
 `import`, the ones of `import` before or after the source, and among or after its args too.
 
+A video of a json list can be on Swarm too (`bzz://REFERENCE[/PATH]`): it is read from the gateway the program works with.
+
 **EthernaVideoImporter's help**
 ```
 evi
@@ -137,7 +139,7 @@ Json list format:
   ]
 
   Id field is mandatory, and is needed to trace same video through different executions. Each Id needs to be unique.
-  Source field is mandatory too. It is the path or the url of a video file, or the url of a YouTube video.
+  Source field is mandatory too. It is the path, the url or the Swarm address (bzz://REFERENCE[/PATH]) of a video file, or the url of a YouTube video.
   Title and Description are mandatory with a video file.
   A YouTube video is imported with its subtitles. It keeps its YouTube title, description and thumbnail where the list doesn't give them.
 
@@ -185,7 +187,7 @@ and one with its chunks waiting for the upload.
 (`$XDG_CACHE_HOME`, or `~/.cache`, on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows), or in the
 directory given with `--working-dir`. The directory of a video is deleted when the video is imported. When the
 import of a video fails, or the run stops, its directory is kept, and the next run goes on from the last step that was
-completed (the download from YouTube, the encoding, the chunks to upload), when the video and the encoding options are
+completed (the download from YouTube or from Swarm, the encoding, the chunks to upload), when the video and the encoding options are
 the same. The files of a step are deleted when the next ones don't need them, so a video whose encoding options change
 can have to be downloaded again. A YouTube video starts from the beginning when YouTube gives it in a better quality
 than the one downloaded, and a video read from an url always does. The postage batch bought for an upload that didn't

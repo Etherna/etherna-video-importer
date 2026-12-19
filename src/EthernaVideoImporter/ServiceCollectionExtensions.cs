@@ -92,6 +92,7 @@ namespace Etherna.VideoImporter
             services.AddTransient<IYoutubeDownloader, YoutubeDownloader>();
 
             // Add source providers.
+            services.AddTransient<SwarmFileDownloader>();
             services.AddTransient<JsonListVideoProvider>();
             services.AddTransient<YouTubeVideoProvider>();
 
