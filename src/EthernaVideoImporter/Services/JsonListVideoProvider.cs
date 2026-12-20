@@ -33,6 +33,7 @@ namespace Etherna.VideoImporter.Services
         IFFmpegService ffMpegService,
         JsonListVideoProviderOptions options,
         SwarmFileDownloader swarmFileDownloader,
+        SwarmHlsService swarmHlsService,
         IUFileProvider uFileProvider,
         IYoutubeDownloader youtubeDownloader)
         : IVideoProvider<string>
@@ -55,7 +56,10 @@ namespace Etherna.VideoImporter.Services
             switch (videoMetadata)
             {
                 case FileVideoMetadata fileVideoMetadata:
-                    await fileVideoMetadata.DownloadVideoAsync(projectDirectory, cancellationToken);
+                    await fileVideoMetadata.DownloadVideoAsync(
+                        swarmHlsService,
+                        projectDirectory,
+                        cancellationToken);
                     break;
 
                 case JsonYouTubeVideoMetadata youTubeVideoMetadata:

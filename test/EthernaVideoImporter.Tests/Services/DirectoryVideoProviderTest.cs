@@ -45,7 +45,8 @@ namespace Etherna.VideoImporter.Services
                 Mock.Of<IEncodingService>(),
                 ffMpegServiceMock.Object,
                 hasher,
-                TestData.BuildSwarmFileDownloader());
+                TestData.BuildSwarmFileDownloader(),
+                TestData.BuildSwarmHlsService());
         }
 
         public void Dispose() => tempDirectory.Dispose();
@@ -177,7 +178,8 @@ namespace Etherna.VideoImporter.Services
                     Mock.Of<IEncodingService>(),
                     Mock.Of<IFFmpegService>(),
                     Mock.Of<IIoService>(),
-                    TestData.BuildSwarmFileDownloader())
+                    TestData.BuildSwarmFileDownloader(),
+                    TestData.BuildSwarmHlsService())
                 .GetVideosMetadataAsync(
                     new FileVideoSource(fileUri, "My title", "My description"),
                     TestContext.Current.CancellationToken)).VideosMetadata);

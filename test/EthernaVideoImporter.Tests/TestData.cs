@@ -16,8 +16,12 @@ using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.UniversalFiles.Extensions;
 using Etherna.Sdk.Tools.Video.Models;
+using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Index.Models;
+using Etherna.SwarmSdk;
 using Etherna.SwarmSdk.Models;
+using Etherna.VideoImporter.Options;
+using Etherna.VideoImporter.Services;
 using Etherna.VideoImporter.Utilities;
 using Moq;
 using System;
@@ -186,6 +190,23 @@ namespace Etherna.VideoImporter
             IUFileProvider? uFileProvider = null,
             IIoService? ioService = null) =>
             new(ioService ?? Mock.Of<IIoService>(), TimeProvider.System, uFileProvider ?? BuildUFileProvider());
+
+        public static SwarmHlsService BuildSwarmHlsService(
+            FakeSwarm? fakeSwarm = null,
+            IFFmpegService? ffMpegService = null,
+            IIoService? ioService = null,
+            SwarmHlsServiceOptions? options = null)
+        {
+            var uFileProvider = fakeSwarm?.BuildUFileProvider() ?? BuildUFileProvider();
+            return new SwarmHlsService(
+                ffMpegService ?? Mock.Of<IFFmpegService>(),
+                new HlsService(uFileProvider),
+                ioService ?? Mock.Of<IIoService>(),
+                options ?? new SwarmHlsServiceOptions(),
+                fakeSwarm?.ClientMock.Object ?? Mock.Of<ISwarmClient>(),
+                BuildSwarmFileDownloader(uFileProvider, ioService),
+                uFileProvider);
+        }
 
         public static IUFileProvider BuildUFileProvider() =>
             new UFileProvider(Mock.Of<IHttpClientFactory>());

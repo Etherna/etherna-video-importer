@@ -17,7 +17,9 @@ using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.VideoImporter.Extensions;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -53,17 +55,24 @@ namespace Etherna.VideoImporter.Utilities
             private long reportedPercentage = -1;
             private readonly DateTimeOffset startDateTime = timeProvider.GetUtcNow();
 
+            // Properties.
+            /// <summary>
+            /// The size of the files already downloaded, before the one in progress
+            /// </summary>
+            public long CompletedByteSize { get; set; }
+
             // Methods.
             public void Report(long value)
             {
-                var percentage = value * 100 / totalByteSize;
+                var downloadedByteSize = CompletedByteSize + value;
+                var percentage = downloadedByteSize * 100 / totalByteSize;
                 if (percentage == reportedPercentage)
                     return;
 
                 reportedPercentage = percentage;
                 ioService.WriteDownloadProgress(
                     message,
-                    (double)value / totalByteSize,
+                    (double)downloadedByteSize / totalByteSize,
                     totalByteSize / BytesPerMB,
                     timeProvider.GetUtcNow() - startDateTime);
             }
@@ -95,37 +104,41 @@ namespace Etherna.VideoImporter.Utilities
                 return;
             }
 
-            sourceDirectory.CreateDirectory();
-
-            var swarmFile = uFileProvider.BuildNewUFile(fileUri);
-            for (int i = 1; ; i++)
-            {
-                try
-                {
-                    //the copy has its name once it is complete: one that is there is whole
-                    await uFileProvider.ToLocalUFileAsync(
-                        swarmFile,
-                        outputUUri: GetReadableUri(fileUri, sourceDirectory),
-                        progress: new DownloadProgress(
-                            ioService,
-                            $"Downloading {fileUri}",
-                            timeProvider,
-                            await swarmFile.GetByteSizeAsync(cancellationToken: cancellationToken)),
-                        cancellationToken: cancellationToken);
-                    break;
-                }
-                catch (Exception e) when (
-                    i < CommonConsts.DownloadMaxRetry &&
-                    !cancellationToken.IsCancellationRequested &&
-                    e.FindSessionEnded() is null)
-                {
-                    ioService.WriteException(e);
-                    ioService.WriteLine("Failed. Retry...");
-                    await Task.Delay(CommonConsts.DownloadTimespanRetry, cancellationToken);
-                }
-            }
+            await CopyAsync(
+                fileUri,
+                async () => new DownloadProgress(
+                    ioService,
+                    $"Downloading {fileUri}",
+                    timeProvider,
+                    await uFileProvider.BuildNewUFile(fileUri).GetByteSizeAsync(cancellationToken: cancellationToken)),
+                sourceDirectory,
+                cancellationToken);
 
             ioService.WriteLine($"Downloaded {fileUri}");
+        }
+
+        /// <summary>
+        /// Download the files on Swarm of a video, with one progress. The copies that are already there are taken as they
+        /// are, so a download goes on from the file it stopped at
+        /// </summary>
+        public async Task DownloadAsync(
+            IEnumerable<FileBase> files,
+            string message,
+            SourceDirectory sourceDirectory,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(files);
+            ArgumentNullException.ThrowIfNull(sourceDirectory);
+
+            var missingFiles = files
+                .Where(f => !File.Exists(GetReadableUri(f.UUri, sourceDirectory).OriginalUri))
+                .ToArray();
+            var progress = new DownloadProgress(ioService, message, timeProvider, missingFiles.Sum(f => f.ByteSize));
+            foreach (var file in missingFiles)
+            {
+                await CopyAsync(file.UUri, () => Task.FromResult(progress), sourceDirectory, cancellationToken);
+                progress.CompletedByteSize += file.ByteSize;
+            }
         }
 
         /// <summary>
@@ -137,13 +150,34 @@ namespace Etherna.VideoImporter.Utilities
             ArgumentNullException.ThrowIfNull(sourceDirectory);
 
             //named after the address: a video of a json list keeps its directory when the list changes its source. With
-            //its extension
+            //its extension, which FFmpeg wants on the segments of a playlist
             return fileUri as BasicUUri ?? new BasicUUri(
                 Path.Combine(
                     sourceDirectory.DirPath,
                     $"swarm_{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fileUri.OriginalUri)))}" +
                     FileExtensionRegex().Match(fileUri.OriginalUri).Value),
                 UUriKind.LocalAbsolute);
+        }
+
+        // Helpers.
+        /// <summary>
+        /// Copy a file. The copy has its name once it is complete: one that is there is whole
+        /// </summary>
+        private Task<BasicUFile> CopyAsync(
+            UUri fileUri,
+            Func<Task<DownloadProgress>> buildProgressAsync,
+            SourceDirectory sourceDirectory,
+            CancellationToken cancellationToken)
+        {
+            sourceDirectory.CreateDirectory();
+
+            return ioService.RetryDownloadAsync(
+                async () => await uFileProvider.ToLocalUFileAsync(
+                    uFileProvider.BuildNewUFile(fileUri),
+                    outputUUri: GetReadableUri(fileUri, sourceDirectory),
+                    progress: await buildProgressAsync(),
+                    cancellationToken: cancellationToken),
+                cancellationToken);
         }
     }
 }

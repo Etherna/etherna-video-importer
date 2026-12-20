@@ -40,6 +40,7 @@ namespace Etherna.VideoImporter
             VideoImporterServiceOptions ImporterOptions,
             JsonListVideoProviderOptions JsonListProviderOptions,
             JsonResultReporterOptions ReporterOptions,
+            SwarmHlsServiceOptions SwarmHlsOptions,
             VideoUploaderServiceOptions UploaderOptions,
             YoutubeClientOptions YoutubeClientOptions,
             YouTubeVideoProviderOptions YouTubeProviderOptions);
@@ -59,6 +60,7 @@ namespace Etherna.VideoImporter
                 services.GetRequiredService<VideoImporterServiceOptions>(),
                 services.GetRequiredService<JsonListVideoProviderOptions>(),
                 services.GetRequiredService<JsonResultReporterOptions>(),
+                services.GetRequiredService<SwarmHlsServiceOptions>(),
                 services.GetRequiredService<VideoUploaderServiceOptions>(),
                 services.GetRequiredService<YoutubeClientOptions>(),
                 services.GetRequiredService<YouTubeVideoProviderOptions>()));

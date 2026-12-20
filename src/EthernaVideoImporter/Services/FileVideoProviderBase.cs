@@ -25,7 +25,8 @@ namespace Etherna.VideoImporter.Services
     /// local one, so it is the same video whether its file is imported alone or with its directory
     /// </summary>
     internal abstract class FileVideoProviderBase(
-        IEncodingService encodingService)
+        IEncodingService encodingService,
+        SwarmHlsService swarmHlsService)
         : IVideoProvider
     {
         // Consts.
@@ -40,7 +41,10 @@ namespace Etherna.VideoImporter.Services
             VideoMetadataBase videoMetadata,
             ProjectDirectory projectDirectory,
             CancellationToken cancellationToken) =>
-            ToFileVideoMetadata(videoMetadata).DownloadVideoAsync(projectDirectory, cancellationToken);
+            ToFileVideoMetadata(videoMetadata).DownloadVideoAsync(
+                swarmHlsService,
+                projectDirectory,
+                cancellationToken);
 
         public Task<SourceVideo> EncodeVideoAsync(
             VideoMetadataBase videoMetadata,

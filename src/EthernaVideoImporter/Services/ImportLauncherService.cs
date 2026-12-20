@@ -64,6 +64,9 @@ namespace Etherna.VideoImporter.Services
             var reporterOptions = services.GetRequiredService<JsonResultReporterOptions>();
             reporterOptions.OutputFilePath = importOptions.OutputFilePath.Value;
 
+            var swarmHlsOptions = services.GetRequiredService<SwarmHlsServiceOptions>();
+            swarmHlsOptions.FundPinning = importOptions.Pin.IsFound;
+
             var uploaderOptions = services.GetRequiredService<VideoUploaderServiceOptions>();
             uploaderOptions.AcceptPurchaseOfAllBatches = importOptions.AutoPurchaseBatches.IsFound;
             uploaderOptions.IsDryRun = eviOptions.IsDryRun.IsFound;

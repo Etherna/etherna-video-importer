@@ -66,12 +66,17 @@ namespace Etherna.VideoImporter.Models.Domain
         private const int DirectoryIdLength = 32;
 
         // Fields.
+        private HlsVideoEncoding? referencedEncoding; //of a video published as it is on Swarm
         private VideoEncodingBase? _videoEncoding;
 
         // Properties.
         public override string SourceId { get; } = sourceId;
         public override IEnumerable<string> SourceOldIds { get; } = oldIds ?? [];
         public UUri? ThumbnailUri { get; } = thumbnailUri;
+
+        /// <summary>
+        /// What FFmpeg reads of the video: its file, or a sample of a video published by reference
+        /// </summary>
         public VideoEncodingBase VideoEncoding =>
             _videoEncoding ?? throw new InvalidOperationException("Video encoding is not fetched");
 
@@ -96,21 +101,36 @@ namespace Etherna.VideoImporter.Models.Domain
             };
 
         /// <summary>
-        /// Download the video and its thumbnail when they are on Swarm: FFmpeg reads the other ones where they are
+        /// Download the video and its thumbnail when they are on Swarm: FFmpeg reads the other ones where they are. An
+        /// HLS video on Swarm that can be published as it is stays there
         /// </summary>
         public async Task DownloadVideoAsync(
+            SwarmHlsService swarmHlsService,
             ProjectDirectory projectDirectory,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(projectDirectory);
+            ArgumentNullException.ThrowIfNull(swarmHlsService);
 
             //a video on Swarm is read only now
-            if (videoUri is SwarmUUri)
+            if (videoUri is SwarmUUri swarmVideoUri)
             {
-                await swarmFileDownloader.DownloadAsync(videoUri, projectDirectory.SourceDirectory, cancellationToken);
-                await ReadVideoAsync(
-                    swarmFileDownloader.GetReadableUri(videoUri, projectDirectory.SourceDirectory),
-                    cancellationToken);
+                var hlsVideo = await swarmHlsService.TryReadAsync(swarmVideoUri, cancellationToken);
+                if (hlsVideo is not null)
+                {
+                    (_videoEncoding, referencedEncoding) = await swarmHlsService.DownloadAsync(
+                        hlsVideo,
+                        projectDirectory.SourceDirectory,
+                        cancellationToken);
+                    Duration = hlsVideo.Duration;
+                }
+                else
+                {
+                    await swarmFileDownloader.DownloadAsync(videoUri, projectDirectory.SourceDirectory, cancellationToken);
+                    await ReadVideoAsync(
+                        swarmFileDownloader.GetReadableUri(videoUri, projectDirectory.SourceDirectory),
+                        cancellationToken);
+                }
             }
 
             if (ThumbnailUri is not null)
@@ -118,7 +138,8 @@ namespace Etherna.VideoImporter.Models.Domain
         }
 
         /// <summary>
-        /// Encode the video with its thumbnail: the one the user gives, or else a frame extracted from the video
+        /// Encode the video with its thumbnail: the one the user gives, or else a frame extracted from the video. The
+        /// streams of a video published by reference are already encoded
         /// </summary>
         public async Task<SourceVideo> EncodeVideoAsync(
             IEncodingService encodingService,
@@ -129,7 +150,7 @@ namespace Etherna.VideoImporter.Models.Domain
             ArgumentNullException.ThrowIfNull(projectDirectory);
 
             // Transcode video resolutions.
-            var encodedVideoFiles = await encodingService.EncodeVideoAsync(
+            var encodedVideoFiles = referencedEncoding ?? await encodingService.EncodeVideoAsync(
                 VideoEncoding,
                 projectDirectory.EncodedDirectory,
                 cancellationToken);

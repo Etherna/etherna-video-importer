@@ -247,16 +247,23 @@ namespace Etherna.VideoImporter.Services
             if (video.VideoEncoding is not HlsVideoEncoding encoding)
                 throw new InvalidOperationException("A receipt is of a video encoded to HLS");
 
-            ReceiptFileDto BuildFile(FileBase file) => new()
+            ReceiptFileDto BuildFile(FileBase file, string path) => new()
             {
                 ByteSize = file.ByteSize,
-                Path = Path.GetRelativePath(projectDirectory.EncodedDirectory.DirPath, file.UUri.OriginalUri),
+                Path = path,
                 SwarmReference = file.SwarmReference?.ToString()
             };
+            ReceiptFileDto BuildOtherFile(FileBase file) =>
+                BuildFile(file, Path.GetRelativePath(projectDirectory.EncodedDirectory.DirPath, file.UUri.OriginalUri));
+            //by its path in the encoding, which is all on Swarm when the video is published by reference
+            ReceiptFileDto BuildVideoFile(FileBase file) =>
+                BuildFile(file, Path.Combine(
+                    EncodedVideoDirectory.DirName,
+                    Path.GetRelativePath(encoding.EncodingDirectoryPath!, file.UUri.OriginalUri)));
             ReceiptStreamDto BuildStream(FileBase playlist, IEnumerable<FileBase> mediaFiles) => new()
             {
-                MediaFiles = mediaFiles.Select(BuildFile).ToArray(),
-                Playlist = BuildFile(playlist)
+                MediaFiles = mediaFiles.Select(BuildVideoFile).ToArray(),
+                Playlist = BuildVideoFile(playlist)
             };
 
             return new VideoReceiptDto
@@ -264,18 +271,20 @@ namespace Etherna.VideoImporter.Services
                 AudioRenditions = encoding.AudioRenditions.Select(r => BuildStream(r.PlaylistFile, r.MediaFiles)).ToArray(),
                 ChunksCount = chunksCount,
                 Duration = encoding.Duration,
-                MasterPlaylist = BuildFile(encoding.MasterFile),
+                MasterPlaylist = BuildFile(
+                    encoding.MasterFile,
+                    Path.Combine(EncodedVideoDirectory.DirName, encoding.MasterFile.FileName)),
                 Origin = origin,
                 Subtitles = video.SubtitleFiles.Select(s => new ReceiptSubtitleDto
                 {
-                    File = BuildFile(s),
+                    File = BuildOtherFile(s),
                     Label = s.Label,
                     LanguageCode = s.LanguageCode
                 }).ToArray(),
                 Thumbnails = video.ThumbnailFiles.Select(t => new ReceiptThumbnailDto
                 {
                     Blurhash = t.Blurhash,
-                    File = BuildFile(t),
+                    File = BuildOtherFile(t),
                     Height = t.Height,
                     ImageType = t.ImageType,
                     Width = t.Width

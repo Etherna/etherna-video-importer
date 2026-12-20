@@ -33,8 +33,9 @@ namespace Etherna.VideoImporter.Services
         IEncodingService encodingService,
         IFFmpegService ffMpegService,
         Hasher hasher,
-        SwarmFileDownloader swarmFileDownloader)
-        : FileVideoProviderBase(encodingService), IVideoProvider<string>
+        SwarmFileDownloader swarmFileDownloader,
+        SwarmHlsService swarmHlsService)
+        : FileVideoProviderBase(encodingService, swarmHlsService), IVideoProvider<string>
     {
         // Consts.
         /// <summary>

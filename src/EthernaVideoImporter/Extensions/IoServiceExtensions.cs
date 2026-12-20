@@ -13,15 +13,49 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Services;
+using Etherna.SwarmSdk.Services;
 using System;
 using System.Globalization;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Etherna.VideoImporter.Extensions
 {
     internal static class IoServiceExtensions
     {
         // Methods.
+        /// <summary>
+        /// Download something, again after a failure that another attempt can overcome, which is written: one of the
+        /// network, or an answer that can change. A content that is not valid fails at once
+        /// </summary>
+        public static async Task<T> RetryDownloadAsync<T>(
+            this IIoService ioService,
+            Func<Task<T>> downloadAsync,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(downloadAsync);
+            ArgumentNullException.ThrowIfNull(ioService);
+
+            for (int i = 1; ; i++)
+            {
+                try
+                {
+                    return await downloadAsync();
+                }
+                catch (Exception e) when (
+                    i < CommonConsts.DownloadMaxRetry &&
+                    UploadRetrier.IsTransientError(e) &&
+                    !cancellationToken.IsCancellationRequested &&
+                    e.FindSessionEnded() is null)
+                {
+                    ioService.WriteException(e);
+                    ioService.WriteLine("Failed. Retry...");
+                    await Task.Delay(CommonConsts.DownloadTimespanRetry, cancellationToken);
+                }
+            }
+        }
+
         /// <summary>
         /// Write the progress of a download, with the time left it estimates
         /// </summary>

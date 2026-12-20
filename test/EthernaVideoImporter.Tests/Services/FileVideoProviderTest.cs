@@ -56,7 +56,8 @@ namespace Etherna.VideoImporter.Services
                 encodingServiceMock.Object,
                 ffMpegServiceMock.Object,
                 ioServiceMock.Object,
-                TestData.BuildSwarmFileDownloader(uFileProvider));
+                TestData.BuildSwarmFileDownloader(uFileProvider),
+                TestData.BuildSwarmHlsService(fakeSwarm));
             workingDirectory = new WorkingDirectory(tempDirectory.GetPath("working"));
             workingDirectory.CreateDirectory();
             File.WriteAllText(thumbnailPath, "thumbnail");

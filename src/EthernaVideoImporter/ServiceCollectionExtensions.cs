@@ -45,6 +45,7 @@ namespace Etherna.VideoImporter
             services.AddScoped<FFmpegServiceOptions>();
             services.AddScoped<JsonListVideoProviderOptions>();
             services.AddScoped<JsonResultReporterOptions>();
+            services.AddScoped<SwarmHlsServiceOptions>();
             services.AddScoped<VideoImporterServiceOptions>();
             services.AddScoped<VideoUploaderServiceOptions>();
             services.AddScoped<YoutubeClientOptions>();
@@ -93,6 +94,7 @@ namespace Etherna.VideoImporter
 
             // Add source providers.
             services.AddTransient<SwarmFileDownloader>();
+            services.AddTransient<SwarmHlsService>();
             services.AddTransient<DirectoryVideoProvider>();
             services.AddTransient<FileVideoProvider>();
             services.AddTransient<JsonListVideoProvider>();

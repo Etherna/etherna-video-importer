@@ -32,6 +32,21 @@ An option goes anywhere after the command it is of: the ones of `evi` (the acces
 `--title` and `--description` don't give are asked on the terminal. The thumbnail is a frame of the video, unless
 `--thumbnail` gives one.
 
+**An HLS video on Swarm** is imported from its playlist, as `bzz://REFERENCE/sources/hls/master.m3u8` for the ones that
+Etherna publishes. When it already is what `evi` would publish, it is published by reference: its streams stay where
+they are, and only a new video manifest, with the thumbnails, is uploaded. Those streams last as long as the postage
+batch of who uploaded them, unless something keeps them: `--pin` pins them with the new manifest, and the log warns when
+it is not given. It needs:
+
+* a master playlist, with the files of the video in its directory, and playlists of streams that are ended, not
+  encrypted, and with a file for each segment;
+* streams in H.264 or AV1, not interlaced, with 8 bit 4:2:0 pixels, and the audio in AAC;
+* an H.264 stream up to 480p, the one that every player can play, and the codecs of the streams declared in the master
+  playlist when some are in AV1.
+
+Any other one is downloaded, its best stream with its audio, and encoded as any other video. The log says what it misses.
+An encrypted video is refused.
+
 **A directory.** `evi import directory` imports every video file that a local directory holds (3gp, avi, flv, m2ts, m4v,
 mkv, mov, mp4, mpeg, mpg, mts, ogv, webm, wmv), without the hidden ones and the ones in its sub directories. A new video
 takes the name of its file as title, with no description, while a video already published keeps its own: give them with

@@ -26,7 +26,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -121,6 +123,8 @@ namespace Etherna.VideoImporter
                     string? _,
                     CancellationToken _) =>
                 {
+                    if (FileHeadersRequestedAsync is not null)
+                        await FileHeadersRequestedAsync();
                     try { return BuildHeaders((await ReadFileAsync(address)).Length); }
                     catch (KeyNotFoundException) { return null; }
                 });
@@ -163,6 +167,11 @@ namespace Etherna.VideoImporter
         // Properties.
         public LocalDirectoryChunkStore ChunkStore { get; }
         public Mock<ISwarmClient> ClientMock { get; } = new();
+
+        /// <summary>
+        /// What a test does while the node answers the headers of a file
+        /// </summary>
+        public Func<Task>? FileHeadersRequestedAsync { get; set; }
         public Mock<IGatewayService> GatewayServiceMock { get; } = new();
         public List<SwarmHash> UploadedChunkHashes { get; } = [];
 
@@ -172,6 +181,26 @@ namespace Etherna.VideoImporter
         /// </summary>
         public IUFileProvider BuildUFileProvider() =>
             new UFileProvider(Mock.Of<IHttpClientFactory>()).UseSwarmUFiles(ClientMock.Object);
+
+        /// <summary>
+        /// Put the files of a local directory on the node, with their manifest
+        /// </summary>
+        public async Task<SwarmReference> AddDirectoryAsync(string directoryPath, string? indexFileName = null) =>
+            (await chunkService.UploadDirectoryAsync(
+                directoryPath,
+                new Hasher(),
+                indexFileName,
+                chunkStore: ChunkStore)).Reference;
+
+        /// <summary>
+        /// Put files on the node, each at the path of its manifest
+        /// </summary>
+        public async Task<SwarmReference> AddFilesAsync(IReadOnlyDictionary<string, string> contentsByPath) =>
+            (await chunkService.UploadDirectoryAsync(
+                contentsByPath.Keys.ToArray(),
+                path => new MemoryStream(Encoding.UTF8.GetBytes(contentsByPath[path])),
+                new Hasher(),
+                chunkStore: ChunkStore)).Reference;
 
         /// <summary>
         /// Put a file on the node, with the manifest that gives it its name

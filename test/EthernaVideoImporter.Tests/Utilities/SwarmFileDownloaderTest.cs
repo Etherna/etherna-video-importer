@@ -15,10 +15,12 @@
 using Etherna.Authentication.Native;
 using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
+using Etherna.Sdk.Tools.UniversalFiles.Extensions;
 using Etherna.SwarmSdk.Models;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Moq;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -82,6 +84,33 @@ namespace Etherna.VideoImporter.Utilities
             ioServiceMock.Verify(
                 io => io.WriteProgress(It.Is<string>(m => m.Contains("(100.00%) 2.86MB of 2.86MB.", StringComparison.Ordinal))),
                 Times.Once);
+        }
+
+        [Fact]
+        public async Task DownloadAsync_CopiesTheFilesOfAVideoWithOneProgress()
+        {
+            // Setup.
+            //one of them is already there
+            var uFileProvider = fakeSwarm.BuildUFileProvider();
+            List<FileBase> files = [];
+            for (var i = 0; i < 3; i++)
+                files.Add(await uFileProvider.BuildSwarmFileAsync(
+                    new SwarmAddress(await fakeSwarm.AddFileAsync([.. content[..100], (byte)i], $"{i}.ts")),
+                    fakeSwarm.ChunkStore,
+                    TestContext.Current.CancellationToken));
+            var downloader = BuildDownloader();
+            await downloader.DownloadAsync([files[0]], "First", sourceDirectory, TestContext.Current.CancellationToken);
+
+            // Action.
+            await downloader.DownloadAsync(files, "Others", sourceDirectory, TestContext.Current.CancellationToken);
+
+            // Assert.
+            Assert.Equal(3, Directory.GetFiles(sourceDirectory.DirPath).Length);
+            Assert.Equal(
+                ["First (100.00%)", "Others (50.00%)", "Others (100.00%)"],
+                ioServiceMock.Invocations
+                    .Where(i => i.Method.Name == nameof(IIoService.WriteProgress))
+                    .Select(i => string.Join(' ', ((string)i.Arguments[0]!).Split(' ')[..2])));
         }
 
         [Theory]
