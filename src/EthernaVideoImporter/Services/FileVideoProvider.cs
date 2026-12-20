@@ -88,18 +88,15 @@ namespace Etherna.VideoImporter.Services
         /// </summary>
         /// <param name="name">The name of the text, in the question</param>
         /// <param name="optionName">The option giving the text, which an input with no answer is told</param>
-        /// <param name="cancellationToken">The cancellation of the run, canceling the question once answered</param>
+        /// <param name="cancellationToken">The cancellation of the run, which stops the wait for the answer</param>
         /// <exception cref="CommandLineException">The input ends before an answer: the text has to come from the
         /// args</exception>
         private string ReadText(string name, string optionName, CancellationToken cancellationToken)
         {
             string? text;
             do
-            {
-                ioService.WriteLine($"Write the {name} of the video:");
-                text = ioService.ReadLine();
-                cancellationToken.ThrowIfCancellationRequested();
-            } while (text is not null && string.IsNullOrWhiteSpace(text));
+                text = ioService.ReadLine($"Write the {name} of the video:", cancellationToken);
+            while (text is not null && string.IsNullOrWhiteSpace(text));
 
             return text ?? throw new CommandLineException(
                 $"The input ended before the {name} of the video: give it with {optionName}.");

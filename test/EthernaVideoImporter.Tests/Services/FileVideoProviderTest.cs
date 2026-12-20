@@ -166,7 +166,7 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             //a blank answer is asked again
             ioServiceMock
-                .SetupSequence(io => io.ReadLine())
+                .SetupSequence(io => io.ReadLine(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns("")
                 .Returns("  ")
                 .Returns("My title")
@@ -181,8 +181,12 @@ namespace Etherna.VideoImporter.Services
             var metadata = Assert.Single(result.VideosMetadata);
             Assert.Equal("My description", metadata.Description);
             Assert.Equal("My title", metadata.Title);
-            ioServiceMock.Verify(io => io.WriteLine("Write the title of the video:"), Times.Exactly(3));
-            ioServiceMock.Verify(io => io.WriteLine("Write the description of the video:"), Times.Once);
+            ioServiceMock.Verify(
+                io => io.ReadLine("Write the title of the video:", TestContext.Current.CancellationToken),
+                Times.Exactly(3));
+            ioServiceMock.Verify(
+                io => io.ReadLine("Write the description of the video:", TestContext.Current.CancellationToken),
+                Times.Once);
         }
 
         [Fact]
@@ -329,17 +333,23 @@ namespace Etherna.VideoImporter.Services
         public async Task GetVideosMetadataAsync_StopsAskingWhenTheRunIsCanceled()
         {
             // Setup.
-            //the answer can't be stopped: the cancellation takes effect once it is given
+            //the question waits with the cancellation of the run, which stops the wait for its answer
             using var cancellationTokenSource = new CancellationTokenSource();
             ioServiceMock
-                .Setup(io => io.ReadLine())
-                .Callback(() => cancellationTokenSource.Cancel())
-                .Returns("My title");
+                .Setup(io => io.ReadLine(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, CancellationToken cancellationToken) =>
+                {
+                    cancellationTokenSource.Cancel();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return "My title";
+                });
 
             // Assert.
             await Assert.ThrowsAsync<OperationCanceledException>(
                 () => videoProvider.GetVideosMetadataAsync(new FileVideoSource(videoPath), cancellationTokenSource.Token));
-            ioServiceMock.Verify(io => io.WriteLine("Write the description of the video:"), Times.Never);
+            ioServiceMock.Verify(
+                io => io.ReadLine("Write the description of the video:", It.IsAny<CancellationToken>()),
+                Times.Never);
         }
 
         [Theory]
@@ -372,7 +382,7 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             //a mistake of the args: its message is meant for the user
-            ioServiceMock.Setup(io => io.ReadLine()).Returns((string?)null);
+            ioServiceMock.Setup(io => io.ReadLine(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns((string?)null);
             var source = new FileVideoSource(videoPath, title);
 
             // Assert.
@@ -426,7 +436,7 @@ namespace Etherna.VideoImporter.Services
         /// </summary>
         private async Task<FileVideoMetadata> ListFetchedVideoAsync(string videoUri, string? thumbnailUri = null)
         {
-            ioServiceMock.Setup(io => io.ReadLine()).Returns("My text");
+            ioServiceMock.Setup(io => io.ReadLine(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns("My text");
             var metadata = Assert.IsType<FileVideoMetadata>(Assert.Single((await videoProvider.GetVideosMetadataAsync(
                 new FileVideoSource(videoUri, ThumbnailUri: thumbnailUri),
                 TestContext.Current.CancellationToken)).VideosMetadata));
