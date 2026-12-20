@@ -216,9 +216,12 @@ namespace Etherna.VideoImporter.Services
                     thumbnail.Width,
                     TryParseReference(thumbnail.File)));
 
-            var audioRenditions = receipt.AudioRenditions.Select(r => new HlsAudioRendition(
-                BuildFile(r.Playlist),
-                r.MediaFiles.Select(BuildFile).ToArray())).ToArray();
+            var renditions = receipt.Renditions.Select(r => new HlsRendition(
+                BuildFile(r.Stream.Playlist),
+                r.Stream.MediaFiles.Select(BuildFile).ToArray(),
+                r.Type,
+                r.Name,
+                r.Language)).ToArray();
 
             return new SourceVideo(
                 videoMetadata,
@@ -234,8 +237,15 @@ namespace Etherna.VideoImporter.Services
                         v.Height,
                         v.Width,
                         v.Codecs,
-                        v.AudioRendition is null ? null : audioRenditions[v.AudioRendition.Value])).ToArray(),
-                    audioRenditions));
+                        v.AudioRendition is null ? null : renditions[v.AudioRendition.Value])).ToArray(),
+                    receipt.AudioVariants.Select(v => new HlsAudioVariant(
+                        BuildFile(v.Stream.Playlist),
+                        v.Stream.MediaFiles.Select(BuildFile).ToArray(),
+                        v.Codecs)).ToArray(),
+                    renditions,
+                    receipt.IFramePlaylists.Select(p => new HlsIFramePlaylist(
+                        BuildFile(p.Playlist),
+                        p.MediaFiles.Select(BuildFile).ToArray())).ToArray()));
         }
 
         private static VideoReceiptDto BuildVideoReceipt(
@@ -268,13 +278,25 @@ namespace Etherna.VideoImporter.Services
 
             return new VideoReceiptDto
             {
-                AudioRenditions = encoding.AudioRenditions.Select(r => BuildStream(r.PlaylistFile, r.MediaFiles)).ToArray(),
+                AudioVariants = encoding.AudioVariants.Select(v => new ReceiptAudioVariantDto
+                {
+                    Codecs = v.Codecs,
+                    Stream = BuildStream(v.PlaylistFile, v.MediaFiles)
+                }).ToArray(),
                 ChunksCount = chunksCount,
                 Duration = encoding.Duration,
+                IFramePlaylists = encoding.IFramePlaylists.Select(p => BuildStream(p.PlaylistFile, p.MediaFiles)).ToArray(),
                 MasterPlaylist = BuildFile(
                     encoding.MasterFile,
                     Path.Combine(EncodedVideoDirectory.DirName, encoding.MasterFile.FileName)),
                 Origin = origin,
+                Renditions = encoding.Renditions.Select(r => new ReceiptRenditionDto
+                {
+                    Language = r.Language,
+                    Name = r.Name,
+                    Stream = BuildStream(r.PlaylistFile, r.MediaFiles),
+                    Type = r.Type
+                }).ToArray(),
                 Subtitles = video.SubtitleFiles.Select(s => new ReceiptSubtitleDto
                 {
                     File = BuildOtherFile(s),
@@ -293,7 +315,7 @@ namespace Etherna.VideoImporter.Services
                 {
                     AudioRendition = v.AudioRendition is null ?
                         null :
-                        encoding.AudioRenditions.ToList().IndexOf(v.AudioRendition),
+                        encoding.Renditions.ToList().IndexOf(v.AudioRendition),
                     Codecs = v.Codecs,
                     Height = v.Height,
                     Stream = BuildStream(v.EntryFile, v.MediaFiles),
@@ -334,7 +356,9 @@ namespace Etherna.VideoImporter.Services
 
         private static IEnumerable<ReceiptFileDto> GetVideoFiles(VideoReceiptDto receipt) =>
             receipt.Variants.Select(v => v.Stream)
-                .Concat(receipt.AudioRenditions)
+                .Concat(receipt.AudioVariants.Select(v => v.Stream))
+                .Concat(receipt.Renditions.Select(r => r.Stream))
+                .Concat(receipt.IFramePlaylists)
                 .SelectMany(s => s.MediaFiles.Prepend(s.Playlist))
                 .Prepend(receipt.MasterPlaylist);
 

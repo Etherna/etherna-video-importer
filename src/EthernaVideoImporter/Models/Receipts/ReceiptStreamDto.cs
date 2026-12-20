@@ -17,7 +17,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace Etherna.VideoImporter.Models.Receipts
 {
     /// <summary>
-    /// An HLS stream: its playlist, and the files it lists
+    /// An HLS stream: its playlist, and the files it lists. Another stream can list some of them too
     /// </summary>
     internal sealed class ReceiptStreamDto
     {

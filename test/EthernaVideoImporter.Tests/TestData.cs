@@ -65,12 +65,13 @@ namespace Etherna.VideoImporter
             IEnumerable<(int Height, int Width)> resolutions,
             TimeSpan? duration = null,
             int segmentsByVariant = 2,
-            bool withAudioRendition = false)
+            bool withAudioRendition = false,
+            bool withOtherStreams = false)
         {
             Directory.CreateDirectory(encodingDirectoryPath);
 
             // Create the audio rendition, with its initialization section and its segments.
-            List<HlsAudioRendition> audioRenditions = [];
+            List<HlsRendition> audioRenditions = [];
             if (withAudioRendition)
             {
                 var audioDirectoryPath = Path.Combine(encodingDirectoryPath, "audio");
@@ -92,7 +93,12 @@ namespace Etherna.VideoImporter
                     $"#EXTM3U\n#EXT-X-MAP:URI=\"{mediaFiles[0].FileName}\"\n" +
                     string.Concat(mediaFiles.Skip(1).Select(s => $"#EXTINF:6.0,\n{s.FileName}\n")) + "#EXT-X-ENDLIST\n");
 
-                audioRenditions.Add(new HlsAudioRendition(playlistFile, mediaFiles.ToArray()));
+                audioRenditions.Add(new HlsRendition(
+                    playlistFile,
+                    mediaFiles.ToArray(),
+                    HlsRenditionType.Audio,
+                    "audio_0",
+                    null));
             }
 
             // Create stream playlists with their segments.
@@ -123,6 +129,43 @@ namespace Etherna.VideoImporter
                     audioRenditions.SingleOrDefault()));
             }
 
+            // Create the streams that an encoding of the importer doesn't have.
+            /* A rendition with the subtitles, the audio rendition listed as a variant stream with the audio alone too, and
+             * an i-frame playlist, which lists the segments of the first variant by their parts. */
+            List<HlsAudioVariant> audioVariants = [];
+            List<HlsIFramePlaylist> iFramePlaylists = [];
+            List<HlsRendition> renditions = [.. audioRenditions];
+            if (withOtherStreams)
+            {
+                var subtitlesDirectoryPath = Path.Combine(encodingDirectoryPath, "subtitles");
+                Directory.CreateDirectory(subtitlesDirectoryPath);
+                var subtitlesSegment = CreateFile(
+                    uFileProvider,
+                    Path.Combine(subtitlesDirectoryPath, "0.vtt"),
+                    "WEBVTT\n\n00:00.000 --> 00:02.000\nHello\n");
+                renditions.Add(new HlsRendition(
+                    CreateFile(
+                        uFileProvider,
+                        Path.Combine(subtitlesDirectoryPath, "playlist.m3u8"),
+                        $"#EXTM3U\n#EXTINF:6.0,\n{subtitlesSegment.FileName}\n#EXT-X-ENDLIST\n"),
+                    [subtitlesSegment],
+                    HlsRenditionType.Subtitles,
+                    "English",
+                    "en"));
+
+                audioVariants.AddRange(audioRenditions.Select(r =>
+                    new HlsAudioVariant(r.PlaylistFile, r.MediaFiles.ToArray(), "mp4a.40.2")));
+
+                iFramePlaylists.Add(new HlsIFramePlaylist(
+                    CreateFile(
+                        uFileProvider,
+                        Path.Combine(encodingDirectoryPath, variants[0].QualityLabel, "iframes.m3u8"),
+                        "#EXTM3U\n#EXT-X-I-FRAMES-ONLY\n" +
+                        string.Concat(variants[0].MediaFiles.Select(s => $"#EXTINF:6.0,\n#EXT-X-BYTERANGE:4@0\n{s.FileName}\n")) +
+                        "#EXT-X-ENDLIST\n"),
+                    variants[0].MediaFiles.ToArray()));
+            }
+
             // Create master playlist.
             var audioGroup = withAudioRendition ? ",AUDIO=\"group_audio\"" : "";
             var masterFile = CreateFile(
@@ -132,15 +175,25 @@ namespace Etherna.VideoImporter
                 (withAudioRendition ?
                     "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"group_audio\",NAME=\"audio_0\",DEFAULT=YES,URI=\"audio/playlist.m3u8\"\n" :
                     "") +
+                (withOtherStreams ?
+                    "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",LANGUAGE=\"en\",URI=\"subtitles/playlist.m3u8\"\n" :
+                    "") +
                 string.Concat(variants.Select(v =>
-                    $"#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION={v.Width}x{v.Height},CODECS=\"{v.Codecs}\"{audioGroup}\n{v.QualityLabel}/playlist.m3u8\n")));
+                    $"#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION={v.Width}x{v.Height},CODECS=\"{v.Codecs}\"{audioGroup}\n{v.QualityLabel}/playlist.m3u8\n")) +
+                string.Concat(audioVariants.Select(v =>
+                    $"#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"{v.Codecs}\"{audioGroup}\naudio/playlist.m3u8\n")) +
+                (withOtherStreams ?
+                    $"#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=86000,URI=\"{variants[0].QualityLabel}/iframes.m3u8\"\n" :
+                    ""));
 
             return new HlsVideoEncoding(
                 duration ?? TimeSpan.FromSeconds(12),
                 encodingDirectoryPath,
                 masterFile,
                 variants.ToArray(),
-                audioRenditions.ToArray());
+                audioVariants.ToArray(),
+                renditions.ToArray(),
+                iFramePlaylists.ToArray());
         }
 
         public static IndexedVideo BuildIndexedVideo(

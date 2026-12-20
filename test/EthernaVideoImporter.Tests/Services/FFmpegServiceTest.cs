@@ -213,7 +213,7 @@ namespace Etherna.VideoImporter.Services
             Assert.All(
                 encoding.Variants,
                 v => Assert.NotEmpty(Assert.IsType<HlsVideoVariant>(v).MediaFiles));
-            var audioRendition = Assert.Single(encoding.AudioRenditions);
+            var audioRendition = Assert.Single(encoding.Renditions);
             //relative, as in a manifest: the path of a stream has the separator of the master playlist, also on Windows
             Assert.Equal(
                 Path.Combine("audio", "playlist.m3u8"),
@@ -311,7 +311,7 @@ namespace Etherna.VideoImporter.Services
                     .Select(s => s.UUri.OriginalUri));
             Assert.Equal(
                 $"{mainServer.BaseUrl}video/audio/playlist.m3u8",
-                Assert.Single(encoding.AudioRenditions).PlaylistFile.UUri.OriginalUri);
+                Assert.Single(encoding.Renditions).PlaylistFile.UUri.OriginalUri);
         }
 
         [FFmpegFact]
@@ -499,7 +499,7 @@ namespace Etherna.VideoImporter.Services
             //the H.264 fallback has the highest resolution up to 480p, and there is no audio rendition
             var encoding = Assert.IsType<HlsVideoEncoding>(result);
             Assert.Equal([(360, 640), (240, 428), (360, 640)], encoding.Variants.Select(v => (v.Height, v.Width)));
-            Assert.Empty(encoding.AudioRenditions);
+            Assert.Empty(encoding.Renditions);
             var masterPlaylist = await File.ReadAllTextAsync(
                 encoding.MasterFile!.UUri.OriginalUri,
                 TestContext.Current.CancellationToken);
@@ -591,7 +591,7 @@ namespace Etherna.VideoImporter.Services
             //audio, which is in its rendition
             var encoding = Assert.IsType<HlsVideoEncoding>(result);
             Assert.Equal([(240, 320), (240, 320)], encoding.Variants.Select(v => (v.Height, v.Width)));
-            Assert.Single(encoding.AudioRenditions);
+            Assert.Single(encoding.Renditions);
             foreach (var variant in encoding.Variants)
             {
                 var playlist = await File.ReadAllTextAsync(
@@ -755,7 +755,7 @@ namespace Etherna.VideoImporter.Services
             //one AAC rendition, in the directory the Dapp recognizes as audio only, with its initialization section. Its
             //path is relative, as in a manifest: it has the separator of the master playlist, also on Windows
             var encoding = Assert.IsType<HlsVideoEncoding>(result);
-            var audioRendition = Assert.Single(encoding.AudioRenditions);
+            var audioRendition = Assert.Single(encoding.Renditions);
             Assert.Equal(
                 Path.Combine("audio", "playlist.m3u8"),
                 Path.GetRelativePath(outputDirectory.DirPath, audioRendition.PlaylistFile.UUri.OriginalUri));
@@ -1061,8 +1061,8 @@ namespace Etherna.VideoImporter.Services
                 hlsEncoding.Variants.Select(v => (v.Height, v.Width, v.EntryFile.UUri.OriginalUri, v.TotalByteSize)));
 
             //with the audio rendition its variants share: without it the video would be published muted
-            var audioRendition = Assert.Single(Assert.IsType<HlsVideoEncoding>(encoding).AudioRenditions);
-            var reusedAudioRendition = Assert.Single(hlsEncoding.AudioRenditions);
+            var audioRendition = Assert.Single(Assert.IsType<HlsVideoEncoding>(encoding).Renditions);
+            var reusedAudioRendition = Assert.Single(hlsEncoding.Renditions);
             Assert.Equal(audioRendition.PlaylistFile.UUri.OriginalUri, reusedAudioRendition.PlaylistFile.UUri.OriginalUri);
             Assert.Equal(
                 audioRendition.MediaFiles.Select(f => f.UUri.OriginalUri),

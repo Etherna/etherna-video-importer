@@ -24,7 +24,8 @@ namespace Etherna.VideoImporter.Models.Domain
     /// An HLS video on Swarm. Its files have the reference they have there
     /// </summary>
     /// <param name="Encoding">The encoding that its master playlist tells, null for a stream alone</param>
-    /// <param name="Streams">Its streams, and then its audio renditions</param>
+    /// <param name="Streams">The streams of the playlists that its master playlist lists, each once: its variants, then
+    /// its variants with the audio alone, its renditions and its i-frame playlists</param>
     internal sealed record SwarmHlsVideo(
         HlsVideoEncoding? Encoding,
         IReadOnlyList<SwarmHlsStream> Streams)
@@ -37,6 +38,6 @@ namespace Etherna.VideoImporter.Models.Domain
 
         // Methods.
         public SwarmHlsStream GetStream(FileBase playlistFile) =>
-            Streams.Single(s => s.PlaylistFile == playlistFile);
+            Streams.Single(s => s.PlaylistFile.UUri.Equals(playlistFile.UUri));
     }
 }

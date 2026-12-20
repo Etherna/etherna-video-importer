@@ -104,7 +104,7 @@ namespace Etherna.VideoImporter.Utilities
             var videoEncoding = Assert.IsType<HlsVideoEncoding>(video.VideoEncoding);
             Assert.InRange(videoEncoding.Duration.TotalSeconds, 1.9, 2.2);
             Assert.Equal([(360, 640), (360, 640)], videoEncoding.Variants.Select(v => (v.Height, v.Width)));
-            Assert.Empty(videoEncoding.AudioRenditions);
+            Assert.Empty(videoEncoding.Renditions);
         }
 
         [FFmpegFact]
@@ -159,7 +159,7 @@ namespace Etherna.VideoImporter.Utilities
             Assert.Equal(projectDirectory.EncodedDirectory.VideoDir.DirPath, videoEncoding.EncodingDirectoryPath);
             Assert.InRange(videoEncoding.Duration.TotalSeconds, 1.9, 2.2);
             Assert.Equal([(360, 640), (360, 640)], videoEncoding.Variants.Select(v => (v.Height, v.Width)));
-            Assert.Single(videoEncoding.AudioRenditions);
+            Assert.Single(videoEncoding.Renditions);
 
             //the thumbnail of YouTube is encoded at every responsive width
             Assert.Equal([(480, 270), (960, 540), (1280, 720)], video.ThumbnailFiles.Select(t => (t.Width, t.Height)));
@@ -676,9 +676,9 @@ namespace Etherna.VideoImporter.Utilities
         /// </summary>
         private static IEnumerable<(string Path, long Size)> GetMediaFiles(HlsVideoEncoding encoding)
         {
-            Assert.Single(encoding.AudioRenditions);
+            Assert.Single(encoding.Renditions);
             return encoding.Variants.Cast<HlsVideoVariant>().SelectMany(v => v.MediaFiles.Prepend(v.EntryFile))
-                .Concat(encoding.AudioRenditions.SelectMany(r => r.MediaFiles.Prepend(r.PlaylistFile)))
+                .Concat(encoding.Renditions.SelectMany(r => r.MediaFiles.Prepend(r.PlaylistFile)))
                 .Select(f => (Path.GetRelativePath(encoding.EncodingDirectoryPath!, f.UUri.OriginalUri), f.ByteSize));
         }
 

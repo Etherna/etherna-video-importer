@@ -226,6 +226,120 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Theory]
+        [InlineData( //a video rendition is not something that the importer publishes
+            "#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"angles\",NAME=\"Wide\",URI=\"other/playlist.m3u8\"\n",
+            "",
+            "it has a video rendition beside its streams")]
+        [InlineData( //a stream with the audio alone has to be in the audio that every player plays
+            "",
+            "#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\"\nother/playlist.m3u8\n",
+            "its audio is in opus")]
+        [InlineData( //the subtitles are published as they are
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",URI=\"other/playlist.m3u8\"\n",
+            "",
+            null)]
+        public async Task DownloadAsync_EncodesAVideoWithAnotherPlaylistThatCanNotBePublished(
+            string renditionTag,
+            string streamTag,
+            string? expectedRequirement)
+        {
+            // Setup.
+            await CreateHlsFilesAsync(new()
+            {
+                ["master.m3u8"] =
+                    $"#EXTM3U\n{renditionTag}#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\n360p/playlist.m3u8\n{streamTag}",
+                ["360p/playlist.m3u8"] = "#EXTM3U\n" + EndedSegment,
+                ["360p/0.ts"] = "segment",
+                ["other/playlist.m3u8"] = "#EXTM3U\n" + EndedSegment,
+                ["other/0.ts"] = "segment of the other playlist"
+            });
+            streamsBySample["sample_1"] = [BuildAudioStream("opus")];
+
+            // Action.
+            var (_, isReferenced) = await DownloadAsync("master.m3u8");
+
+            // Assert.
+            VerifyRequirement(expectedRequirement, isReferenced);
+        }
+
+        [Fact]
+        public async Task DownloadAsync_ReferencesAVideoWithTheStreamsThatTheImporterDoesNotEncode()
+        {
+            // Setup.
+            //the subtitles, the audio rendition as a variant stream too, and an i-frame playlist, which lists the
+            //segments of its variant by their parts
+            TestData.BuildHlsVideoEncoding(
+                TestData.BuildUFileProvider(),
+                hlsPath,
+                [(360, 640)],
+                withAudioRendition: true,
+                withOtherStreams: true);
+            var reference = await fakeSwarm.AddDirectoryAsync(hlsPath);
+            var swarmHlsService = BuildSwarmHlsService();
+
+            // Action.
+            var hlsVideo = await swarmHlsService.TryReadAsync(
+                new SwarmUUri($"{reference}/master.m3u8"),
+                TestContext.Current.CancellationToken);
+            var (_, referencedEncoding) = await swarmHlsService.DownloadAsync(
+                hlsVideo!,
+                projectDirectory.SourceDirectory,
+                TestContext.Current.CancellationToken);
+
+            // Assert.
+            //each playlist is a stream of the video once: the one of the audio is of its rendition and of a variant
+            Assert.Equal(4, hlsVideo!.Streams.Count);
+
+            //the video is published as it is, with every playlist of its master playlist and the files they list
+            VerifyRequirement(null, referencedEncoding is not null);
+            Assert.Equal(
+                ["360p/playlist.m3u8", "audio/playlist.m3u8", "subtitles/playlist.m3u8", "360p/iframes.m3u8"],
+                referencedEncoding!.PlaylistFiles.Select(f => f.UUri.OriginalUri[(reference.ToString().Length + 1)..]));
+            Assert.Contains(referencedEncoding.MediaFiles, f => f.FileName == "0.vtt");
+            Assert.All(
+                referencedEncoding.PlaylistFiles.Concat(referencedEncoding.MediaFiles),
+                f => Assert.NotNull(f.SwarmReference));
+        }
+
+        [Theory]
+        [InlineData("", false)]
+        [InlineData("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"Italiano\",LANGUAGE=\"it\",URI=\"it/playlist.m3u8\"\n", true)]
+        [InlineData("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",URI=\"it/playlist.m3u8\"\n", true)]
+        public async Task DownloadAsync_WarnsOfTheRenditionsThatAnEncodingLeavesOut(
+            string otherRenditionTag,
+            bool isWarningExpected)
+        {
+            // Setup.
+            //a video to encode, since its stream is in a codec that the importer doesn't publish
+            await CreateHlsFilesAsync(new()
+            {
+                ["master.m3u8"] =
+                    "#EXTM3U\n" +
+                    "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"English\",LANGUAGE=\"en\",DEFAULT=YES,URI=\"en/playlist.m3u8\"\n" +
+                    otherRenditionTag +
+                    "#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360,AUDIO=\"aac\"\n360p/playlist.m3u8\n",
+                ["360p/playlist.m3u8"] = "#EXTM3U\n" + EndedSegment,
+                ["360p/0.ts"] = "segment",
+                ["en/playlist.m3u8"] = "#EXTM3U\n" + EndedSegment,
+                ["en/0.ts"] = "segment of the audio",
+                ["it/playlist.m3u8"] = "#EXTM3U\n" + EndedSegment,
+                ["it/0.ts"] = "segment of the other rendition"
+            });
+            streamsBySample["sample_0"] = [BuildVideoStream("hevc")];
+
+            // Action.
+            var (_, isReferenced) = await DownloadAsync("master.m3u8");
+
+            // Assert.
+            //only the best stream is copied, with the audio it plays with: what is left out is told
+            Assert.False(isReferenced);
+            ioServiceMock.Verify(
+                io => io.WriteErrorLine(It.Is<string>(line =>
+                    line.StartsWith("Warning: only the best stream of the video is encoded", StringComparison.Ordinal))),
+                isWarningExpected ? Times.Once() : Times.Never());
+        }
+
+        [Theory]
         [InlineData("360p/playlist", "360p/0")]
         [InlineData("360p/list.txt", "360p/0.aac")]
         public async Task DownloadAsync_ReferencesAVideoWhateverTheNamesOfItsFiles(string playlistUri, string segmentUri)
@@ -348,7 +462,7 @@ namespace Etherna.VideoImporter.Services
                 Times.Once);
             var encoding = Assert.IsType<HlsVideoEncoding>(video.VideoEncoding);
             Assert.InRange(encoding.Duration.TotalSeconds, 13.5, 14.5);
-            Assert.Single(encoding.AudioRenditions);
+            Assert.Single(encoding.Renditions);
             Assert.All(encoding.Variants, v => Assert.Null(v.EntryFile.SwarmReference));
         }
 
@@ -380,7 +494,7 @@ namespace Etherna.VideoImporter.Services
                 .BuildVideoAsync(publishedManifest, fakeSwarm.ChunkStore, TestContext.Current.CancellationToken);
             var publishedEncoding = Assert.IsType<HlsVideoEncoding>(publishedVideo.VideoEncoding);
             Assert.Equal(2, publishedEncoding.Variants.Count);
-            Assert.Single(publishedEncoding.AudioRenditions);
+            Assert.Single(publishedEncoding.Renditions);
             Assert.Equal(EncodingService.ThumbnailHeightResolutions.Length, publishedVideo.ThumbnailFiles.Count);
 
             var sourceFileReferences = await Task.WhenAll(
@@ -391,7 +505,7 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal(
                 sourceFileReferences.Order(),
                 publishedEncoding.Variants.Cast<HlsVideoVariant>().SelectMany(v => v.MediaFiles.Prepend(v.EntryFile))
-                    .Concat(publishedEncoding.AudioRenditions.SelectMany(r => r.MediaFiles.Prepend(r.PlaylistFile)))
+                    .Concat(publishedEncoding.Renditions.SelectMany(r => r.MediaFiles.Prepend(r.PlaylistFile)))
                     .Append(publishedEncoding.MasterFile)
                     .Select(f => f.SwarmReference!.Value.ToString())
                     .Order());

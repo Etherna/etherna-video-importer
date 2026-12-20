@@ -38,14 +38,20 @@ they are, and only a new video manifest, with the thumbnails, is uploaded. Those
 batch of who uploaded them, unless something keeps them: `--pin` pins them with the new manifest, and the log warns when
 it is not given. It needs:
 
-* a master playlist, with the files of the video in its directory, and playlists of streams that are ended, not
-  encrypted, and with a file for each segment;
+* a master playlist, with the files of the video in its directory, and playlists that are ended, not encrypted, and
+  with a file for each segment, but for the i-frame playlists, which list parts of the segments;
 * streams in H.264 or AV1, not interlaced, with 8 bit 4:2:0 pixels, and the audio in AAC;
 * an H.264 stream up to 480p, the one that every player can play, and the codecs of the streams declared in the master
-  playlist when some are in AV1.
+  playlist when some are in AV1;
+* no video rendition beside its streams.
 
-Any other one is downloaded, its best stream with its audio, and encoded as any other video. The log says what it misses.
-An encrypted video is refused.
+What its master playlist lists more is published with it: the audio of other languages, the streams with the audio
+alone, the subtitles and the i-frame playlists.
+
+Any other one is downloaded, its best stream with its audio, and encoded as any other video. The log says what it misses,
+and warns when the video has other renditions, as the audio of another language or the subtitles: the encoding leaves
+them out. A video is refused when it is encrypted, or when its master playlist doesn't tell whether a stream has a
+video: the stream declares neither its resolution, nor audio codecs alone, nor the playlist of an audio rendition.
 
 **A directory.** `evi import directory` imports every video file that a local directory holds (3gp, avi, flv, m2ts, m4v,
 mkv, mov, mp4, mpeg, mpg, mts, ogv, webm, wmv), without the hidden ones and the ones in its sub directories. A new video

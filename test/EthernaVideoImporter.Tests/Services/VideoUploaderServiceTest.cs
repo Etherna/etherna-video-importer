@@ -22,6 +22,7 @@ using Etherna.Sdk.Users.Index.Clients;
 using Etherna.SwarmSdk.Exceptions;
 using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
+using Etherna.SwarmSdk.Manifest;
 using Etherna.SwarmSdk.Models;
 using Etherna.SwarmSdk.Services;
 using Etherna.SwarmSdk.Stores;
@@ -381,7 +382,7 @@ namespace Etherna.VideoImporter.Services
                     ($"sources/hls/{v.QualityLabel}/playlist.m3u8", v.QualityLabel, v.Codecs, v.TotalByteSize)),
                 videoSource.Variants.Select(v =>
                     (v.Uri.ToString(), v.Variant.Quality, v.Variant.Codecs, v.Variant.TotalSourceSize)));
-            Assert.Empty(videoSource.AudioRenditions);
+            Assert.Empty(videoSource.AudioStreams);
             Assert.False(manifest.IsNsfw);
 
             Assert.NotNull(manifest.Thumbnail);
@@ -550,11 +551,59 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
+        public async Task UploadVideoAsync_PublishesEveryStreamOfAnHlsEncoding()
+        {
+            // Setup.
+            //with the subtitles, the audio rendition as a variant stream too, and an i-frame playlist of the segments of
+            //a variant
+            var video = await BuildHlsVideoAsync(withAudioRendition: true, withOtherStreams: true);
+            var encoding = Assert.IsType<HlsVideoEncoding>(video.VideoEncoding);
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await UploadAsync(videoUploaderService, video, false, false);
+
+            // Assert.
+            //every file is uploaded, the ones that more streams list once
+            Assert.All(encoding.PlaylistFiles.Concat(encoding.MediaFiles), f => Assert.NotNull(f.SwarmReference));
+            await VerifyAllChunksUploadedAsync();
+            foreach (var (streamName, times) in new[]
+                     {
+                         ("audio rendition", Times.Once()),
+                         ("subtitles rendition", Times.Once()),
+                         ("i-frame playlist", Times.Once()),
+                         ("audio variant", Times.Never()) //its files are the ones of the audio rendition
+                     })
+                ioServiceMock.Verify(io => io.WriteLine($"Creating chunks of {streamName} in progress..."), times);
+
+            //the manifest has each file at its path, and tells the audio once
+            var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
+                video.EthernaPermalinkReference!.Value,
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath),
+                TestContext.Current.CancellationToken);
+            Assert.Empty(publishedManifest.ValidationErrors);
+            var source = Assert.Single(publishedManifest.Manifest!.VideoSources).Metadata;
+            Assert.Equal(encoding.TotalByteSize, source.TotalSourceSize);
+            Assert.Equal("sources/hls/audio/playlist.m3u8", Assert.Single(source.AudioStreams).Uri.ToString());
+            foreach (var file in encoding.PlaylistFiles.Where(f => f.FileName == "iframes.m3u8")
+                         .Concat(encoding.Renditions.Last().MediaFiles.Prepend(encoding.Renditions.Last().PlaylistFile)))
+                Assert.Equal(
+                    file.SwarmReference,
+                    await SwarmAddressResolver.ResolveReferenceAsync(
+                        new SwarmAddress(
+                            video.EthernaPermalinkReference.Value,
+                            "sources/hls/" + Path.GetRelativePath(encoding.EncodingDirectoryPath!, file.UUri.OriginalUri)
+                                .Replace(Path.DirectorySeparatorChar, '/')),
+                        new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath),
+                        cancellationToken: TestContext.Current.CancellationToken));
+        }
+
+        [Fact]
         public async Task UploadVideoAsync_PublishesTheAudioRenditionInTheSourceOfTheManifest()
         {
             // Setup.
             var video = await BuildHlsVideoAsync(withAudioRendition: true);
-            var audioRendition = Assert.Single(Assert.IsType<HlsVideoEncoding>(video.VideoEncoding).AudioRenditions);
+            var audioRendition = Assert.Single(Assert.IsType<HlsVideoEncoding>(video.VideoEncoding).Renditions);
             var videoUploaderService = BuildVideoUploaderService();
 
             // Action.
@@ -574,7 +623,7 @@ namespace Etherna.VideoImporter.Services
                 TestContext.Current.CancellationToken);
             var manifest = publishedManifest.Manifest;
             Assert.NotNull(manifest);
-            var (audioUri, audioSource) = Assert.Single(Assert.Single(manifest.VideoSources).Metadata.AudioRenditions);
+            var (audioUri, audioSource) = Assert.Single(Assert.Single(manifest.VideoSources).Metadata.AudioStreams);
             Assert.Equal("sources/hls/audio/playlist.m3u8", audioUri.ToString());
             Assert.Equal(audioRendition.TotalByteSize, audioSource.TotalSourceSize);
         }
@@ -1625,14 +1674,16 @@ namespace Etherna.VideoImporter.Services
             VideoMetadataBase? metadata = null,
             int segmentsByVariant = 2,
             ThumbnailFile[]? thumbnails = null,
-            bool withAudioRendition = false)
+            bool withAudioRendition = false,
+            bool withOtherStreams = false)
         {
             var videoEncoding = TestData.BuildHlsVideoEncoding(
                 uFileProvider,
                 projectDirectory.EncodedDirectory.VideoDir.DirPath,
                 [(360, 640), (720, 1280)],
                 segmentsByVariant: segmentsByVariant,
-                withAudioRendition: withAudioRendition);
+                withAudioRendition: withAudioRendition,
+                withOtherStreams: withOtherStreams);
 
             SubtitleFile[] subtitles = [];
             if (withSubtitles)
@@ -1741,10 +1792,12 @@ namespace Etherna.VideoImporter.Services
                         yield return mediaFile;
             }
             if (hlsEncoding is not null)
-                foreach (var audioRendition in hlsEncoding.AudioRenditions)
+                foreach (var otherStream in hlsEncoding.Renditions
+                             .Concat<HlsStreamBase>(hlsEncoding.AudioVariants)
+                             .Concat(hlsEncoding.IFramePlaylists))
                 {
-                    yield return audioRendition.PlaylistFile;
-                    foreach (var mediaFile in audioRendition.MediaFiles)
+                    yield return otherStream.PlaylistFile;
+                    foreach (var mediaFile in otherStream.MediaFiles)
                         yield return mediaFile;
                 }
             foreach (var thumbnail in video.ThumbnailFiles)

@@ -92,6 +92,9 @@ namespace Etherna.VideoImporter.Services
                 // Copy the best stream, with the audio rendition it plays with.
                 var audioRendition = (video.Encoding?.BestVariant as HlsVideoVariant)?.AudioRendition;
                 var audioStream = audioRendition is null ? null : video.GetStream(audioRendition.PlaylistFile);
+                if (video.Encoding?.Renditions.Any(r => r != audioRendition) == true)
+                    ioService.WriteErrorLine(
+                        "Warning: only the best stream of the video is encoded, with the audio it plays with. Its other renditions, as the audio of another language or the subtitles, are left out");
                 await swarmFileDownloader.DownloadAsync(
                     [.. video.BestStream.MediaFiles.Values, .. audioStream?.MediaFiles.Values ?? []],
                     "Downloading HLS video",
@@ -154,18 +157,27 @@ namespace Etherna.VideoImporter.Services
             List<SwarmHlsStream> streams = [];
             if (masterPlaylist is not null)
             {
-                //some requests for each segment: one that fails doesn't fail the video
+                //some requests for each segment: one that fails doesn't fail the video. The master playlist is all that
+                //is known of the streams here: one that tells neither its resolution nor that it has the audio alone
+                //is refused
                 encoding = await ioService.RetryDownloadAsync(
                     () => hlsService.ParseVideoEncodingFromHlsMasterPlaylistFileAsync(
                         playlistFile,
                         videoAddress,
                         masterPlaylist,
+                        new Dictionary<string, (int Width, int Height)?>(),
                         chunkStore,
                         cancellationToken),
                     cancellationToken);
+
+                //each playlist once: more streams can list the same one
                 foreach (var (streamPlaylistFile, mediaFiles) in encoding.Variants.Cast<HlsVideoVariant>()
-                             .Select(v => (v.EntryFile, v.MediaFiles))
-                             .Concat(encoding.AudioRenditions.Select(r => (r.PlaylistFile, r.MediaFiles))))
+                             .Select(v => (PlaylistFile: v.EntryFile, v.MediaFiles))
+                             .Concat(encoding.AudioVariants
+                                 .Concat<HlsStreamBase>(encoding.Renditions)
+                                 .Concat(encoding.IFramePlaylists)
+                                 .Select(s => (s.PlaylistFile, s.MediaFiles)))
+                             .DistinctBy(s => s.PlaylistFile.UUri))
                     streams.Add(BuildStream(
                         streamPlaylistFile,
                         (await hlsService.TryParseHlsMediaPlaylistFromFileAsync(streamPlaylistFile, cancellationToken))!,
@@ -260,8 +272,14 @@ namespace Etherna.VideoImporter.Services
                 return "it is a stream alone, without a master playlist";
             if (video.Streams.Any(s => !s.Playlist.IsEnded))
                 return "it has a playlist without an end, as the one of a live";
-            if (video.Streams.Any(s => s.Playlist.HasByteRanges))
+            //but for an i-frame playlist, which lists the segments of its variant by their parts by its nature: no
+            //sample is taken from it, and a player that doesn't read it misses nothing
+            if (video.Streams.Any(s =>
+                    s.Playlist.HasByteRanges &&
+                    !encoding.IFramePlaylists.Any(p => p.PlaylistFile.UUri.Equals(s.PlaylistFile.UUri))))
                 return "its segments are parts of a file";
+            if (encoding.Renditions.Any(r => r.Type == HlsRenditionType.Video))
+                return "it has a video rendition beside its streams";
             if (video.Streams
                 .SelectMany(s => s.MediaFiles.Values.Prepend(s.PlaylistFile))
                 .Select(f => f.UUri.OriginalUri)
@@ -290,10 +308,14 @@ namespace Etherna.VideoImporter.Services
                 hasLightH264Stream |= videoStream.CodecName == H264CodecName &&
                                       Math.Min(variant.Height, variant.Width) <= FFmpegService.HlsFallbackMaxHeight;
             }
-            foreach (var audioRendition in encoding.AudioRenditions)
+            //the audio that plays alone: the audio renditions, and the streams with the audio alone
+            foreach (var audioPlaylistFile in encoding.Renditions.Where(r => r.Type == HlsRenditionType.Audio)
+                         .Concat<HlsStreamBase>(encoding.AudioVariants)
+                         .Select(s => s.PlaylistFile)
+                         .DistinctBy(f => f.UUri))
                 if (FindUnpublishableAudio(await GetSampleStreamsAsync(
                         video,
-                        audioRendition.PlaylistFile,
+                        audioPlaylistFile,
                         sourceDirectory,
                         cancellationToken)) is { } audioCodecName)
                     return $"its audio is in {audioCodecName}";

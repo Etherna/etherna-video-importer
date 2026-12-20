@@ -99,11 +99,13 @@ namespace Etherna.VideoImporter.Services
             Assert.NotEmpty(Directory.GetFiles(projectDirectory.ChunksDirectory.ContentDir.DirPath));
         }
 
-        [Fact]
-        public async Task CompleteContentChunksAsync_GivesAVideoThatPublishesTheSameManifest()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task CompleteContentChunksAsync_GivesAVideoThatPublishesTheSameManifest(bool withOtherStreams)
         {
             // Setup.
-            var video = await EncodeVideoAsync();
+            var video = await EncodeVideoAsync(withOtherStreams);
             await videoUploaderService.CreateContentChunksAsync(
                 video,
                 projectDirectory,
@@ -120,11 +122,20 @@ namespace Etherna.VideoImporter.Services
             Assert.NotSame(video, result);
             Assert.Same(videoMetadata, result.Metadata);
             var encoding = Assert.IsType<HlsVideoEncoding>(result.VideoEncoding);
-            var audioRendition = Assert.Single(encoding.AudioRenditions);
+            var audioRendition = encoding.Renditions.First();
             Assert.All(
                 encoding.Variants.Cast<HlsVideoVariant>(),
                 variant => Assert.Same(audioRendition, variant.AudioRendition));
             Assert.Equal(video.VideoEncoding.TotalByteSize, result.VideoEncoding.TotalByteSize);
+
+            //and with the streams that an encoding of the importer doesn't have, as their master playlist tells them
+            var videoEncoding = Assert.IsType<HlsVideoEncoding>(video.VideoEncoding);
+            Assert.Equal(
+                videoEncoding.Renditions.Select(r => (r.Type, r.Name, r.Language, r.PlaylistFile.FileName)),
+                encoding.Renditions.Select(r => (r.Type, r.Name, r.Language, r.PlaylistFile.FileName)));
+            Assert.Equal(videoEncoding.AudioVariants.Select(v => v.Codecs), encoding.AudioVariants.Select(v => v.Codecs));
+            Assert.Equal(videoEncoding.IFramePlaylists.Count, encoding.IFramePlaylists.Count);
+            Assert.Equal(withOtherStreams ? 1 : 0, encoding.IFramePlaylists.Count);
             Assert.Equal(manifestReference, await CreateManifestAsync(result));
         }
 
@@ -143,11 +154,13 @@ namespace Etherna.VideoImporter.Services
             Assert.True(projectDirectory.EncodedDirectory.VideoDir.Exists());
         }
 
-        [Fact]
-        public async Task CompleteEncodingAsync_GivesAVideoWithTheSameFiles()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task CompleteEncodingAsync_GivesAVideoWithTheSameFiles(bool withOtherStreams)
         {
             // Setup.
-            var video = await EncodeVideoAsync();
+            var video = await EncodeVideoAsync(withOtherStreams);
 
             // Action.
             await receiptService.CompleteEncodingAsync(video, SourceState, projectDirectory);
@@ -188,6 +201,25 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal((720, 30), (result.VideoMaxHeight, result.VideoFramerate));
             var subtitleTrack = Assert.Single(result.SubtitleTracks);
             Assert.Equal(("en", "English"), (subtitleTrack.LanguageCode, subtitleTrack.LanguageName));
+        }
+
+        [Theory]
+        [InlineData("subtitles/playlist.m3u8")]
+        [InlineData("subtitles/0.vtt")]
+        [InlineData("720p/iframes.m3u8")]
+        public async Task TryGetEncodedVideoAsync_WantsTheFilesOfEveryStream(string missingFile)
+        {
+            // Setup.
+            //the streams that an encoding of the importer doesn't have are of the video as the others
+            var video = await EncodeVideoAsync(withOtherStreams: true);
+            await receiptService.CompleteEncodingAsync(video, SourceState, projectDirectory);
+            File.Delete(Path.Combine([projectDirectory.EncodedDirectory.VideoDir.DirPath, .. missingFile.Split('/')]));
+
+            // Action.
+            var result = await receiptService.TryGetEncodedVideoAsync(videoMetadata, SourceState, projectDirectory);
+
+            // Assert.
+            Assert.Null(result);
         }
 
         [Theory]
@@ -350,7 +382,7 @@ namespace Etherna.VideoImporter.Services
         /// <summary>
         /// Write an encoded video in its directory, as the encoding does
         /// </summary>
-        private async Task<SourceVideo> EncodeVideoAsync()
+        private async Task<SourceVideo> EncodeVideoAsync(bool withOtherStreams = false)
         {
             var subtitlePath = Path.Combine(
                 projectDirectory.EncodedDirectory.SubtitlesDir.CreateDirectory().FullName,
@@ -375,7 +407,8 @@ namespace Etherna.VideoImporter.Services
                     projectDirectory.EncodedDirectory.VideoDir.DirPath,
                     [(720, 1280), (360, 640)],
                     TimeSpan.FromMilliseconds(12_345),
-                    withAudioRendition: true));
+                    withAudioRendition: true,
+                    withOtherStreams: withOtherStreams));
         }
 
         private async Task WriteDownloadAsync()

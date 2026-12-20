@@ -121,6 +121,12 @@ namespace Etherna.VideoImporter.Services
         public const int MinLibavformatMajorVersion = 63;
 
         /// <summary>
+        /// What the service knows of the streams of an encoding beside its master playlist: nothing, since FFmpeg
+        /// declares the resolution of every video stream it writes
+        /// </summary>
+        private static readonly Dictionary<string, (int Width, int Height)?> NoStreamResolutions = [];
+
+        /// <summary>
         /// The quantizer of the jpeg of a thumbnail, from 2 (the best) to 31: 6 gives about the size of a jpeg of
         /// quality 75
         /// </summary>
@@ -200,6 +206,7 @@ namespace Etherna.VideoImporter.Services
                         mainFile,
                         swarmAddress,
                         masterPlaylist,
+                        NoStreamResolutions,
                         chunkStore,
                         cancellationToken);
                 
@@ -585,6 +592,7 @@ namespace Etherna.VideoImporter.Services
                         masterFile,
                         null,
                         masterPlaylist,
+                        NoStreamResolutions,
                         chunkStore,
                         cancellationToken);
                 }

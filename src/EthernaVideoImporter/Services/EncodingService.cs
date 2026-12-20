@@ -103,7 +103,7 @@ namespace Etherna.VideoImporter.Services
             foreach (var variant in encodedVideo.Variants)
                 ioService.WriteLine($"Encoded video variant {variant.Width}x{variant.Height}, size: {variant.TotalByteSize} byte");
             if (encodedVideo is HlsVideoEncoding hlsEncoding)
-                foreach (var audioRendition in hlsEncoding.AudioRenditions)
+                foreach (var audioRendition in hlsEncoding.Renditions)
                     ioService.WriteLine($"Encoded audio rendition, size: {audioRendition.TotalByteSize} byte");
 
             return encodedVideo;

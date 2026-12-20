@@ -23,7 +23,7 @@ namespace Etherna.VideoImporter.Models.Receipts
         public required ReceiptStreamDto Stream { get; init; }
 
         /// <summary>
-        /// The position of the audio rendition of the variant among the ones of the video, null when it has none
+        /// The position of the audio rendition of the variant among the renditions of the video, null when it has none
         /// </summary>
         public required int? AudioRendition { get; init; }
     }

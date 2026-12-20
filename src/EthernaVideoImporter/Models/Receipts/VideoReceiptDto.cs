@@ -43,7 +43,13 @@ namespace Etherna.VideoImporter.Models.Receipts
         public required ReceiptVariantDto[] Variants { get; init; }
 
         [SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "A DTO")]
-        public required ReceiptStreamDto[] AudioRenditions { get; init; }
+        public required ReceiptAudioVariantDto[] AudioVariants { get; init; }
+
+        [SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "A DTO")]
+        public required ReceiptRenditionDto[] Renditions { get; init; }
+
+        [SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "A DTO")]
+        public required ReceiptStreamDto[] IFramePlaylists { get; init; }
 
         [SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "A DTO")]
         public required ReceiptThumbnailDto[] Thumbnails { get; init; }

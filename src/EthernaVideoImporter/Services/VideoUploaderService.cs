@@ -121,13 +121,28 @@ namespace Etherna.VideoImporter.Services
                 }
             }
 
-            //audio renditions of an HLS encoding, which its variants share: without them the video is muted
+            //the other streams of an HLS encoding, as the audio rendition that its variants share: without them the
+            //video misses what its master playlist lists, and is muted. A file that another stream lists too, as the
+            //segments of a variant in its i-frame playlist, is already in chunks
             if (hlsEncoding is not null)
-                foreach (var audioRendition in hlsEncoding.AudioRenditions.Where(r => r.PlaylistFile.SwarmReference is null))
+                foreach (var otherStream in hlsEncoding.Renditions
+                             .Concat<HlsStreamBase>(hlsEncoding.AudioVariants)
+                             .Concat(hlsEncoding.IFramePlaylists)
+                             .Where(s => s.PlaylistFile.SwarmReference is null))
                 {
-                    ioService.WriteLine($"Creating chunks of audio rendition in progress...");
+                    var streamName = otherStream switch
+                    {
+                        HlsAudioVariant => "audio variant",
+                        HlsIFramePlaylist => "i-frame playlist",
+                        HlsRendition { Type: HlsRenditionType.Audio } => "audio rendition",
+                        HlsRendition { Type: HlsRenditionType.Subtitles } => "subtitles rendition",
+                        HlsRendition => "video rendition",
+                        _ => throw new InvalidOperationException()
+                    };
+                    ioService.WriteLine($"Creating chunks of {streamName} in progress...");
 
-                    foreach (var file in audioRendition.MediaFiles.Prepend(audioRendition.PlaylistFile))
+                    foreach (var file in otherStream.MediaFiles.Prepend(otherStream.PlaylistFile)
+                                 .Where(f => f.SwarmReference is null))
                     {
                         await using var stream = await file.ReadToStreamAsync(cancellationToken);
                         file.SwarmReference = await chunkService.WriteDataChunksAsync(
