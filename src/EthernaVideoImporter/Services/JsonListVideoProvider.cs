@@ -114,7 +114,8 @@ namespace Etherna.VideoImporter.Services
         {
             // Read json list.
             var jsonMetadataUri = new BasicUUri(source, UUriKind.Local | UUriKind.OnlineAbsolute);
-            string jsonData = await uFileProvider.BuildNewUFile(jsonMetadataUri).ReadToStringAsync();
+            string jsonData = await uFileProvider.BuildNewUFile(jsonMetadataUri).ReadToStringAsync(
+                cancellationToken: cancellationToken);
             string jsonMetadataDirectoryAbsoluteUri = (jsonMetadataUri.TryGetParentDirectoryAsAbsoluteUri() ??
                 throw new InvalidOperationException("Must exist a parent directory")).OriginalUri;
 

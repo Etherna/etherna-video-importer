@@ -19,6 +19,12 @@ namespace Etherna.VideoImporter.Models.Receipts
         // Properties.
         public required int Height { get; init; }
         public required int Width { get; init; }
+        public required string? Codecs { get; init; }
         public required ReceiptStreamDto Stream { get; init; }
+
+        /// <summary>
+        /// The position of the audio rendition of the variant among the ones of the video, null when it has none
+        /// </summary>
+        public required int? AudioRendition { get; init; }
     }
 }

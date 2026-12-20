@@ -176,7 +176,11 @@ namespace Etherna.VideoImporter.Services
             ArgumentNullException.ThrowIfNull(mainFileUri);
 
             var mainFileAbsoluteUri = mainFileUri.ToAbsoluteUri();
-            var mainFile = await uFileProvider.BuildFileAsync(mainFileAbsoluteUri, swarmAddress, chunkStore);
+            var mainFile = await uFileProvider.BuildFileAsync(
+                mainFileAbsoluteUri,
+                swarmAddress,
+                chunkStore,
+                cancellationToken);
             var ffProbeResult = await GetVideoInfoAsync(mainFileAbsoluteUri.OriginalUri, cancellationToken);
             var duration = TimeSpan.FromTicks((long)(ffProbeResult.Format.Duration * TimeSpan.TicksPerSecond));
             
@@ -187,34 +191,16 @@ namespace Etherna.VideoImporter.Services
             
             switch (Path.GetExtension(mainFile.FileName).ToLowerInvariant())
             {
-                //hls
-                case ".m3u8":
-                {
-                    var masterPlaylist = await hlsService.TryParseHlsMasterPlaylistFromFileAsync(mainFile);
-                    
-                    //if is a master playlist
-                    if (masterPlaylist is not null) 
-                        return await hlsService.ParseVideoEncodingFromHlsMasterPlaylistFileAsync(
-                            duration,
-                            mainFile,
-                            swarmAddress,
-                            masterPlaylist,
-                            chunkStore);
-                    
-                    //else, this is a single stream playlist
-                    var variant = await hlsService.ParseVideoVariantFromHlsStreamPlaylistFileAsync(
+                //hls, from its master playlist. The playlist of a stream alone is as any other file that FFmpeg reads
+                case ".m3u8" when await hlsService.TryParseHlsMasterPlaylistFromFileAsync(
+                    mainFile,
+                    cancellationToken) is { } masterPlaylist:
+                    return await hlsService.ParseVideoEncodingFromHlsMasterPlaylistFileAsync(
                         mainFile,
                         swarmAddress,
-                        ffProbeResult.Streams.First(s => s.Height != 0).Height,
-                        ffProbeResult.Streams.First(s => s.Height != 0).Width,
-                        chunkStore);
-                    return new HlsVideoEncoding(
-                        duration,
-                        masterFileDirectory.OriginalUri,
-                        null,
-                        [variant],
-                        []);
-                }
+                        masterPlaylist,
+                        chunkStore,
+                        cancellationToken);
                 
                 //mp4
                 case ".mp4":
@@ -279,7 +265,8 @@ namespace Etherna.VideoImporter.Services
                     uFileProvider.BuildNewUFile(
                         new BasicUUri(outputFilePath, UUriKind.Local)),
                         subtitleTracks[i].Language.Name,
-                        subtitleTracks[i].Language.Code));
+                        subtitleTracks[i].Language.Code,
+                        cancellationToken: cancellationToken));
             }
 
             return encodedSubFiles.ToArray();
@@ -369,7 +356,8 @@ namespace Etherna.VideoImporter.Services
                     blurhash,
                     height,
                     ImageType.Jpeg,
-                    width));
+                    width,
+                    cancellationToken: cancellationToken));
             }
 
             return thumbnailFiles.ToArray();
@@ -587,22 +575,23 @@ namespace Etherna.VideoImporter.Services
                 {
                     //from the master playlist, which lists the streams with the audio rendition they share
                     var masterFile = await uFileProvider.BuildLocalFileAsync(
-                        masterPlaylistPath ?? throw new InvalidOperationException("Master playlist path can't be null here"));
-                    var masterPlaylist = await hlsService.TryParseHlsMasterPlaylistFromFileAsync(masterFile) ??
+                        masterPlaylistPath ?? throw new InvalidOperationException("Master playlist path can't be null here"),
+                        cancellationToken);
+                    var masterPlaylist = await hlsService.TryParseHlsMasterPlaylistFromFileAsync(masterFile, cancellationToken) ??
                                          throw new InvalidDataException($"{masterPlaylistPath} is not a master playlist");
                     return await hlsService.ParseVideoEncodingFromHlsMasterPlaylistFileAsync(
-                        duration,
                         masterFile,
                         null,
                         masterPlaylist,
-                        chunkStore);
+                        chunkStore,
+                        cancellationToken);
                 }
                 case VideoType.Mp4:
                 {
                     List<SingleFileVideoVariant> variants = [];
                     foreach (var varRef in outputVariantRefs)
                     {
-                        var variantFile = await uFileProvider.BuildLocalFileAsync(varRef.filePath);
+                        var variantFile = await uFileProvider.BuildLocalFileAsync(varRef.filePath, cancellationToken);
                         variants.Add(new SingleFileVideoVariant(variantFile, varRef.height, varRef.width));
                     }
                     return new Mp4VideoEncoding(

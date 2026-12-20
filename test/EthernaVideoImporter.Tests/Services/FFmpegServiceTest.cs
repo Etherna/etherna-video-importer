@@ -199,7 +199,7 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var ffMpegService = BuildFFmpegService();
             var encodedVideo = await EncodeAsync(ffMpegService, samples.VideoPath, VideoType.Hls, [720, 360]);
-            var masterPlaylistPath = encodedVideo.MasterFile!.UUri.OriginalUri;
+            var masterPlaylistPath = ((HlsVideoEncoding)encodedVideo).MasterFile.UUri.OriginalUri;
 
             // Action.
             var result = await DecodeAsync(ffMpegService, masterPlaylistPath);
@@ -235,14 +235,13 @@ namespace Etherna.VideoImporter.Services
             var result = await DecodeAsync(ffMpegService, streamPlaylistPath);
 
             // Assert.
-            var encoding = Assert.IsType<HlsVideoEncoding>(result);
+            //without a master playlist it is a file that FFmpeg reads, as any other
+            var encoding = Assert.IsType<UndefinedVideoEncoding>(result);
             Assert.Equal(Path.GetDirectoryName(streamPlaylistPath), encoding.EncodingDirectoryPath?.TrimEnd('/'));
-            Assert.Null(encoding.MasterFile);
-            Assert.Empty(encoding.AudioRenditions);
-            var variant = Assert.IsType<HlsVideoVariant>(Assert.Single(encoding.Variants));
+            Assert.InRange(encoding.Duration.TotalSeconds, 1.9, 2.2);
+            var variant = Assert.IsType<SingleFileVideoVariant>(Assert.Single(encoding.Variants));
             Assert.Equal((360, 640), (variant.Height, variant.Width));
             Assert.Equal("playlist.m3u8", variant.EntryFile.FileName);
-            Assert.NotEmpty(variant.MediaFiles);
         }
 
         [FFmpegFact]
@@ -258,7 +257,6 @@ namespace Etherna.VideoImporter.Services
             var encoding = Assert.IsType<Mp4VideoEncoding>(result);
             Assert.InRange(encoding.Duration.TotalSeconds, 1.9, 2.2);
             Assert.Equal(Path.GetDirectoryName(samples.VideoPath), encoding.EncodingDirectoryPath?.TrimEnd('/'));
-            Assert.Null(encoding.MasterFile);
 
             var variant = Assert.IsType<SingleFileVideoVariant>(Assert.Single(encoding.Variants));
             Assert.Equal(new FileInfo(samples.VideoPath).Length, variant.EntryFile.ByteSize);
@@ -909,7 +907,6 @@ namespace Etherna.VideoImporter.Services
             var encoding = Assert.IsType<Mp4VideoEncoding>(result);
             Assert.InRange(encoding.Duration.TotalSeconds, 1.9, 2.2);
             Assert.Equal(outputDirectory.DirPath, encoding.EncodingDirectoryPath);
-            Assert.Null(encoding.MasterFile);
             Assert.Equal([(720, 1280), (360, 640)], encoding.Variants.Select(v => (v.Height, v.Width)));
             Assert.Equal(
                 [Path.Combine(outputDirectory.DirPath, "720.mp4"), Path.Combine(outputDirectory.DirPath, "360.mp4")],

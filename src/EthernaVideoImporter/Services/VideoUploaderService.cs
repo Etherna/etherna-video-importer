@@ -81,12 +81,13 @@ namespace Etherna.VideoImporter.Services
                 projectDirectory.ChunksDirectory.ContentDir.CreateDirectory().FullName);
 
             //video source files, exclude already uploaded Swarm files
-            if (video.VideoEncoding.MasterFile is { SwarmReference: null })
+            var hlsEncoding = video.VideoEncoding as HlsVideoEncoding;
+            if (hlsEncoding is { MasterFile.SwarmReference: null })
             {
                 ioService.WriteLine($"Creating chunks of master playlist in progress...");
 
-                await using var stream = await video.VideoEncoding.MasterFile.ReadToStreamAsync();
-                video.VideoEncoding.MasterFile.SwarmReference = await chunkService.WriteDataChunksAsync(
+                await using var stream = await hlsEncoding.MasterFile.ReadToStreamAsync(cancellationToken);
+                hlsEncoding.MasterFile.SwarmReference = await chunkService.WriteDataChunksAsync(
                     chunksStore,
                     stream,
                     cancellationToken: cancellationToken);
@@ -96,7 +97,7 @@ namespace Etherna.VideoImporter.Services
                 ioService.WriteLine($"Creating chunks of {variant.QualityLabel} video variant in progress...");
                 
                 //common entry file
-                await using var stream = await variant.EntryFile.ReadToStreamAsync();
+                await using var stream = await variant.EntryFile.ReadToStreamAsync(cancellationToken);
                 variant.EntryFile.SwarmReference = await chunkService.WriteDataChunksAsync(
                     chunksStore,
                     stream,
@@ -108,7 +109,7 @@ namespace Etherna.VideoImporter.Services
                     case HlsVideoVariant hlsVariant:
                         foreach (var mediaFile in hlsVariant.MediaFiles)
                         {
-                            await using var mediaStream = await mediaFile.ReadToStreamAsync();
+                            await using var mediaStream = await mediaFile.ReadToStreamAsync(cancellationToken);
                             mediaFile.SwarmReference = await chunkService.WriteDataChunksAsync(
                                 chunksStore,
                                 mediaStream,
@@ -121,14 +122,14 @@ namespace Etherna.VideoImporter.Services
             }
 
             //audio renditions of an HLS encoding, which its variants share: without them the video is muted
-            if (video.VideoEncoding is HlsVideoEncoding hlsEncoding)
+            if (hlsEncoding is not null)
                 foreach (var audioRendition in hlsEncoding.AudioRenditions.Where(r => r.PlaylistFile.SwarmReference is null))
                 {
                     ioService.WriteLine($"Creating chunks of audio rendition in progress...");
 
                     foreach (var file in audioRendition.MediaFiles.Prepend(audioRendition.PlaylistFile))
                     {
-                        await using var stream = await file.ReadToStreamAsync();
+                        await using var stream = await file.ReadToStreamAsync(cancellationToken);
                         file.SwarmReference = await chunkService.WriteDataChunksAsync(
                             chunksStore,
                             stream,
@@ -140,7 +141,7 @@ namespace Etherna.VideoImporter.Services
             ioService.WriteLine($"Creating chunks of thumbnail in progress...");
             foreach (var thumbnailFile in video.ThumbnailFiles.Where(f => f.SwarmReference is null))
             {
-                await using var stream = await thumbnailFile.ReadToStreamAsync();
+                await using var stream = await thumbnailFile.ReadToStreamAsync(cancellationToken);
                 thumbnailFile.SwarmReference = await chunkService.WriteDataChunksAsync(
                     chunksStore,
                     stream,
@@ -151,7 +152,7 @@ namespace Etherna.VideoImporter.Services
             ioService.WriteLine($"Creating chunks of subtitles in progress...");
             foreach (var subtitleFile in video.SubtitleFiles.Where(f => f.SwarmReference is null))
             {
-                await using var stream = await subtitleFile.ReadToStreamAsync();
+                await using var stream = await subtitleFile.ReadToStreamAsync(cancellationToken);
                 subtitleFile.SwarmReference = await chunkService.WriteDataChunksAsync(
                     chunksStore,
                     stream,
@@ -221,7 +222,6 @@ namespace Etherna.VideoImporter.Services
                 }
             }
 
-            //new video manifest (at first without batchId. See: https://etherna.atlassian.net/browse/EVMS-8).
             //personal data
             var sourceIds = video.Metadata.BuildPublishedSourceIds(hasher, video.IndexedPersonalData);
             var personalData = new VideoManifestPersonalData(

@@ -216,6 +216,10 @@ namespace Etherna.VideoImporter.Services
                     thumbnail.Width,
                     TryParseReference(thumbnail.File)));
 
+            var audioRenditions = receipt.AudioRenditions.Select(r => new HlsAudioRendition(
+                BuildFile(r.Playlist),
+                r.MediaFiles.Select(BuildFile).ToArray())).ToArray();
+
             return new SourceVideo(
                 videoMetadata,
                 subtitleFiles.ToArray(),
@@ -228,10 +232,10 @@ namespace Etherna.VideoImporter.Services
                         BuildFile(v.Stream.Playlist),
                         v.Stream.MediaFiles.Select(BuildFile).ToArray(),
                         v.Height,
-                        v.Width)).ToArray(),
-                    receipt.AudioRenditions.Select(r => new HlsAudioRendition(
-                        BuildFile(r.Playlist),
-                        r.MediaFiles.Select(BuildFile).ToArray())).ToArray()));
+                        v.Width,
+                        v.Codecs,
+                        v.AudioRendition is null ? null : audioRenditions[v.AudioRendition.Value])).ToArray(),
+                    audioRenditions));
         }
 
         private static VideoReceiptDto BuildVideoReceipt(
@@ -240,7 +244,7 @@ namespace Etherna.VideoImporter.Services
             int? chunksCount,
             ProjectDirectory projectDirectory)
         {
-            if (video.VideoEncoding is not HlsVideoEncoding { MasterFile: { } masterFile } encoding)
+            if (video.VideoEncoding is not HlsVideoEncoding encoding)
                 throw new InvalidOperationException("A receipt is of a video encoded to HLS");
 
             ReceiptFileDto BuildFile(FileBase file) => new()
@@ -260,7 +264,7 @@ namespace Etherna.VideoImporter.Services
                 AudioRenditions = encoding.AudioRenditions.Select(r => BuildStream(r.PlaylistFile, r.MediaFiles)).ToArray(),
                 ChunksCount = chunksCount,
                 Duration = encoding.Duration,
-                MasterPlaylist = BuildFile(masterFile),
+                MasterPlaylist = BuildFile(encoding.MasterFile),
                 Origin = origin,
                 Subtitles = video.SubtitleFiles.Select(s => new ReceiptSubtitleDto
                 {
@@ -278,6 +282,10 @@ namespace Etherna.VideoImporter.Services
                 }).ToArray(),
                 Variants = encoding.Variants.Cast<HlsVideoVariant>().Select(v => new ReceiptVariantDto
                 {
+                    AudioRendition = v.AudioRendition is null ?
+                        null :
+                        encoding.AudioRenditions.ToList().IndexOf(v.AudioRendition),
+                    Codecs = v.Codecs,
                     Height = v.Height,
                     Stream = BuildStream(v.EntryFile, v.MediaFiles),
                     Width = v.Width

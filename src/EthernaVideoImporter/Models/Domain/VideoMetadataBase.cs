@@ -46,6 +46,11 @@ namespace Etherna.VideoImporter.Models.Domain
         public bool IsDataFetched => IsTextFetched &&
                                      _duration is not null;
         /// <summary>
+        /// True when the manifest of the video marks it as not safe for work. No source tells it: it is the marker of the
+        /// published video, when there is one
+        /// </summary>
+        public bool IsNsfw { get; set; }
+        /// <summary>
         /// True when title and description are known. They are enough to compare the video with an uploaded one
         /// </summary>
         public bool IsTextFetched => _description is not null &&

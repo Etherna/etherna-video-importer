@@ -110,7 +110,13 @@ namespace Etherna.VideoImporter
                     Path.Combine(variantDirectoryPath, "playlist.m3u8"),
                     "#EXTM3U\n" + string.Concat(segments.Select(s => $"#EXTINF:6.0,\n{s.FileName}\n")) + "#EXT-X-ENDLIST\n");
 
-                variants.Add(new HlsVideoVariant(playlistFile, segments.ToArray(), height, width));
+                variants.Add(new HlsVideoVariant(
+                    playlistFile,
+                    segments.ToArray(),
+                    height,
+                    width,
+                    $"avc1.{height},mp4a.40.2",
+                    audioRenditions.SingleOrDefault()));
             }
 
             // Create master playlist.
@@ -123,7 +129,7 @@ namespace Etherna.VideoImporter
                     "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"group_audio\",NAME=\"audio_0\",DEFAULT=YES,URI=\"audio/playlist.m3u8\"\n" :
                     "") +
                 string.Concat(variants.Select(v =>
-                    $"#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION={v.Width}x{v.Height}{audioGroup}\n{v.QualityLabel}/playlist.m3u8\n")));
+                    $"#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION={v.Width}x{v.Height},CODECS=\"{v.Codecs}\"{audioGroup}\n{v.QualityLabel}/playlist.m3u8\n")));
 
             return new HlsVideoEncoding(
                 duration ?? TimeSpan.FromSeconds(12),

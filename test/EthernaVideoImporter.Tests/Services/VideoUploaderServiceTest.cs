@@ -297,7 +297,8 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath),
+                TestContext.Current.CancellationToken);
             var manifest = publishedManifest.Manifest;
             Assert.NotNull(manifest);
             Assert.NotNull(manifest.Thumbnail);
@@ -325,7 +326,8 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath),
+                TestContext.Current.CancellationToken);
             Assert.Equal(TimeSpan.FromSeconds(12), video.VideoEncoding.Duration);
             Assert.Equal(TimeSpan.FromSeconds(12), publishedManifest.Manifest?.Duration);
         }
@@ -344,7 +346,8 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath),
+                TestContext.Current.CancellationToken);
             var manifest = publishedManifest.Manifest;
             Assert.NotNull(manifest);
 
@@ -368,18 +371,18 @@ namespace Etherna.VideoImporter.Services
                     null),
                 manifest.PersonalData);
 
+            //its source is the master playlist, with the streams that it lists
+            var (videoSourceUri, videoSource) = Assert.Single(manifest.VideoSources);
+            Assert.Equal("sources/hls/master.m3u8", videoSourceUri.ToString());
+            Assert.Equal(VideoType.Hls, videoSource.VideoType);
+            Assert.Equal(video.VideoEncoding.TotalByteSize, videoSource.TotalSourceSize);
             Assert.Equal(
-                [
-                    "sources/hls/master.m3u8",
-                    "sources/hls/360p/playlist.m3u8",
-                    "sources/hls/720p/playlist.m3u8"
-                ],
-                manifest.VideoSources.Select(s => s.Uri.ToString()));
-            Assert.All(manifest.VideoSources, s => Assert.Equal(VideoType.Hls, s.Metadata.VideoType));
-            Assert.Equal([null, "360p", "720p"], manifest.VideoSources.Select(s => s.Metadata.Quality));
-            Assert.Equal(
-                [0, .. video.VideoEncoding.Variants.Select(v => v.TotalByteSize)],
-                manifest.VideoSources.Select(s => s.Metadata.TotalSourceSize));
+                video.VideoEncoding.Variants.Cast<HlsVideoVariant>().Select(v =>
+                    ($"sources/hls/{v.QualityLabel}/playlist.m3u8", v.QualityLabel, v.Codecs, v.TotalByteSize)),
+                videoSource.Variants.Select(v =>
+                    (v.Uri.ToString(), v.Variant.Quality, v.Variant.Codecs, v.Variant.TotalSourceSize)));
+            Assert.Empty(videoSource.AudioRenditions);
+            Assert.False(manifest.IsNsfw);
 
             Assert.NotNull(manifest.Thumbnail);
             Assert.Equal(video.ThumbnailAspectRatio, manifest.Thumbnail.AspectRatio);
@@ -510,7 +513,8 @@ namespace Etherna.VideoImporter.Services
             //the new manifest is an update: created when the video was the first time, and updated now
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath),
+                TestContext.Current.CancellationToken);
             var manifest = publishedManifest.Manifest;
             Assert.NotNull(manifest);
 
@@ -546,7 +550,7 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
-        public async Task UploadVideoAsync_PublishesTheAudioRenditionAsASourceOfTheManifest()
+        public async Task UploadVideoAsync_PublishesTheAudioRenditionInTheSourceOfTheManifest()
         {
             // Setup.
             var video = await BuildHlsVideoAsync(withAudioRendition: true);
@@ -563,24 +567,16 @@ namespace Etherna.VideoImporter.Services
                 f => Assert.NotNull(f.SwarmReference));
             await VerifyAllChunksUploadedAsync();
 
-            //its playlist is a source after the variants, without quality: the Dapp plays it as audio only
+            //its playlist is listed by the source, with the size of its files
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath),
+                TestContext.Current.CancellationToken);
             var manifest = publishedManifest.Manifest;
             Assert.NotNull(manifest);
-            Assert.Equal(
-                [
-                    "sources/hls/master.m3u8",
-                    "sources/hls/360p/playlist.m3u8",
-                    "sources/hls/720p/playlist.m3u8",
-                    "sources/hls/audio/playlist.m3u8"
-                ],
-                manifest.VideoSources.Select(s => s.Uri.ToString()));
-            var audioSource = manifest.VideoSources.Last();
-            Assert.Equal(VideoType.Hls, audioSource.Metadata.VideoType);
-            Assert.Null(audioSource.Metadata.Quality);
-            Assert.Equal(audioRendition.TotalByteSize, audioSource.Metadata.TotalSourceSize);
+            var (audioUri, audioSource) = Assert.Single(Assert.Single(manifest.VideoSources).Metadata.AudioRenditions);
+            Assert.Equal("sources/hls/audio/playlist.m3u8", audioUri.ToString());
+            Assert.Equal(audioRendition.TotalByteSize, audioSource.TotalSourceSize);
         }
 
         [Fact]
@@ -1116,7 +1112,8 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath),
+                TestContext.Current.CancellationToken);
             Assert.NotNull(publishedManifest.Manifest);
             Assert.Equal(
                 ["sources/mp4/360.mp4", "sources/mp4/720.mp4"],
@@ -1161,11 +1158,15 @@ namespace Etherna.VideoImporter.Services
             await UploadAsync(videoUploaderService, video, false, false);
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                fakeSwarm.ChunkStore);
+                fakeSwarm.ChunkStore,
+                TestContext.Current.CancellationToken);
             var manifest = publishedManifest.Manifest!;
             var contentChunksCount = fakeSwarm.UploadedChunkHashes.Count;
 
-            var publishedVideo = await videoMappingService.BuildVideoAsync(publishedManifest, fakeSwarm.ChunkStore);
+            var publishedVideo = await videoMappingService.BuildVideoAsync(
+                publishedManifest,
+                fakeSwarm.ChunkStore,
+                TestContext.Current.CancellationToken);
             var rebuiltVideo = new SourceVideo(
                 new TestVideoMetadata(
                     videoProviderMock.Object,
@@ -1191,7 +1192,8 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var newPublishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 rebuiltVideo.EthernaPermalinkReference!.Value,
-                fakeSwarm.ChunkStore);
+                fakeSwarm.ChunkStore,
+                TestContext.Current.CancellationToken);
             var newManifest = newPublishedManifest.Manifest;
             Assert.NotNull(newManifest);
             Assert.NotEqual(publishedManifest.Reference, newPublishedManifest.Reference);
@@ -1609,7 +1611,8 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var publishedManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                 video.EthernaPermalinkReference!.Value,
-                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath));
+                new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath),
+                TestContext.Current.CancellationToken);
             var personalData = publishedManifest.Manifest?.PersonalData;
             Assert.Equal("built-from:indexed-source-video-id", personalData?.SourceVideoId);
             Assert.Equal("my-channel", personalData?.SourceChannelId);
@@ -1727,8 +1730,9 @@ namespace Etherna.VideoImporter.Services
 
         private static IEnumerable<FileBase> GetAllFiles(SourceVideo video)
         {
-            if (video.VideoEncoding.MasterFile is not null)
-                yield return video.VideoEncoding.MasterFile;
+            var hlsEncoding = video.VideoEncoding as HlsVideoEncoding;
+            if (hlsEncoding is not null)
+                yield return hlsEncoding.MasterFile;
             foreach (var variant in video.VideoEncoding.Variants)
             {
                 yield return variant.EntryFile;
@@ -1736,7 +1740,7 @@ namespace Etherna.VideoImporter.Services
                     foreach (var mediaFile in hlsVariant.MediaFiles)
                         yield return mediaFile;
             }
-            if (video.VideoEncoding is HlsVideoEncoding hlsEncoding)
+            if (hlsEncoding is not null)
                 foreach (var audioRendition in hlsEncoding.AudioRenditions)
                 {
                     yield return audioRendition.PlaylistFile;

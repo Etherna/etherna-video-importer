@@ -99,7 +99,8 @@ namespace Etherna.VideoImporter.Utilities
             await RetryAsync(
                 async () =>
                 {
-                    var byteSize = await uFileProvider.BuildNewUFile(fileUri).GetByteSizeAsync();
+                    var byteSize = await uFileProvider.BuildNewUFile(fileUri).GetByteSizeAsync(
+                        cancellationToken: cancellationToken);
                     await DownloadFileAsync(
                         fileUri,
                         byteSize,
@@ -144,7 +145,8 @@ namespace Etherna.VideoImporter.Utilities
             var temporaryFilePath = filePath + TemporaryFileExtension;
             try
             {
-                await using var swarmStream = (await uFileProvider.BuildNewUFile(fileUri).ReadToStreamAsync()).Stream;
+                await using var swarmStream = (await uFileProvider.BuildNewUFile(fileUri).ReadToStreamAsync(
+                    cancellationToken: cancellationToken)).Stream;
                 await using (var fileStream = new FileStream(temporaryFilePath, FileMode.Create, FileAccess.Write))
                 {
                     var buffer = new byte[BufferSize];
