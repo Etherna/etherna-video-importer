@@ -303,17 +303,26 @@ namespace Etherna.VideoImporter.Services
         public async Task GetVideosMetadataAsync_TakesAPathFromTheCurrentDirectory()
         {
             // Setup.
-            var relativePath = Path.GetRelativePath(Directory.GetCurrentDirectory(), videoPath);
+            //a file in the current directory: the temporary one can be on another disk, with no relative path to it
+            var relativePath = Path.GetRandomFileName() + ".mp4";
+            var absolutePath = Path.GetFullPath(relativePath);
+            await File.WriteAllBytesAsync(absolutePath, [], TestContext.Current.CancellationToken);
 
-            // Action.
-            var result = await videoProvider.GetVideosMetadataAsync(
-                new FileVideoSource(relativePath, "My title", "My description"),
-                TestContext.Current.CancellationToken);
+            try
+            {
+                // Action.
+                var result = await videoProvider.GetVideosMetadataAsync(
+                    new FileVideoSource(relativePath, "My title", "My description"),
+                    TestContext.Current.CancellationToken);
 
-            // Assert.
-            //the same video as with its absolute path
-            Assert.NotEqual(videoPath, relativePath);
-            Assert.Equal(videoPath, Assert.Single(result.VideosMetadata).SourceId);
+                // Assert.
+                //the same video as with its absolute path
+                Assert.Equal(absolutePath, Assert.Single(result.VideosMetadata).SourceId);
+            }
+            finally
+            {
+                File.Delete(absolutePath);
+            }
         }
 
         [Fact]

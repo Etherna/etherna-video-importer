@@ -186,8 +186,12 @@ namespace Etherna.VideoImporter
         /// Put the files of a local directory on the node, with their manifest
         /// </summary>
         public async Task<SwarmReference> AddDirectoryAsync(string directoryPath, string? indexFileName = null) =>
+            //with the paths that a manifest has on every system: SwarmSdk takes them with the separator of the system
             (await chunkService.UploadDirectoryAsync(
-                directoryPath,
+                Directory.GetFiles(directoryPath, "*", SearchOption.AllDirectories)
+                    .Select(p => Path.GetRelativePath(directoryPath, p).Replace(Path.DirectorySeparatorChar, '/'))
+                    .ToArray(),
+                path => File.OpenRead(Path.Combine(directoryPath, path)),
                 new Hasher(),
                 indexFileName,
                 chunkStore: ChunkStore)).Reference;
