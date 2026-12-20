@@ -45,8 +45,9 @@ namespace Etherna.VideoImporter
             IEnumerable<string>? sourceOldIds = null,
             Func<TestVideoMetadata, IIoService, Task<bool>>? fetchHandler = null,
             Func<VideoManifestPersonalData?, PublishedSourceIds>? buildPublishedSourceIdsHandler = null,
-            Func<VideoManifestPersonalData, bool>? isSourceOfHandler = null)
-            : base(videoProvider)
+            Func<VideoManifestPersonalData, bool>? isSourceOfHandler = null,
+            bool hasDefaultText = false)
+            : base(videoProvider, hasDefaultText: hasDefaultText)
         {
             this.buildPublishedSourceIdsHandler = buildPublishedSourceIdsHandler;
             this.fetchHandler = fetchHandler;

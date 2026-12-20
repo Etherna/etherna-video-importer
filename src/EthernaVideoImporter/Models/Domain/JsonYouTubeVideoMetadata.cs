@@ -24,7 +24,7 @@ namespace Etherna.VideoImporter.Models.Domain
         string? title,
         string? description,
         IEnumerable<string>? oldIds,
-        BasicUUri? thumbnailUri,
+        UUri? thumbnailUri,
         IYoutubeDownloader youtubeDownloader,
         string youtubeUrl,
         IVideoProvider videoProvider)
@@ -33,6 +33,6 @@ namespace Etherna.VideoImporter.Models.Domain
         // Properties.
         public override string SourceId { get; } = sourceId;
         public override IEnumerable<string> SourceOldIds { get; } = oldIds ?? [];
-        public BasicUUri? ThumbnailUri { get; } = thumbnailUri;
+        public UUri? ThumbnailUri { get; } = thumbnailUri;
     }
 }

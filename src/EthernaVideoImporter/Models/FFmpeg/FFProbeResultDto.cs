@@ -45,12 +45,22 @@ namespace Etherna.VideoImporter.Models.FFmpeg
             [JsonPropertyName("avg_frame_rate")]
             public string? AvgFrameRate { get; set; }
 
+            [JsonPropertyName("codec_name")]
+            public string? CodecName { get; set; }
+
             [JsonPropertyName("codec_type")]
             public string? CodecType { get; set; }
 
             public DispositionResult? Disposition { get; set; }
 
+            /// <summary>"progressive", or the order of the fields of an interlaced video</summary>
+            [JsonPropertyName("field_order")]
+            public string? FieldOrder { get; set; }
+
             public int Height { get; set; }
+
+            [JsonPropertyName("pix_fmt")]
+            public string? PixFmt { get; set; }
 
             public int Width { get; set; }
         }

@@ -18,7 +18,6 @@ using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Options;
 using Etherna.VideoImporter.Utilities;
-using Microsoft.Extensions.Options;
 using System.Threading;
 using System;
 using System.Collections.Generic;
@@ -33,15 +32,12 @@ namespace Etherna.VideoImporter.Services
 {
     internal sealed class YouTubeVideoProvider(
         IIoService ioService,
-        IOptions<YouTubeVideoProviderOptions> options,
+        YouTubeVideoProviderOptions options,
         IYoutubeDownloader youtubeDownloader)
-        : IVideoProvider
+        : IVideoProvider<IEnumerable<string>>
     {
         // Consts.
         public const string Name = "youtube";
-
-        // Fields.
-        private readonly YouTubeVideoProviderOptions options = options.Value;
 
         // Properties.
         public string PublishedSourceName => Name;
@@ -70,15 +66,15 @@ namespace Etherna.VideoImporter.Services
                 cancellationToken);
 
         public async Task<SourceListing> GetVideosMetadataAsync(
-            IEnumerable<string> sourceUris,
+            IEnumerable<string> source,
             CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(sourceUris);
+            ArgumentNullException.ThrowIfNull(source);
 
             //a run with no source would find nothing, and take every published video as removed from the source
-            var sourceUrls = sourceUris.ToArray();
+            var sourceUrls = source.ToArray();
             if (sourceUrls.Length == 0)
-                throw new ArgumentException("Empty YouTube urls", nameof(sourceUris));
+                throw new ArgumentException("Empty YouTube urls", nameof(source));
 
             //the sources own their published videos also when they list none of them anymore
             List<string> channelIds = [];

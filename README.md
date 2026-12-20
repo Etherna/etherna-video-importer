@@ -7,7 +7,7 @@ Tool to import videos on Etherna from different sources.
 Download the package of your system from the [release page](https://github.com/Etherna/etherna-video-importer/releases), and extract it: it holds the `evi` executable alone, a native executable which runs with nothing else installed but FFmpeg and FFprobe 9 or newer, with the SVT-AV1 and x264 encoders.
 
 The videos of the Devcon Archive, imported before by `evid`, are imported by `devcon-import.sh` in this repository,
-a script over `evi json`.
+a script over `evi import json`.
 
 ### Setup FFmpeg and FFprobe
 To run the importer you need to download [FFmpeg and FFprobe](https://ffmpeg.org/download.html) 9 or newer locally, built with the SVT-AV1 (`libsvtav1`) and x264 (`libx264`) encoders, and copy them into a folder named `FFmpeg` beside the executable, install them globally, or specify their folder with `--ffmpeg-path`. On Windows take a "full" build, as the one of [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (`choco install ffmpeg-full`): the "essentials" one, which `choco install ffmpeg` installs, has no SVT-AV1.
@@ -15,13 +15,47 @@ To run the importer you need to download [FFmpeg and FFprobe](https://ffmpeg.org
 A video is encoded in HLS: AV1 variants at each height from 360p up to its own, an H.264 variant at the highest of those heights up to 480p for the players that can't decode AV1, and its audio once, in AAC, as a stream that the variants share and that plays alone.
 
 ### How to use
-The options go anywhere after `evi`: before or after the command, and among or after the sources too:
+`evi import` imports the videos of a source, with a command for each kind of source:
 
 ```
-evi --api-key <key> --ttl 180 youtube https://www.youtube.com/@my-channel
-evi json --dry path/to/list.json
-evi youtube https://www.youtube.com/@my-channel --remove-missing
+evi import youtube https://www.youtube.com/@my-channel --ttl 180
+evi import file path/to/video.mp4 --title "My video" --description "What my video is about"
+evi import directory path/to/videos --remove-missing
+evi import json path/to/list.json --dry
 ```
+
+An option goes anywhere after the command it is of: the ones of `evi` (the access to Etherna, the dry mode) also before
+`import`, the ones of `import` before or after the source, and among or after its args too.
+
+**A video file.** `evi import file` takes the path of a file, its url, or its address on Swarm
+(`bzz://REFERENCE[/PATH]`), which is read from the gateway the program works with. The title and the description that
+`--title` and `--description` don't give are asked on the terminal. The thumbnail is a frame of the video, unless
+`--thumbnail` gives one.
+
+**An HLS video on Swarm** is imported from its playlist, as `bzz://REFERENCE/sources/hls/master.m3u8` for the ones that
+Etherna publishes. When it already is what `evi` would publish, it is published by reference: its streams stay where
+they are, and only a new video manifest, with the thumbnails, is uploaded. Those streams last as long as the postage
+batch of who uploaded them, unless something keeps them: `--pin` pins them with the new manifest, and the log warns when
+it is not given. It needs:
+
+* a master playlist, with the files of the video in its directory, and playlists of streams that are ended, not
+  encrypted, and with a file for each segment;
+* streams in H.264 or AV1, not interlaced, with 8 bit 4:2:0 pixels, and the audio in AAC;
+* an H.264 stream up to 480p, the one that every player can play, and the codecs of the streams declared in the master
+  playlist when some are in AV1.
+
+Any other one is downloaded, its best stream with its audio, and encoded as any other video. The log says what it misses.
+An encrypted video is refused.
+
+**A directory.** `evi import directory` imports every video file that a local directory holds (3gp, avi, flv, m2ts, m4v,
+mkv, mov, mp4, mpeg, mpg, mts, ogv, webm, wmv), without the hidden ones and the ones in its sub directories. A new video
+takes the name of its file as title, with no description, while a video already published keeps its own: give them with
+`evi import file` on the same file. With `--remove-missing` the published videos of the directory whose file is no more
+there are removed from the index, and not the ones of another directory. A directory without video files is refused, as
+the one of a disk that is not mounted.
+
+A local file is known by its absolute path: a run on it, alone or with its directory, finds the video it published,
+while the same file in another place is a new video. A file changed in its place is uploaded again with `--force`.
 
 **EthernaVideoImporter's help**
 ```
@@ -31,16 +65,39 @@ Tool to import videos on Etherna from different sources
 Usage:  evi [OPTIONS] COMMAND
 
 Commands:
-  json       Import from json video list (see 'evi json --help' for its format)
-  youtube    Import from multiple YouTube links. Supports videos, channels and playlists urls
+  import    Import videos on Etherna from a source
 
 Options:
-  -k, --api-key string                              Api Key (optional)
+  -k, --api-key string        Api Key (optional)
+  -i, --ignore-update         Ignore new version of EthernaVideoImporter
+      --dry                   Run in dry mode. Any action on swarm gateway or index is performed read-only
+      --bee-node              Use bee node as gateway
+      --gateway-url string    Connect gateway with custom URL
+
+Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.
+You can find source code at: https://github.com/Etherna/etherna-video-importer
+
+Run 'evi -h' or 'evi --help' to print help.
+Run 'evi COMMAND -h' or 'evi COMMAND --help' for more information on a command.
+```
+
+**Help of the import command**
+```
+evi import
+Import videos on Etherna from a source
+
+Usage:  evi import [OPTIONS] COMMAND
+
+Commands:
+  directory    Import every video file of a local directory, each with the name of its file as title
+  file         Import a video file, local, online or on Swarm, asking for its title and description when not given
+  json         Import from json video list (see 'evi import json --help' for its format)
+  youtube      Import from multiple YouTube links. Supports videos, channels and playlists urls
+
+Options:
   -f, --ffmpeg-path string                          Path to FFmpeg folder (default: search to <app_dir>/FFmpeg or global install)
-  -i, --ignore-update                               Ignore new version of EthernaVideoImporter
   -a, --auto-purchase                               Accept automatically purchase of all batches
   -w, --write-file string                           Write the result of each video as a JSON line to a file, or to the standard output with '-'
-      --dry                                         Run in dry mode. Any action on swarm gateway or index is performed read-only
       --working-dir string                          Use custom working directory (default: etherna-video in the cache directory of the user)
       --yt-autogen-sub                              Import also YouTube autogenerated subtitles
       --yt-cookies string                           List of cookies to use with YouTube requests, divided by ';'
@@ -56,26 +113,27 @@ Options:
                                                     ffmpegbitratereduction: none, low, normal, high, extreme, insane
       --ffmpeg-preset ffmpegh264preset              Preset of the H.264 fallback stream (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: Medium
                                                     ffmpegh264preset: ultrafast, superfast, veryfast, faster, fast, medium, slow, slower, veryslow, placebo
-      --bee-node                                    Use bee node as gateway
-      --gateway-url string                          Connect gateway with custom URL
+
+Options of evi:
+  -k, --api-key string        Api Key (optional)
+  -i, --ignore-update         Ignore new version of EthernaVideoImporter
+      --dry                   Run in dry mode. Any action on swarm gateway or index is performed read-only
+      --bee-node              Use bee node as gateway
+      --gateway-url string    Connect gateway with custom URL
 
 Option requirements:
   --yt-cookies, --yt-cookies-file are mutual exclusive.
   --ttl has min value 2.
 
-Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.
-You can find source code at: https://github.com/Etherna/etherna-video-importer
-
-Run 'evi -h' or 'evi --help' to print help.
-Run 'evi COMMAND -h' or 'evi COMMAND --help' for more information on a command.
+Run 'evi import -h' or 'evi import --help' to print help.
 ```
 
-**Help of the json command, with the format of the list**
+**Help of the import of a json list, with the format of the list**
 ```
-evi json
-Import from json video list (see 'evi json --help' for its format)
+evi import json
+Import from json video list (see 'evi import json --help' for its format)
 
-Usage:  evi json [OPTIONS] LIST_URI
+Usage:  evi import json [OPTIONS] LIST_URI
 
 Arguments:
   LIST_URI string    Path or url of the json list of the videos to import
@@ -113,17 +171,14 @@ Json list format:
   ]
 
   Id field is mandatory, and is needed to trace same video through different executions. Each Id needs to be unique.
-  Source field is mandatory too. It is the path or the url of a video file, or the url of a YouTube video.
+  Source field is mandatory too. It is the path, the url or the Swarm address (bzz://REFERENCE[/PATH]) of a video file, or the url of a YouTube video.
   Title and Description are mandatory with a video file.
   A YouTube video is imported with its subtitles. It keeps its YouTube title, description and thumbnail where the list doesn't give them.
 
-Options of evi:
-  -k, --api-key string                              Api Key (optional)
+Options of evi import:
   -f, --ffmpeg-path string                          Path to FFmpeg folder (default: search to <app_dir>/FFmpeg or global install)
-  -i, --ignore-update                               Ignore new version of EthernaVideoImporter
   -a, --auto-purchase                               Accept automatically purchase of all batches
   -w, --write-file string                           Write the result of each video as a JSON line to a file, or to the standard output with '-'
-      --dry                                         Run in dry mode. Any action on swarm gateway or index is performed read-only
       --working-dir string                          Use custom working directory (default: etherna-video in the cache directory of the user)
       --yt-autogen-sub                              Import also YouTube autogenerated subtitles
       --yt-cookies string                           List of cookies to use with YouTube requests, divided by ';'
@@ -139,14 +194,19 @@ Options of evi:
                                                     ffmpegbitratereduction: none, low, normal, high, extreme, insane
       --ffmpeg-preset ffmpegh264preset              Preset of the H.264 fallback stream (https://trac.ffmpeg.org/wiki/Encode/H.264#Preset). Default: Medium
                                                     ffmpegh264preset: ultrafast, superfast, veryfast, faster, fast, medium, slow, slower, veryslow, placebo
-      --bee-node                                    Use bee node as gateway
-      --gateway-url string                          Connect gateway with custom URL
+
+Options of evi:
+  -k, --api-key string        Api Key (optional)
+  -i, --ignore-update         Ignore new version of EthernaVideoImporter
+      --dry                   Run in dry mode. Any action on swarm gateway or index is performed read-only
+      --bee-node              Use bee node as gateway
+      --gateway-url string    Connect gateway with custom URL
 
 Option requirements:
   --yt-cookies, --yt-cookies-file are mutual exclusive.
   --ttl has min value 2.
 
-Run 'evi json -h' or 'evi json --help' to print help.
+Run 'evi import json -h' or 'evi import json --help' to print help.
 ```
 
 ### Working directory
@@ -159,7 +219,7 @@ and one with its chunks waiting for the upload.
 (`$XDG_CACHE_HOME`, or `~/.cache`, on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows), or in the
 directory given with `--working-dir`. The directory of a video is deleted when the video is imported. When the
 import of a video fails, or the run stops, its directory is kept, and the next run goes on from the last step that was
-completed (the download from YouTube, the encoding, the chunks to upload), when the video and the encoding options are
+completed (the download from YouTube or from Swarm, the encoding, the chunks to upload), when the video and the encoding options are
 the same. The files of a step are deleted when the next ones don't need them, so a video whose encoding options change
 can have to be downloaded again. A YouTube video starts from the beginning when YouTube gives it in a better quality
 than the one downloaded, and a video read from an url always does. The postage batch bought for an upload that didn't
@@ -170,24 +230,24 @@ Two runs can share the working directory, but not a video: a run fails a video t
 
 ### Log, results and exit codes
 `evi` writes its log on the standard error, and leaves the standard output to the data: the help,
-and the results of `evi -w -`. The lines of the videos in progress are mixed as they are written, each one starting
+and the results of `evi import -w -`. The lines of the videos in progress are mixed as they are written, each one starting
 with its step and the number of its video, like `[encode #4]`. On a terminal, an area under the log keeps the progress
 of each step and the question confirming the purchase of a postage batch in view. The log of a run is kept in a file
 with `2>`:
 
 ```
-evi youtube https://www.youtube.com/@my-channel 2> import.log
+evi import youtube https://www.youtube.com/@my-channel 2> import.log
 ```
 
 With `-w`/`--write-file`, `evi` writes the result of each video as soon as it completes, in the order the videos
 complete, as a line of JSON
-([JSON Lines](https://jsonlines.org)): in a file, created or emptied when the run starts, so a run ending early
+([JSON Lines](https://jsonlines.org)): in a file, created or emptied when the import starts, so a run ending early
 leaves the results of what it did, or on the standard output with `-`, for a script to read while the log stays
 on the terminal:
 
 ```
-evi -w results.jsonl youtube https://www.youtube.com/@my-channel
-evi -w - --api-key <key> youtube https://www.youtube.com/@my-channel | jq -c 'select(.Outcome == "failed")'
+evi import -w results.jsonl youtube https://www.youtube.com/@my-channel
+evi import -w - --api-key <key> youtube https://www.youtube.com/@my-channel | jq -c 'select(.Outcome == "failed")'
 ```
 
 Every line has the same keys, in the same order, null when they don't apply:

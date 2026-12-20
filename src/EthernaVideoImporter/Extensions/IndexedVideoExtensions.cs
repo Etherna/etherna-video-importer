@@ -27,15 +27,17 @@ namespace Etherna.VideoImporter.Extensions
             ArgumentNullException.ThrowIfNull(indexedVideo);
             ArgumentNullException.ThrowIfNull(metadata);
             
-            //the ids of the source are up to date when a new manifest would give the same
+            //the ids of the source are up to date when a new manifest would give the same, as the text that replaces
+            //the published one: a default text doesn't
             if (indexedVideo.PersonalData is not { } personalData)
                 return false;
             var sourceIds = metadata.BuildPublishedSourceIds(hasher, personalData);
             return personalData.SourceVideoId == sourceIds.VideoId &&
                    personalData.SourceChannelId == sourceIds.ChannelId &&
                    personalData.SourcePlaylistId == sourceIds.PlaylistId &&
-                   indexedVideo.Title == metadata.Title &&
-                   indexedVideo.Description == metadata.Description;
+                   (metadata.HasDefaultText ||
+                    (indexedVideo.Title == metadata.Title &&
+                     indexedVideo.Description == metadata.Description));
         }
     }
 }

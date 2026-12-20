@@ -15,7 +15,7 @@
 using Etherna.CliHelper.Commands.Models;
 using System;
 
-namespace Etherna.VideoImporter.Commands.Evi
+namespace Etherna.VideoImporter.Commands.Evi.Import
 {
     internal sealed class JsonCommandArguments : CommandArgumentsBase
     {
@@ -54,7 +54,7 @@ namespace Etherna.VideoImporter.Commands.Evi
               ]
 
               Id field is mandatory, and is needed to trace same video through different executions. Each Id needs to be unique.
-              Source field is mandatory too. It is the path or the url of a video file, or the url of a YouTube video.
+              Source field is mandatory too. It is the path, the url or the Swarm address (bzz://REFERENCE[/PATH]) of a video file, or the url of a YouTube video.
               Title and Description are mandatory with a video file.
               A YouTube video is imported with its subtitles. It keeps its YouTube title, description and thumbnail where the list doesn't give them.
 

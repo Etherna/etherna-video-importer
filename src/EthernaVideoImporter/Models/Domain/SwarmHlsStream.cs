@@ -1,4 +1,4 @@
-// Copyright 2022-present Etherna SA
+﻿// Copyright 2022-present Etherna SA
 // This file is part of Etherna Video Importer.
 // 
 // Etherna Video Importer is free software: you can redistribute it and/or modify it under the terms of the
@@ -12,11 +12,20 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
-namespace Etherna.VideoImporter.Options
+using Etherna.Sdk.Tools.UniversalFiles;
+using Etherna.Sdk.Tools.Video.Models;
+using System.Collections.Generic;
+
+namespace Etherna.VideoImporter.Models.Domain
 {
-    internal class EthernaVideoImporterOptions
-    {
-        public string? ApiKey { get; set; }
-        public string? CustomWorkingDirectory { get; set; }
-    }
+    /// <summary>
+    /// A stream, or an audio rendition, of an HLS video on Swarm
+    /// </summary>
+    /// <param name="PlaylistFile">The file of its playlist</param>
+    /// <param name="Playlist">Its playlist</param>
+    /// <param name="MediaFiles">The files that the playlist lists, by their uri in it</param>
+    internal sealed record SwarmHlsStream(
+        FileBase PlaylistFile,
+        HlsMediaPlaylist Playlist,
+        IReadOnlyDictionary<string, FileBase> MediaFiles);
 }

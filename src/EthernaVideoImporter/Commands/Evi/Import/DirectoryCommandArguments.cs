@@ -13,25 +13,12 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Commands.Models;
-using Etherna.VideoImporter.Services;
-using System;
-using System.Threading;
-using System.Threading.Tasks;
 
-namespace Etherna.VideoImporter.Commands.Evi
+namespace Etherna.VideoImporter.Commands.Evi.Import
 {
-    [CommandDescription("Import from multiple YouTube links. Supports videos, channels and playlists urls")]
-    internal sealed class YouTubeCommand(
-        IEthernaVideoImporter importer,
-        YouTubeVideoProvider videoProvider)
-        : ImportCommandBase<YouTubeCommandArguments>(importer)
+    internal sealed class DirectoryCommandArguments : CommandArgumentsBase
     {
-        // Protected methods.
-        protected override async Task ExecuteAsync(string[] commandArgs, CancellationToken cancellationToken)
-        {
-            ArgumentNullException.ThrowIfNull(commandArgs);
-
-            await ImportAsync(videoProvider, Arguments.SourceUris.Values, cancellationToken);
-        }
+        // Arguments.
+        public CommandArgument<string> DirectoryPath { get; } = new("DIRECTORY", "Path of the directory of the video files to import");
     }
 }

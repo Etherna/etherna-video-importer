@@ -18,7 +18,7 @@ using System.Text.Json.Serialization;
 
 namespace Etherna.VideoImporter.Models.ResultDtos
 {
-    [JsonDerivedType(typeof(JsonSourceMetadataDto))]
+    [JsonDerivedType(typeof(FileSourceMetadataDto))]
     [JsonDerivedType(typeof(YouTubeSourceMetadataDto))]
     internal abstract class SourceMetadataDtoBase
     {

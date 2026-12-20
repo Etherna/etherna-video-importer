@@ -12,11 +12,17 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.CliHelper.Services;
 using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.UniversalFiles.Extensions;
 using Etherna.Sdk.Tools.Video.Models;
+using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Index.Models;
+using Etherna.SwarmSdk;
 using Etherna.SwarmSdk.Models;
+using Etherna.VideoImporter.Options;
+using Etherna.VideoImporter.Services;
+using Etherna.VideoImporter.Utilities;
 using Moq;
 using System;
 using System.Collections.Generic;
@@ -108,7 +114,13 @@ namespace Etherna.VideoImporter
                     Path.Combine(variantDirectoryPath, "playlist.m3u8"),
                     "#EXTM3U\n" + string.Concat(segments.Select(s => $"#EXTINF:6.0,\n{s.FileName}\n")) + "#EXT-X-ENDLIST\n");
 
-                variants.Add(new HlsVideoVariant(playlistFile, segments.ToArray(), height, width));
+                variants.Add(new HlsVideoVariant(
+                    playlistFile,
+                    segments.ToArray(),
+                    height,
+                    width,
+                    $"avc1.{height},mp4a.40.2",
+                    audioRenditions.SingleOrDefault()));
             }
 
             // Create master playlist.
@@ -121,7 +133,7 @@ namespace Etherna.VideoImporter
                     "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"group_audio\",NAME=\"audio_0\",DEFAULT=YES,URI=\"audio/playlist.m3u8\"\n" :
                     "") +
                 string.Concat(variants.Select(v =>
-                    $"#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION={v.Width}x{v.Height}{audioGroup}\n{v.QualityLabel}/playlist.m3u8\n")));
+                    $"#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION={v.Width}x{v.Height},CODECS=\"{v.Codecs}\"{audioGroup}\n{v.QualityLabel}/playlist.m3u8\n")));
 
             return new HlsVideoEncoding(
                 duration ?? TimeSpan.FromSeconds(12),
@@ -173,6 +185,28 @@ namespace Etherna.VideoImporter
 
         public static SwarmReference BuildReference(int seed) =>
             SwarmReference.FromString(seed.ToString("x64", CultureInfo.InvariantCulture));
+
+        public static SwarmFileDownloader BuildSwarmFileDownloader(
+            IUFileProvider? uFileProvider = null,
+            IIoService? ioService = null) =>
+            new(ioService ?? Mock.Of<IIoService>(), TimeProvider.System, uFileProvider ?? BuildUFileProvider());
+
+        public static SwarmHlsService BuildSwarmHlsService(
+            FakeSwarm? fakeSwarm = null,
+            IFFmpegService? ffMpegService = null,
+            IIoService? ioService = null,
+            SwarmHlsServiceOptions? options = null)
+        {
+            var uFileProvider = fakeSwarm?.BuildUFileProvider() ?? BuildUFileProvider();
+            return new SwarmHlsService(
+                ffMpegService ?? Mock.Of<IFFmpegService>(),
+                new HlsService(uFileProvider),
+                ioService ?? Mock.Of<IIoService>(),
+                options ?? new SwarmHlsServiceOptions(),
+                fakeSwarm?.ClientMock.Object ?? Mock.Of<ISwarmClient>(),
+                BuildSwarmFileDownloader(uFileProvider, ioService),
+                uFileProvider);
+        }
 
         public static IUFileProvider BuildUFileProvider() =>
             new UFileProvider(Mock.Of<IHttpClientFactory>());

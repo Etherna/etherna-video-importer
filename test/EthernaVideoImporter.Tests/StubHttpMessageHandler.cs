@@ -12,13 +12,23 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
-using Etherna.CliHelper.Commands.Models;
+using System;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 
-namespace Etherna.VideoImporter.Commands.Evi
+namespace Etherna.VideoImporter
 {
-    internal sealed class YouTubeCommandArguments : CommandArgumentsBase
+    /// <summary>
+    /// An http handler answering from memory, to put under a real client
+    /// </summary>
+    internal sealed class StubHttpMessageHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> buildResponseAsync)
+        : HttpMessageHandler
     {
-        // Arguments.
-        public CommandArgument<string> SourceUris { get; } = new("SOURCE_URI", "Url of a YouTube video, channel or playlist", isVariadic: true);
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            buildResponseAsync(request, cancellationToken);
     }
 }

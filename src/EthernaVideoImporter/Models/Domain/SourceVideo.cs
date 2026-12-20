@@ -30,6 +30,7 @@ namespace Etherna.VideoImporter.Models.Domain
         : Video(
             metadata.Title,
             metadata.Description,
+            metadata.IsNsfw,
             subtitleFiles,
             thumbnailFiles,
             videoEncoding)

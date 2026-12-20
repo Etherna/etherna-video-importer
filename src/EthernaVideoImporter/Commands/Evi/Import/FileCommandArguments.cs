@@ -1,4 +1,4 @@
-// Copyright 2022-present Etherna SA
+﻿// Copyright 2022-present Etherna SA
 // This file is part of Etherna Video Importer.
 // 
 // Etherna Video Importer is free software: you can redistribute it and/or modify it under the terms of the
@@ -12,14 +12,13 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
-using Etherna.VideoImporter.Models.Domain;
+using Etherna.CliHelper.Commands.Models;
 
-namespace Etherna.VideoImporter.Models.ResultDtos
+namespace Etherna.VideoImporter.Commands.Evi.Import
 {
-    internal sealed class JsonSourceMetadataDto : SourceMetadataDtoBase
+    internal sealed class FileCommandArguments : CommandArgumentsBase
     {
-        internal JsonSourceMetadataDto(JsonVideoMetadata jsonSource)
-            : base(jsonSource)
-        { }
+        // Arguments.
+        public CommandArgument<string> VideoUri { get; } = new("VIDEO_URI", "Path, url or Swarm address (bzz://REFERENCE[/PATH]) of the video file to import");
     }
 }

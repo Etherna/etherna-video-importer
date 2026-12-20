@@ -26,7 +26,7 @@ using Xunit;
 
 namespace Etherna.VideoImporter.Models.Domain
 {
-    public sealed class JsonVideoMetadataTest : IDisposable
+    public sealed class FileVideoMetadataTest : IDisposable
     {
         // Fields.
         private readonly Mock<IFFmpegService> ffMpegServiceMock = new();
@@ -35,7 +35,7 @@ namespace Etherna.VideoImporter.Models.Domain
         private readonly BasicUUri videoUri;
 
         // Constructor and dispose.
-        public JsonVideoMetadataTest()
+        public FileVideoMetadataTest()
         {
             videoUri = new BasicUUri(tempDirectory.GetPath("video.mp4"), UUriKind.LocalAbsolute);
         }
@@ -110,7 +110,7 @@ namespace Etherna.VideoImporter.Models.Domain
         }
 
         // Helpers.
-        private JsonVideoMetadata BuildMetadata() =>
+        private FileVideoMetadata BuildMetadata() =>
             new(
                 "my-id",
                 "My title",
@@ -119,6 +119,7 @@ namespace Etherna.VideoImporter.Models.Domain
                 videoUri,
                 null,
                 ffMpegServiceMock.Object,
+                TestData.BuildSwarmFileDownloader(),
                 Mock.Of<IVideoProvider>());
     }
 }

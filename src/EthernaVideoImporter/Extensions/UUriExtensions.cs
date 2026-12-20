@@ -19,20 +19,20 @@ using System.IO;
 
 namespace Etherna.VideoImporter.Extensions
 {
-    internal static class BasicUUriExtensions
+    internal static class UUriExtensions
     {
         // Methods.
         /// <summary>
-        /// The state of a file, the same while the file is: its path, its size and the time it was last written. An
-        /// online file says nothing more than its url
+        /// The state of a file, the same while the file is: the path, the size and the time it was last written of a
+        /// local one. An online file says nothing more than its url, and a file on Swarm never changes at its address
         /// </summary>
-        public static string ToFileState(this BasicUUri fileUri)
+        public static string ToFileState(this UUri fileUri)
         {
             ArgumentNullException.ThrowIfNull(fileUri);
 
             var absoluteUri = fileUri.ToAbsoluteUri();
             if (absoluteUri.UriKind != UUriKind.LocalAbsolute)
-                return absoluteUri.OriginalUri;
+                return absoluteUri.ToString();
 
             var fileInfo = new FileInfo(absoluteUri.OriginalUri);
             return string.Create(

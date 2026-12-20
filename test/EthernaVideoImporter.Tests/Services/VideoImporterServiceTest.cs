@@ -31,7 +31,6 @@ using Etherna.VideoImporter.Import.Steps;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Options;
-using Etherna.VideoImporter.Services;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using System;
@@ -42,9 +41,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
-namespace Etherna.VideoImporter
+namespace Etherna.VideoImporter.Services
 {
-    public sealed class EthernaVideoImporterTest : IDisposable
+    public sealed class VideoImporterServiceTest : IDisposable
     {
         // Consts.
         private static readonly PostageBatchId ExistingBatchId = PostageBatchId.FromString(new string('e', 64));
@@ -53,7 +52,7 @@ namespace Etherna.VideoImporter
         private static readonly SwarmReference ExistingManifestReference = TestData.BuildReference(1);
         private const string NewIndexId = "new-index-id";
         private const string SourceName = "test-source";
-        private static readonly string[] SourceUris = ["source-uri"];
+        private const string SourceUri = "source-uri";
         private static readonly SwarmReference UploadedManifestReference = TestData.BuildReference(2);
         private static readonly string UserEthAddress = TestData.OwnerAddress.ToString();
 
@@ -69,13 +68,13 @@ namespace Etherna.VideoImporter
             bool ProjectDirectoryExisted);
 
         // Fields.
-        private readonly Mock<IAppVersionService> appVersionServiceMock = new();
         private readonly Mock<ICleanerVideoService> cleanerVideoServiceMock = new();
         private readonly Mock<IEthernaUserIndexClient> ethernaIndexClientMock = new();
         private readonly Mock<IEthernaSignInService> ethernaSignInServiceMock = new();
         private readonly Hasher hasher = new();
         private readonly ImportOutcome importOutcome = new();
         private readonly Mock<IIoService> ioServiceMock = new();
+        private readonly VideoImporterServiceOptions options = new();
         private readonly Mock<IReceiptService> receiptServiceMock = new();
         private readonly List<string> reportCalls = [];
         private readonly List<VideoRemovalResult> reportedRemovals = [];
@@ -88,19 +87,15 @@ namespace Etherna.VideoImporter
         private readonly List<UploadCall> uploadCalls = [];
         private readonly Mock<IVideoManifestService> videoManifestServiceMock = new();
         private readonly Mock<IVideoMappingService> videoMappingServiceMock = new();
-        private readonly Mock<IVideoProvider> videoProviderMock = new();
+        private readonly Mock<IVideoProvider<string>> videoProviderMock = new();
         private readonly Mock<IVideoUploaderService> videoUploaderServiceMock = new();
         private readonly string workingDirectoryPath;
 
         // Constructor and dispose.
-        public EthernaVideoImporterTest()
+        public VideoImporterServiceTest()
         {
             workingDirectoryPath = tempDirectory.GetPath("working");
-
-            appVersionServiceMock.SetupGet(s => s.CurrentVersion).Returns(new Version(0, 4, 0, 0));
-            appVersionServiceMock
-                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync((new Version(0, 4, 0), "https://example.com/release"));
+            options.CustomWorkingDirectory = workingDirectoryPath;
 
             var authenticatedUserMock = new Mock<IEthernaOpenIdConnectClient>();
             authenticatedUserMock.Setup(u => u.GetEtherAddressAsync(It.IsAny<CancellationToken>())).ReturnsAsync(UserEthAddress);
@@ -313,6 +308,58 @@ namespace Etherna.VideoImporter
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
+        public async Task RunAsync_DoesNotImportAgainAVideoWhoseManifestMigrationIsCanceled(bool cancelsReadingTheManifest)
+        {
+            // Setup.
+            SetupSourceVideos(BuildSourceMetadata("source-1", "New title"));
+            SetupIndexedVideos(BuildIndexedVideo("source-1"));
+            await SetupMigrableManifestAsync();
+
+            using var cancellationTokenSource = new CancellationTokenSource();
+            if (cancelsReadingTheManifest)
+                videoManifestServiceMock
+                    .Setup(s => s.GetPublishedVideoManifestAsync(
+                        ExistingManifestReference,
+                        It.IsAny<IReadOnlyChunkStore>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns(async (SwarmReference _, IReadOnlyChunkStore _, CancellationToken cancellationToken) =>
+                    {
+                        await cancellationTokenSource.CancelAsync();
+                        throw new OperationCanceledException(cancellationToken);
+                    });
+            else
+                videoMappingServiceMock
+                    .Setup(m => m.BuildVideoAsync(
+                        It.IsAny<PublishedVideoManifest>(),
+                        It.IsAny<IReadOnlyChunkStore>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns(async (PublishedVideoManifest _, IReadOnlyChunkStore _, CancellationToken cancellationToken) =>
+                    {
+                        await cancellationTokenSource.CancelAsync();
+                        throw new OperationCanceledException(cancellationToken);
+                    });
+            var importer = BuildImporter();
+
+            // Action.
+            var exception = await Record.ExceptionAsync(
+                () => RunAsync(importer, cancellationToken: cancellationTokenSource.Token));
+
+            // Assert.
+            //a manifest whose read is canceled is not one that can't be read, which the full import replaces
+            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
+            videoProviderMock.Verify(
+                p => p.IsBetterQualityAvailableAsync(
+                    It.IsAny<VideoMetadataBase>(),
+                    It.IsAny<ProjectDirectory>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Never);
+            Assert.Empty(uploadCalls);
+            Assert.Empty(reportedResults);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
         public async Task RunAsync_DoesNotImportAgainAVideoWhoseManifestMigrationEndsTheSession(bool failsReadingTheManifest)
         {
             // Setup.
@@ -327,11 +374,17 @@ namespace Etherna.VideoImporter
             var readException = new SwarmChunksNotFoundException([], "chunks not found", sessionEndedException);
             if (failsReadingTheManifest)
                 videoManifestServiceMock
-                    .Setup(s => s.GetPublishedVideoManifestAsync(ExistingManifestReference, It.IsAny<IReadOnlyChunkStore>()))
+                    .Setup(s => s.GetPublishedVideoManifestAsync(
+                        ExistingManifestReference,
+                        It.IsAny<IReadOnlyChunkStore>(),
+                        It.IsAny<CancellationToken>()))
                     .ThrowsAsync(readException);
             else
                 videoMappingServiceMock
-                    .Setup(m => m.BuildVideoAsync(It.IsAny<PublishedVideoManifest>(), It.IsAny<IReadOnlyChunkStore>()))
+                    .Setup(m => m.BuildVideoAsync(
+                        It.IsAny<PublishedVideoManifest>(),
+                        It.IsAny<IReadOnlyChunkStore>(),
+                        It.IsAny<CancellationToken>()))
                     .ThrowsAsync(readException);
             var importer = BuildImporter();
 
@@ -797,53 +850,6 @@ namespace Etherna.VideoImporter
         }
 
         [Theory]
-        [InlineData(true, 1)]
-        [InlineData(false, 0)]
-        public async Task RunAsync_GoesOnWithANewVersionOnlyWhenUpdatesAreIgnored(bool ignoreAppUpdates, int expectedSignIns)
-        {
-            // Setup.
-            SetupSourceVideos(BuildSourceMetadata("source-1"));
-            appVersionServiceMock
-                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync((new Version(0, 4, 1), "https://example.com/release"));
-            var importer = BuildImporter();
-
-            // Action.
-            await RunAsync(importer, ignoreAppUpdates: ignoreAppUpdates);
-
-            // Assert.
-            ethernaSignInServiceMock.Verify(s => s.SignInAsync(It.IsAny<CancellationToken>()), Times.Exactly(expectedSignIns));
-            Assert.Equal(expectedSignIns, uploadCalls.Count);
-            ioServiceMock.Verify(
-                io => io.WriteLine(It.Is<string>(s => s.Contains("A new release is available: 0.4.1")), false),
-                Times.Once);
-
-            //a run stopping for the new version imports nothing, with the report started, and so emptied
-            Assert.Equal(!ignoreAppUpdates, importOutcome.IsStopped);
-            resultReporterServiceMock.Verify(r => r.StartReportAsync(), Times.Once);
-        }
-
-        [Fact]
-        public async Task RunAsync_GoesOnWhenTheLastVersionCanNotBeVerified()
-        {
-            // Setup.
-            SetupSourceVideos(BuildSourceMetadata("source-1"));
-            appVersionServiceMock
-                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new InvalidOperationException("GitHub unavailable"));
-            var importer = BuildImporter();
-
-            // Action.
-            await RunAsync(importer);
-
-            // Assert.
-            Assert.Single(uploadCalls);
-            ioServiceMock.Verify(
-                io => io.WriteErrorLine("Unable to verify last version on GitHub"),
-                Times.Once);
-        }
-
-        [Theory]
         [InlineData("0.3.11", "title", false)] //published by an old version
         [InlineData("0.4.0.0", "title", true)] //forced, while unchanged
         [InlineData("0.4.0.0", "New title", true)] //forced, while its manifest would be updated
@@ -915,6 +921,30 @@ namespace Etherna.VideoImporter
                 Times.Once);
         }
 
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task RunAsync_KeepsTheNsfwMarkerOfThePublishedVideo(bool forceVideoUpload, bool isNsfw)
+        {
+            // Setup.
+            //with the manifest alone updated, and with the video imported again
+            SetupSourceVideos(BuildSourceMetadata("source-1", "New title"));
+            SetupIndexedVideos(BuildIndexedVideo("source-1"));
+            await SetupMigrableManifestAsync(isNsfw);
+            var importer = BuildImporter();
+
+            // Action.
+            await RunAsync(importer, forceVideoUpload: forceVideoUpload);
+
+            // Assert.
+            Assert.Equal(isNsfw, Assert.Single(uploadCalls).Video.IsNsfw);
+            Assert.Equal(
+                forceVideoUpload,
+                Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults)).IsContentUploaded);
+        }
+
         [Fact]
         public async Task RunAsync_ImportsANewVideo()
         {
@@ -976,7 +1006,10 @@ namespace Etherna.VideoImporter
             var indexedVideo = BuildIndexedVideo("source-1");
             SetupIndexedVideos(indexedVideo);
             videoManifestServiceMock
-                .Setup(s => s.GetPublishedVideoManifestAsync(ExistingManifestReference, It.IsAny<IReadOnlyChunkStore>()))
+                .Setup(s => s.GetPublishedVideoManifestAsync(
+                    ExistingManifestReference,
+                    It.IsAny<IReadOnlyChunkStore>(),
+                    It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new KeyNotFoundException("chunk not found"));
             var importer = BuildImporter();
 
@@ -1200,7 +1233,6 @@ namespace Etherna.VideoImporter
             // Assert.
             Assert.Same(exception, runException);
             ethernaSignInServiceMock.VerifyNoOtherCalls();
-            appVersionServiceMock.Verify(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()), Times.Never);
             Assert.Empty(uploadCalls);
         }
 
@@ -1574,31 +1606,28 @@ namespace Etherna.VideoImporter
             Assert.StartsWith("Import stopped.", GetSummary(), StringComparison.Ordinal);
         }
 
-        [Fact]
-        public async Task RunAsync_StopsWhenCanceledWhileTheLastVersionIsVerified()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task RunAsync_KeepsTheTextOfAPublishedVideoWhoseSourceHasOnlyADefaultOne(bool forceVideoUpload)
         {
             // Setup.
-            using var cancellationTokenSource = new CancellationTokenSource();
-            SetupSourceVideos(BuildSourceMetadata("source-1"));
-            appVersionServiceMock
-                .Setup(s => s.GetLastVersionAsync(It.IsAny<CancellationToken>()))
-                .Returns(async (CancellationToken cancellationToken) =>
-                {
-                    await cancellationTokenSource.CancelAsync();
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return (new Version(0, 4, 0), "https://example.com/release");
-                });
+            SetupSourceVideos(new TestVideoMetadata(
+                videoProviderMock.Object, "source-1", "my-file", "", TimeSpan.FromSeconds(10), hasDefaultText: true));
+            SetupIndexedVideos(BuildIndexedVideo("source-1"));
+            SetupPublishedManifest();
             var importer = BuildImporter();
 
             // Action.
-            var exception = await Record.ExceptionAsync(
-                () => RunAsync(importer, cancellationToken: cancellationTokenSource.Token));
+            await RunAsync(importer, forceVideoUpload: forceVideoUpload);
 
             // Assert.
-            //a canceled run is not a version that can't be verified, and goes no further
-            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
-            ioServiceMock.Verify(io => io.WriteErrorLine("Unable to verify last version on GitHub"), Times.Never);
-            ethernaSignInServiceMock.VerifyNoOtherCalls();
+            //nothing to update without uploading the video again, whose new manifest has the text of the published one
+            var result = Assert.IsType<VideoImportResultSucceeded>(Assert.Single(reportedResults));
+            Assert.Equal(forceVideoUpload, result.IsManifestUploaded);
+            Assert.Equal(
+                forceVideoUpload ? [("title", "description")] : [],
+                uploadCalls.Select(c => (c.Video.Title, c.Video.Description)));
         }
 
         [Fact]
@@ -1716,7 +1745,7 @@ namespace Etherna.VideoImporter
         }
 
         [Fact]
-        public async Task RunAsync_WritesTheNoticesAroundTheLogWithoutTheTimeStamp()
+        public async Task RunAsync_WritesTheTitleOfAVideoWithoutTheTimeStamp()
         {
             // Setup.
             SetupSourceVideos(BuildSourceMetadata("source-1", "My title"));
@@ -1726,19 +1755,17 @@ namespace Etherna.VideoImporter
             await RunAsync(importer);
 
             // Assert.
-            //the io service stamps the lines of the log by default, these lines refuse it
-            ioServiceMock.Verify(
-                io => io.WriteLine(It.Is<string>(s => s.Contains("Etherna Video Importer (v")), false),
-                Times.Once);
+            //the io service stamps the lines of the log by default, this one refuses it
             ioServiceMock.Verify(io => io.WriteLine("Title: My title", false), Times.Once);
             ioServiceMock.Verify(io => io.WriteLine("Processing video #1 of #1. Source Id: source-1"), Times.Once);
         }
 
         // Helpers.
         //the steps are the real ones, over the mocked services
-        private EthernaVideoImporter BuildImporter(string? apiKey = null) =>
-            new(
-                appVersionServiceMock.Object,
+        private VideoImporterService BuildImporter(string? apiKey = null)
+        {
+            options.ApiKey = apiKey;
+            return new(
                 cleanerVideoServiceMock.Object,
                 ethernaIndexClientMock.Object,
                 ethernaSignInServiceMock.Object,
@@ -1760,13 +1787,10 @@ namespace Etherna.VideoImporter
                     new UploadStep(videoUploaderServiceMock.Object),
                     new UploadWaitingStep()),
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new EthernaVideoImporterOptions
-                {
-                    ApiKey = apiKey,
-                    CustomWorkingDirectory = workingDirectoryPath
-                }),
+                options,
                 resultReporterServiceMock.Object,
                 timeProvider);
+        }
 
         private IndexedVideo BuildIndexedVideo(
             string sourceId,
@@ -1843,26 +1867,26 @@ namespace Etherna.VideoImporter
         /// Run the import, canceled by the token of the test unless the test gives one
         /// </summary>
         private Task RunAsync(
-            EthernaVideoImporter importer,
+            VideoImporterService importer,
             bool removeUnrecognizedVideos = false,
             bool removeMissingVideosFromSource = false,
             bool forceVideoUpload = false,
             bool fundDownload = false,
             bool fundPinning = false,
             bool unpinRemovedVideos = false,
-            bool ignoreAppUpdates = false,
-            CancellationToken? cancellationToken = null) =>
-            importer.RunAsync(
+            CancellationToken? cancellationToken = null)
+        {
+            options.ForceVideoUpload = forceVideoUpload;
+            options.FundDownload = fundDownload;
+            options.FundPinning = fundPinning;
+            options.RemoveMissingVideosFromSource = removeMissingVideosFromSource;
+            options.RemoveUnrecognizedVideos = removeUnrecognizedVideos;
+            options.UnpinRemovedVideos = unpinRemovedVideos;
+            return importer.RunAsync(
                 videoProviderMock.Object,
-                SourceUris,
-                removeUnrecognizedVideos,
-                removeMissingVideosFromSource,
-                forceVideoUpload,
-                fundDownload,
-                fundPinning,
-                unpinRemovedVideos,
-                ignoreAppUpdates,
+                SourceUri,
                 cancellationToken ?? TestContext.Current.CancellationToken);
+        }
 
         private void RecordStepEvent(string stepEvent)
         {
@@ -1966,7 +1990,7 @@ namespace Etherna.VideoImporter
         }
 
         private async Task<(SubtitleFile Subtitle, ThumbnailFile Thumbnail, VideoEncodingBase VideoEncoding)>
-            SetupMigrableManifestAsync()
+            SetupMigrableManifestAsync(bool isNsfw = false)
         {
             var directoryPath = tempDirectory.GetPath("migrated");
             Directory.CreateDirectory(directoryPath);
@@ -1993,12 +2017,20 @@ namespace Etherna.VideoImporter
                     16f / 9,
                     thumbnail.Blurhash,
                     [new VideoManifestImageSource("thumb.jpg", ImageType.Jpeg, 64, TestData.BuildReference(10))]),
+                isNsfw,
                 captionSource);
             videoMappingServiceMock
                 .Setup(m => m.BuildVideoAsync(
                     It.Is<PublishedVideoManifest>(p => p.Manifest == manifest),
-                    It.IsAny<IReadOnlyChunkStore>()))
-                .ReturnsAsync(new Video(manifest.Title, manifest.Description, [subtitle], [thumbnail], videoEncoding));
+                    It.IsAny<IReadOnlyChunkStore>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Video(
+                    manifest.Title,
+                    manifest.Description,
+                    manifest.IsNsfw,
+                    [subtitle],
+                    [thumbnail],
+                    videoEncoding));
 
             return (subtitle, thumbnail, videoEncoding);
         }
@@ -2008,21 +2040,26 @@ namespace Etherna.VideoImporter
         /// </summary>
         private VideoManifest SetupPublishedManifest(
             VideoManifestImage? thumbnail = null,
+            bool isNsfw = false,
             params VideoManifestCaptionSource[] captionSources)
         {
-            var manifest = new VideoManifest(
+            var manifest = VideoManifest.BuildManifestV3(
                 16f / 9,
                 ExistingManifestCreatedAt,
                 "description",
                 TimeSpan.FromSeconds(10),
+                isNsfw,
                 "title",
                 TestData.OwnerAddress,
                 null,
-                [],
+                [new VideoManifestVideoSource("720.mp4", VideoType.Mp4, "720p", 100, [], [], [], TestData.BuildReference(12))],
                 thumbnail,
                 captionSources);
             videoManifestServiceMock
-                .Setup(s => s.GetPublishedVideoManifestAsync(ExistingManifestReference, It.IsAny<IReadOnlyChunkStore>()))
+                .Setup(s => s.GetPublishedVideoManifestAsync(
+                    ExistingManifestReference,
+                    It.IsAny<IReadOnlyChunkStore>(),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PublishedVideoManifest(ExistingManifestReference, manifest, []));
             return manifest;
         }
@@ -2031,7 +2068,7 @@ namespace Etherna.VideoImporter
         {
             var sourceListing = new SourceListing(videoProviderMock.Object, sourceVideosMetadata);
             videoProviderMock
-                .Setup(p => p.GetVideosMetadataAsync(SourceUris, It.IsAny<CancellationToken>()))
+                .Setup(p => p.GetVideosMetadataAsync(SourceUri, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(sourceListing);
             return sourceListing;
         }

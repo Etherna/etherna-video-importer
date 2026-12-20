@@ -44,7 +44,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             Assert.Throws<ArgumentNullException>(() => new JsonResultReporterService(
                 null!,
-                Microsoft.Extensions.Options.Options.Create(new JsonResultReporterOptions())));
+                new JsonResultReporterOptions()));
             Assert.Throws<ArgumentNullException>(() => new JsonResultReporterService(ioServiceMock.Object, null!));
         }
 
@@ -54,8 +54,8 @@ namespace Etherna.VideoImporter.Services
             // Setup.
             var outputFilePath = tempDirectory.GetPath("results.jsonl");
             var resultReporterService = BuildJsonResultReporterService(outputFilePath);
-            var succeededMetadata = await BuildJsonVideoMetadataAsync("succeeded-id", "Succeeded title");
-            var failedMetadata = await BuildJsonVideoMetadataAsync("failed-id", "Failed title");
+            var succeededMetadata = await BuildFileVideoMetadataAsync("succeeded-id", "Succeeded title");
+            var failedMetadata = await BuildFileVideoMetadataAsync("failed-id", "Failed title");
             var reference = TestData.BuildReference(1);
             await resultReporterService.StartReportAsync();
 
@@ -148,7 +148,7 @@ namespace Etherna.VideoImporter.Services
         {
             // Setup.
             var resultReporterService = BuildJsonResultReporterService("-");
-            var metadata = await BuildJsonVideoMetadataAsync("failed-id", "Failed title");
+            var metadata = await BuildFileVideoMetadataAsync("failed-id", "Failed title");
             await resultReporterService.StartReportAsync();
 
             // Action.
@@ -198,7 +198,7 @@ namespace Etherna.VideoImporter.Services
             // Action.
             await resultReporterService.StartReportAsync();
             await resultReporterService.ReportResultAsync(new VideoImportResultFailed(
-                await BuildJsonVideoMetadataAsync("failed-id", "Failed title")));
+                await BuildFileVideoMetadataAsync("failed-id", "Failed title")));
 
             // Assert.
             var line = Assert.Single(await ReadLinesAsync(outputFilePath));
@@ -221,10 +221,10 @@ namespace Etherna.VideoImporter.Services
         private JsonResultReporterService BuildJsonResultReporterService(string? outputFilePath) =>
             new(
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new JsonResultReporterOptions
+                new JsonResultReporterOptions
                 {
                     OutputFilePath = outputFilePath
-                }));
+                });
 
         private static async Task<string[]> ReadLinesAsync(string filePath)
         {
@@ -234,7 +234,7 @@ namespace Etherna.VideoImporter.Services
             return content[..^1].Split('\n');
         }
 
-        private async Task<JsonVideoMetadata> BuildJsonVideoMetadataAsync(string sourceId, string title)
+        private async Task<FileVideoMetadata> BuildFileVideoMetadataAsync(string sourceId, string title)
         {
             var ffMpegServiceMock = new Mock<IFFmpegService>();
             ffMpegServiceMock
@@ -248,7 +248,7 @@ namespace Etherna.VideoImporter.Services
                     [(720, 1280)],
                     TimeSpan.FromSeconds(42)));
 
-            var metadata = new JsonVideoMetadata(
+            var metadata = new FileVideoMetadata(
                 sourceId,
                 title,
                 "description",
@@ -256,6 +256,7 @@ namespace Etherna.VideoImporter.Services
                 new BasicUUri(tempDirectory.GetPath($"{sourceId}.mp4"), UUriKind.LocalAbsolute),
                 null,
                 ffMpegServiceMock.Object,
+                TestData.BuildSwarmFileDownloader(),
                 Mock.Of<IVideoProvider>());
             await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>(), TestContext.Current.CancellationToken);
             return metadata;

@@ -13,6 +13,8 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Commands.Models;
+using Etherna.VideoImporter.Models.Domain;
+using Etherna.VideoImporter.Services;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,12 +27,26 @@ namespace Etherna.VideoImporter.Commands
             Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.
             You can find source code at: https://github.com/Etherna/etherna-video-importer
             """)]
-    internal sealed class EviCommand : CommandWithOptionsBase<EviCommandOptions>
+    internal sealed class EviCommand(
+        IAppVersionService appVersionService,
+        ImportOutcome importOutcome)
+        : CommandWithOptionsBase<EviCommandOptions>
     {
         // Protected methods.
         protected override async Task ExecuteAsync(string[] commandArgs, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(commandArgs);
+
+            IoService.WriteLine($"Etherna Video Importer (v{appVersionService.CurrentVersion})", false);
+            IoService.WriteLine();
+
+            // Check for new versions, unless they are ignored.
+            if (!Options.IgnoreUpdate.IsFound &&
+                await appVersionService.CheckNewVersionAsync(cancellationToken))
+            {
+                importOutcome.IsStopped = true;
+                return;
+            }
 
             if (Options.IsDryRun.IsFound)
                 IoService.WriteLine("Dry Run", false);

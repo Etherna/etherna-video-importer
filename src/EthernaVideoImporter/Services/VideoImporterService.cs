@@ -21,45 +21,31 @@ using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.ModelView;
 using Etherna.VideoImporter.Options;
-using Etherna.VideoImporter.Services;
-using Microsoft.Extensions.Options;
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Etherna.VideoImporter
+namespace Etherna.VideoImporter.Services
 {
-    internal class EthernaVideoImporter(
-        IAppVersionService appVersionService,
+    internal sealed class VideoImporterService(
         ICleanerVideoService cleanerVideoService,
         IEthernaUserIndexClient ethernaIndexClient,
         IEthernaSignInService ethernaSignInService,
         ImportOutcome importOutcome,
         ImportPipeline importPipeline,
         IIoService ioService,
-        IOptions<EthernaVideoImporterOptions> options,
+        VideoImporterServiceOptions options,
         IResultReporterService resultReporterService,
         TimeProvider timeProvider)
-        : IEthernaVideoImporter
+        : IVideoImporterService
     {
-        // Fields.
-        private readonly EthernaVideoImporterOptions options = options.Value;
-
         // Public methods.
-        public async Task RunAsync(
-            IVideoProvider videoProvider,
-            IEnumerable<string> sourceUris,
-            bool removeUnrecognizedVideos,
-            bool removeMissingVideosFromSource,
-            bool forceVideoUpload,
-            bool fundDownload,
-            bool fundPinning,
-            bool unpinRemovedVideos,
-            bool ignoreAppUpdates,
+        public async Task RunAsync<TSource>(
+            IVideoProvider<TSource> videoProvider,
+            TSource source,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(videoProvider);
@@ -67,20 +53,9 @@ namespace Etherna.VideoImporter
             //a run canceled before the import imports nothing
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Startup operations.
-            PrintStartupHeader();
-
             //the output of the results is ready before anything can fail: a wrong path fails the run at once
             await resultReporterService.StartReportAsync();
 
-            var newVersionAvailable = await CheckNewAppVersionsAsync(cancellationToken);
-            if (newVersionAvailable && !ignoreAppUpdates)
-            {
-                //the run stops, importing nothing
-                importOutcome.IsStopped = true;
-                return;
-            }
-            
             await SignInUserAsync(cancellationToken);
 
             // Get info from authenticated user.
@@ -100,7 +75,7 @@ namespace Etherna.VideoImporter
             // Get videos info.
             ioService.WriteLine($"Get videos metadata from {videoProvider.SourceName}");
 
-            var sourceListing = await videoProvider.GetVideosMetadataAsync(sourceUris, cancellationToken);
+            var sourceListing = await videoProvider.GetVideosMetadataAsync(source, cancellationToken);
             var totalSourceVideo = sourceListing.VideosMetadata.Count;
 
             ioService.WriteLine($"Found {totalSourceVideo} valid distinct videos from source");
@@ -127,9 +102,9 @@ namespace Etherna.VideoImporter
                 userVideosOnIndex,
                 ethernaIndexParameters.VideoTitleMaxLength,
                 ethernaIndexParameters.VideoDescriptionMaxLength,
-                forceVideoUpload,
-                fundDownload,
-                fundPinning,
+                options.ForceVideoUpload,
+                options.FundDownload,
+                options.FundPinning,
                 results,
                 cancellationToken);
             await importPipeline.ImportVideosAsync(sourceListing.VideosMetadata, run);
@@ -144,11 +119,11 @@ namespace Etherna.VideoImporter
                 try
                 {
                     //only the videos actually removed from the index are counted
-                    if (removeMissingVideosFromSource)
+                    if (options.RemoveMissingVideosFromSource)
                         await foreach (var removalResult in cleanerVideoService.DeleteVideosRemovedFromSourceAsync(
                                            sourceListing,
                                            userVideosOnIndex,
-                                           unpinRemovedVideos,
+                                           options.UnpinRemovedVideos,
                                            cancellationToken))
                         {
                             if (removalResult.IsRemoved)
@@ -156,10 +131,10 @@ namespace Etherna.VideoImporter
                             await results.AddAsync(removalResult);
                         }
 
-                    if (removeUnrecognizedVideos)
+                    if (options.RemoveUnrecognizedVideos)
                         await foreach (var removalResult in cleanerVideoService.DeleteExogenousVideosAsync(
                                            userVideosOnIndex,
-                                           unpinRemovedVideos,
+                                           options.UnpinRemovedVideos,
                                            cancellationToken))
                         {
                             if (removalResult.IsRemoved)
@@ -195,32 +170,6 @@ namespace Etherna.VideoImporter
         }
 
         // Helpers.
-        private async Task<bool> CheckNewAppVersionsAsync(CancellationToken cancellationToken)
-        {
-            try
-            {
-                var (lastVersion, lastVersionUrl) = await appVersionService.GetLastVersionAsync(cancellationToken);
-                if (lastVersion > appVersionService.CurrentVersion)
-                {
-                    ioService.WriteLine(
-                        $"""
-                         A new release is available: {lastVersion}
-                         Upgrade now, or check out the release page at:
-                          {lastVersionUrl}
-                         """, false);
-
-                    return true;
-                }
-            }
-            catch (Exception e) when (!cancellationToken.IsCancellationRequested)
-            {
-                ioService.WriteErrorLine("Unable to verify last version on GitHub");
-                ioService.WriteException(e);
-            }
-
-            return false;
-        }
-
         /// <summary>
         /// Delete the directories of the videos that no run took for their lifetime, but the ones another run has
         /// taken now. A directory that can't be deleted is left, with a warning
@@ -254,16 +203,6 @@ namespace Etherna.VideoImporter
                         $"Warning: unable to delete the expired directory \"{projectDirectory.DirPath}\".");
                 }
             }
-        }
-
-        private void PrintStartupHeader()
-        {
-            ioService.WriteLine(
-                $"""
-
-                 Etherna Video Importer (v{appVersionService.CurrentVersion})
-
-                 """, false);
         }
 
         private async Task SignInUserAsync(CancellationToken cancellationToken)

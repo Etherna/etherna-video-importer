@@ -69,7 +69,7 @@ namespace Etherna.VideoImporter.Services
                 Mock.Of<IGatewayService>(),
                 new Hasher(),
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new VideoUploaderServiceOptions()),
+                new VideoUploaderServiceOptions(),
                 receiptService,
                 TimeProvider.System,
                 new VideoManifestService(chunkService),
@@ -119,7 +119,11 @@ namespace Etherna.VideoImporter.Services
             Assert.NotNull(result);
             Assert.NotSame(video, result);
             Assert.Same(videoMetadata, result.Metadata);
-            Assert.Single(Assert.IsType<HlsVideoEncoding>(result.VideoEncoding).AudioRenditions);
+            var encoding = Assert.IsType<HlsVideoEncoding>(result.VideoEncoding);
+            var audioRendition = Assert.Single(encoding.AudioRenditions);
+            Assert.All(
+                encoding.Variants.Cast<HlsVideoVariant>(),
+                variant => Assert.Same(audioRendition, variant.AudioRendition));
             Assert.Equal(video.VideoEncoding.TotalByteSize, result.VideoEncoding.TotalByteSize);
             Assert.Equal(manifestReference, await CreateManifestAsync(result));
         }

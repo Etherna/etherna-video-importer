@@ -42,18 +42,20 @@ namespace Etherna.VideoImporter.Services
         // Fields.
         private readonly List<string> decodedVideoUris = [];
         private readonly Mock<IEncodingService> encodingServiceMock = new();
+        private readonly FakeSwarm fakeSwarm = new();
         private readonly FakeYouTube fakeYouTube = new();
         private readonly Mock<IFFmpegService> ffMpegServiceMock = new();
         private readonly Mock<IIoService> ioServiceMock = new();
         private readonly string listDirectoryPath;
         private readonly TempDirectory tempDirectory = new();
-        private readonly IUFileProvider uFileProvider = TestData.BuildUFileProvider();
+        private readonly IUFileProvider uFileProvider;
         private readonly WorkingDirectory workingDirectory;
         private readonly Mock<IYoutubeDownloader> youtubeDownloaderMock = new();
 
         // Constructor and dispose.
         public JsonListVideoProviderTest()
         {
+            uFileProvider = fakeSwarm.BuildUFileProvider();
             listDirectoryPath = tempDirectory.GetPath("list");
             Directory.CreateDirectory(listDirectoryPath);
             workingDirectory = new WorkingDirectory(tempDirectory.GetPath("working"));
@@ -74,6 +76,7 @@ namespace Etherna.VideoImporter.Services
 
         public void Dispose()
         {
+            fakeSwarm.Dispose();
             fakeYouTube.Dispose();
             tempDirectory.Dispose();
         }
@@ -129,6 +132,32 @@ namespace Etherna.VideoImporter.Services
                     metadata.ThumbnailUri,
                     It.IsAny<CancellationToken>()),
                 Times.Once);
+        }
+
+        [Fact]
+        public async Task DownloadVideoAsync_DownloadsTheThumbnailOnSwarmOfAYouTubeVideo()
+        {
+            // Setup.
+            var projectDirectory = workingDirectory.GetProjectDirectory("video");
+            var reference = await fakeSwarm.AddFileAsync([1, 2, 3], "thumbnail.png");
+            var listPath = WriteList(new
+            {
+                Id = "youtube-id",
+                Source = $"https://youtu.be/{YouTubeVideoId}",
+                ThumbnailFilePath = $"bzz://{reference}"
+            });
+            var jsonVideoProvider = BuildJsonListVideoProvider();
+            var metadata = Assert.IsType<JsonYouTubeVideoMetadata>(Assert.Single((await jsonVideoProvider
+                .GetVideosMetadataAsync(listPath, TestContext.Current.CancellationToken)).VideosMetadata));
+
+            // Action.
+            await jsonVideoProvider.DownloadVideoAsync(metadata, projectDirectory, TestContext.Current.CancellationToken);
+            await jsonVideoProvider.EncodeVideoAsync(metadata, projectDirectory, TestContext.Current.CancellationToken);
+
+            // Assert.
+            var thumbnailUri = Assert.IsType<BasicUUri>(youtubeDownloaderMock.Invocations
+                .Single(i => i.Method.Name == nameof(IYoutubeDownloader.EncodeVideoAsync)).Arguments[2]);
+            Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(thumbnailUri.OriginalUri, TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -280,7 +309,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -291,6 +320,7 @@ namespace Etherna.VideoImporter.Services
         [Theory]
         [InlineData("json", "hash-of-a-removed-id", true)]
         [InlineData("devcon", "hash-of-a-removed-id", true)]
+        [InlineData("file", "hash-of-a-removed-id", false)]
         [InlineData("youtube", "hash-of-a-removed-id", false)]
         [InlineData(null, "hash-of-a-removed-id", true)]
         [InlineData("json", "", false)]
@@ -307,7 +337,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken);
 
             // Assert.
@@ -333,7 +363,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -371,13 +401,13 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
             Assert.Equal(2, result.Count);
 
-            var firstMetadata = Assert.IsType<JsonVideoMetadata>(result[0]);
+            var firstMetadata = Assert.IsType<FileVideoMetadata>(result[0]);
             Assert.Equal(["first-id", "first-old-id-1", "first-old-id-2"], firstMetadata.AllSourceIds);
             Assert.Equal("First description", firstMetadata.Description);
             Assert.True(firstMetadata.IsTextFetched);
@@ -385,7 +415,7 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal("json", firstMetadata.SourceName);
             Assert.Equal("First title", firstMetadata.Title);
 
-            var secondMetadata = Assert.IsType<JsonVideoMetadata>(result[1]);
+            var secondMetadata = Assert.IsType<FileVideoMetadata>(result[1]);
             Assert.Equal(["second-id"], secondMetadata.AllSourceIds);
             Assert.Null(secondMetadata.ThumbnailUri);
             Assert.Equal("Second title", secondMetadata.Title);
@@ -399,6 +429,47 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal(
                 [Path.Combine(listDirectoryPath, "videos", "first.mp4"), absoluteVideoPath],
                 decodedVideoUris.Select(Path.GetFullPath));
+        }
+
+        [Fact]
+        public async Task GetVideosMetadataAsync_ReadsTheVideosOnSwarmOfTheList()
+        {
+            // Setup.
+            var videoUri = $"bzz://{TestData.BuildReference(1)}/video.mp4";
+            var listPath = WriteList(new { Id = "my-id", Title = "My title", Description = "My description", Source = videoUri });
+            var jsonVideoProvider = BuildJsonListVideoProvider();
+
+            // Action.
+            var result = await jsonVideoProvider.GetVideosMetadataAsync(listPath, TestContext.Current.CancellationToken);
+
+            // Assert.
+            var metadata = Assert.Single(result.VideosMetadata);
+            Assert.Equal("my-id", metadata.SourceId);
+            Assert.Equal([$"video: {videoUri}", "thumbnail: from the video"], jsonVideoProvider.TryGetSourceState(metadata)!);
+        }
+
+        [Theory]
+        [InlineData("bzz://video.mp4", null, "bzz://video.mp4")]
+        [InlineData("video.mp4", "bzz://1/thumbnail.png", "bzz://1/thumbnail.png")]
+        public async Task GetVideosMetadataAsync_RefusesAnAddressOnSwarmThatIsNotValid(
+            string videoUri,
+            string? thumbnailUri,
+            string wrongUri)
+        {
+            // Setup.
+            var listPath = WriteList(new
+            {
+                Id = "my-id",
+                Title = "My title",
+                Description = "My description",
+                Source = videoUri,
+                ThumbnailFilePath = thumbnailUri
+            });
+
+            // Assert.
+            var exception = await Assert.ThrowsAsync<InvalidDataException>(
+                () => BuildJsonListVideoProvider().GetVideosMetadataAsync(listPath, TestContext.Current.CancellationToken));
+            Assert.Equal($"Video my-id has a file on Swarm whose address is not valid: {wrongUri}", exception.Message);
         }
 
         [Fact]
@@ -420,7 +491,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -450,6 +521,7 @@ namespace Etherna.VideoImporter.Services
         [Theory]
         [InlineData("json", true)]
         [InlineData("devcon", true)]
+        [InlineData("file", false)]
         [InlineData("youtube", false)]
         [InlineData(null, true)]
         public async Task GetVideosMetadataAsync_RecognizesThePublishedVideosWithASourceNameNotOfAnotherProvider(
@@ -476,7 +548,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -492,7 +564,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -515,12 +587,12 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
             //also when it carries the id of a YouTube video: only an http url of YouTube is a YouTube video
-            Assert.IsType<JsonVideoMetadata>(Assert.Single(result));
+            Assert.IsType<FileVideoMetadata>(Assert.Single(result));
         }
 
         [Theory]
@@ -539,7 +611,7 @@ namespace Etherna.VideoImporter.Services
 
             // Action.
             var result = (await jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken)).VideosMetadata;
 
             // Assert.
@@ -560,7 +632,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => jsonVideoProvider.GetVideosMetadataAsync(
-                    [listPath],
+                    listPath,
                     TestContext.Current.CancellationToken));
             Assert.Equal("Duplicate video Id found: same-id", exception.Message);
         }
@@ -577,7 +649,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => jsonVideoProvider.GetVideosMetadataAsync(
-                    [listPath],
+                    listPath,
                     TestContext.Current.CancellationToken));
             Assert.Equal("Duplicate video Id found: second-id has an already used old id first-id", exception.Message);
         }
@@ -618,7 +690,7 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             var exception = await Assert.ThrowsAsync<InvalidDataException>(
                 () => jsonVideoProvider.GetVideosMetadataAsync(
-                    [listPath],
+                    listPath,
                     TestContext.Current.CancellationToken));
             Assert.Equal(expectedMessage, exception.Message);
         }
@@ -632,7 +704,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             await Assert.ThrowsAnyAsync<IOException>(() => jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken));
         }
 
@@ -649,7 +721,7 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             await Assert.ThrowsAsync(expectedException, () => jsonVideoProvider.GetVideosMetadataAsync(
-                [listPath],
+                listPath,
                 TestContext.Current.CancellationToken));
         }
 
@@ -774,11 +846,11 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
-        private async Task<JsonVideoMetadata> BuildFetchedVideoMetadataAsync(
+        private async Task<FileVideoMetadata> BuildFetchedVideoMetadataAsync(
             JsonListVideoProvider jsonVideoProvider,
             string? thumbnailPath)
         {
-            var metadata = new JsonVideoMetadata(
+            var metadata = new FileVideoMetadata(
                 "my-id",
                 "My title",
                 "My description",
@@ -786,6 +858,7 @@ namespace Etherna.VideoImporter.Services
                 new BasicUUri(tempDirectory.GetPath("video.mp4"), UUriKind.LocalAbsolute),
                 thumbnailPath is null ? null : new BasicUUri(thumbnailPath, UUriKind.LocalAbsolute),
                 ffMpegServiceMock.Object,
+                TestData.BuildSwarmFileDownloader(uFileProvider),
                 jsonVideoProvider);
             await metadata.TryFetchMetadataAsync(ioServiceMock.Object, TestContext.Current.CancellationToken);
             return metadata;
@@ -795,10 +868,12 @@ namespace Etherna.VideoImporter.Services
             new(
                 encodingServiceMock.Object,
                 ffMpegServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new JsonListVideoProviderOptions
+                new JsonListVideoProviderOptions
                 {
                     ImportAutogeneratedSubtitles = importAutogeneratedSubtitles
-                }),
+                },
+                TestData.BuildSwarmFileDownloader(uFileProvider),
+                TestData.BuildSwarmHlsService(fakeSwarm),
                 uFileProvider,
                 youtubeDownloaderMock.Object);
 

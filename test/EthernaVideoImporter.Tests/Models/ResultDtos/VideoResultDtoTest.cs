@@ -125,18 +125,18 @@ namespace Etherna.VideoImporter.Models.ResultDtos
         }
 
         [Fact]
-        public void JsonSourceMetadata_HasNoDurationWhenTheVideoWasNotRead()
+        public void FileSourceMetadata_HasNoDurationWhenTheVideoWasNotRead()
         {
             // Setup.
             //a video already uploaded and not changed is skipped without reading its file
-            var metadata = BuildJsonVideoMetadata(Mock.Of<IFFmpegService>());
+            var metadata = BuildFileVideoMetadata(Mock.Of<IFFmpegService>());
             var result = VideoImportResultSucceeded.Skipped(metadata, "index-id", TestData.BuildReference(1));
 
             // Action.
             var resultDto = new VideoResultDto(result);
 
             // Assert.
-            var sourceMetadataDto = Assert.IsType<JsonSourceMetadataDto>(resultDto.SourceMetadata);
+            var sourceMetadataDto = Assert.IsType<FileSourceMetadataDto>(resultDto.SourceMetadata);
             Assert.Null(sourceMetadataDto.Duration);
             Assert.Equal("my-id", sourceMetadataDto.SourceId);
             Assert.Equal("My title", sourceMetadataDto.Title);
@@ -144,7 +144,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
         }
 
         [Fact]
-        public async Task JsonSourceMetadata_ReportsIdTitleAndDuration()
+        public async Task FileSourceMetadata_ReportsIdTitleAndDuration()
         {
             // Setup.
             var ffMpegServiceMock = new Mock<IFFmpegService>();
@@ -158,14 +158,14 @@ namespace Etherna.VideoImporter.Models.ResultDtos
                     tempDirectory.GetPath("video"),
                     [(720, 1280)],
                     TimeSpan.FromSeconds(42)));
-            var metadata = BuildJsonVideoMetadata(ffMpegServiceMock.Object);
+            var metadata = BuildFileVideoMetadata(ffMpegServiceMock.Object);
             await metadata.TryFetchMetadataAsync(Mock.Of<IIoService>(), TestContext.Current.CancellationToken);
 
             // Action.
             var resultDto = new VideoResultDto(new VideoImportResultFailed(metadata));
 
             // Assert.
-            var sourceMetadataDto = Assert.IsType<JsonSourceMetadataDto>(resultDto.SourceMetadata);
+            var sourceMetadataDto = Assert.IsType<FileSourceMetadataDto>(resultDto.SourceMetadata);
             Assert.Equal(TimeSpan.FromSeconds(42), sourceMetadataDto.Duration);
             Assert.Equal("my-id", sourceMetadataDto.SourceId);
             Assert.Equal("My title", sourceMetadataDto.Title);
@@ -336,7 +336,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
         }
 
         // Helpers.
-        private JsonVideoMetadata BuildJsonVideoMetadata(IFFmpegService ffMpegService) =>
+        private FileVideoMetadata BuildFileVideoMetadata(IFFmpegService ffMpegService) =>
             new(
                 "my-id",
                 "My title",
@@ -345,6 +345,7 @@ namespace Etherna.VideoImporter.Models.ResultDtos
                 new BasicUUri(tempDirectory.GetPath("video.mp4"), UUriKind.LocalAbsolute),
                 null,
                 ffMpegService,
+                TestData.BuildSwarmFileDownloader(),
                 Mock.Of<IVideoProvider>());
 
         private async Task<YouTubeVideoMetadata> BuildFetchedYouTubeVideoMetadataAsync(string? playlistName = null)

@@ -14,7 +14,6 @@
 
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Threading;
 
@@ -49,13 +48,6 @@ namespace Etherna.VideoImporter.Services
             CancellationToken cancellationToken);
 
         /// <summary>
-        /// List the videos of the sources, and say which published videos the sources own
-        /// </summary>
-        Task<SourceListing> GetVideosMetadataAsync(
-            IEnumerable<string> sourceUris,
-            CancellationToken cancellationToken);
-
-        /// <summary>
         /// True when a published video with this source name is of the provider, to be recognized and owned by its
         /// sources. A source name is needed only to tell apart the providers with a logic of their own. A published
         /// video without a source name is of no specific provider
@@ -77,5 +69,21 @@ namespace Etherna.VideoImporter.Services
         /// source can change with no sign of it, as an online file
         /// </summary>
         string[]? TryGetSourceState(VideoMetadataBase videoMetadata);
+    }
+
+    /// <summary>
+    /// A provider of the videos of a source
+    /// </summary>
+    /// <typeparam name="TSource">What tells the source: the uri of a list, or a file with the texts of its video
+    /// </typeparam>
+    internal interface IVideoProvider<in TSource> : IVideoProvider
+    {
+        // Methods.
+        /// <summary>
+        /// List the videos of the source, and say which published videos the source owns
+        /// </summary>
+        Task<SourceListing> GetVideosMetadataAsync(
+            TSource source,
+            CancellationToken cancellationToken);
     }
 }

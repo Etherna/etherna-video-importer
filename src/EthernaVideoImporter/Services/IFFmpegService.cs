@@ -89,6 +89,11 @@ namespace Etherna.VideoImporter.Services
         /// </summary>
         /// <param name="outputHeights">The height of each variant</param>
         string[] GetHlsEncodingSettings(int[] outputHeights);
+
+        /// <summary>
+        /// Read how the streams of a file are encoded: their codecs, the format of the pixels and the order of the fields
+        /// </summary>
+        Task<FFProbeResultDto> GetStreamsInfoAsync(string videoFileAbsoluteUri, CancellationToken cancellationToken);
         
         Task<FFProbeResultDto> GetVideoInfoAsync(string videoFileAbsoluteUri, CancellationToken cancellationToken);
     }

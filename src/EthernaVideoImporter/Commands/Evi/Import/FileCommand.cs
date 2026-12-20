@@ -13,25 +13,32 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Commands.Models;
+using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Services;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Etherna.VideoImporter.Commands.Evi
+namespace Etherna.VideoImporter.Commands.Evi.Import
 {
-    [CommandDescription("Import from json video list (see 'evi json --help' for its format)")]
-    internal sealed class JsonCommand(
-        IEthernaVideoImporter importer,
-        JsonListVideoProvider videoProvider)
-        : ImportCommandBase<JsonCommandArguments>(importer)
+    [CommandDescription("Import a video file, local, online or on Swarm, asking for its title and description when not given")]
+    internal sealed class FileCommand(IImportLauncherService importLauncherService)
+        : CommandBase<FileCommandArguments, FileCommandOptions>
     {
         // Protected methods.
         protected override async Task ExecuteAsync(string[] commandArgs, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(commandArgs);
 
-            await ImportAsync(videoProvider, [Arguments.ListUri.Value!], cancellationToken);
+            await importLauncherService.LaunchAsync<FileVideoProvider, FileVideoSource>(
+                new FileVideoSource(
+                    Arguments.VideoUri.Value!,
+                    Options.Title.Value,
+                    Options.Description.Value,
+                    Options.ThumbnailUri.Value),
+                GetParentCommand<EviCommand>().Options,
+                GetParentCommand<ImportCommand>().Options,
+                cancellationToken);
         }
     }
 }

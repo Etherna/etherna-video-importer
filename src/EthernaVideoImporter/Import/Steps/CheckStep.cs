@@ -120,7 +120,7 @@ namespace Etherna.VideoImporter.Import.Steps
 
             // Read the manifest published for the video, when a new one replaces it.
             // The new manifest starts from it: the index is not the source of what a manifest says.
-            //a manifest that can't be read is replaced as a whole, but not when the session is over
+            //a manifest that can't be read is replaced as a whole, but not when the session is over, or the run is canceled
             if (alreadyIndexedVideo?.LastValidManifestReference is not null &&
                 requiredOperation != OperationType.Skip)
             {
@@ -128,10 +128,18 @@ namespace Etherna.VideoImporter.Import.Steps
                 {
                     import.LastValidManifest = await videoManifestService.GetPublishedVideoManifestAsync(
                         alreadyIndexedVideo.LastValidManifestReference.Value,
-                        chunkStore);
+                        chunkStore,
+                        cancellationToken);
                 }
-                catch (Exception e) when (e.FindSessionEnded() is null) { }
+                catch (Exception e) when (e.FindSessionEnded() is null && !cancellationToken.IsCancellationRequested) { }
             }
+
+            //no source tells whether a video is safe for work: a published one keeps its marker
+            sourceMetadata.IsNsfw = import.LastValidManifest?.Manifest?.IsNsfw ?? false;
+
+            //a default text doesn't replace the one of the published video
+            if (sourceMetadata.HasDefaultText && import.LastValidManifest?.Manifest is { } publishedManifest)
+                sourceMetadata.KeepPublishedText(publishedManifest.Title, publishedManifest.Description);
 
             // Try to minimize operations as much as possible.
             if (alreadyIndexedVideo is not null && !run.ForceVideoUpload)
@@ -158,14 +166,16 @@ namespace Etherna.VideoImporter.Import.Steps
                         ioService.WriteLine($"Metadata has changed, update the video manifest");
 
                         //the files of the published video stay on Swarm, with the references they have there. A
-                        //manifest that can't be read falls back on the full import, but not when the session is over
+                        //manifest that can't be read falls back on the full import, but not when the session is over,
+                        //or the run is canceled
                         if (import.LastValidManifest?.Manifest is not null)
                         {
                             try
                             {
                                 var publishedVideo = await videoMappingService.BuildVideoAsync(
                                     import.LastValidManifest,
-                                    chunkStore);
+                                    chunkStore,
+                                    cancellationToken);
                                 import.Video = new SourceVideo(
                                     sourceMetadata,
                                     publishedVideo.SubtitleFiles.ToArray(),
@@ -174,7 +184,7 @@ namespace Etherna.VideoImporter.Import.Steps
                                 import.IsManifestOnly = true;
                                 return;
                             }
-                            catch (Exception e) when (e.FindSessionEnded() is null) { }
+                            catch (Exception e) when (e.FindSessionEnded() is null && !cancellationToken.IsCancellationRequested) { }
                         }
                         break;
                 }

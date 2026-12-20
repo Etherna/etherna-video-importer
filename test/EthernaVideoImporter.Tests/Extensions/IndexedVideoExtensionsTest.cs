@@ -83,6 +83,21 @@ namespace Etherna.VideoImporter.Extensions
         }
 
         [Fact]
+        public void HasEqualMetadata_ComparesNoDefaultText()
+        {
+            // Setup.
+            //a default text doesn't replace the one of the published video, but its ids do
+            var defaultTextMetadata = new TestVideoMetadata(
+                Mock.Of<IVideoProvider>(), SourceId, "my-file", "", hasDefaultText: true);
+
+            // Assert.
+            Assert.True(TestData.BuildIndexedVideo("index-id", BuildPersonalData(SourceId), Title, Description)
+                .HasEqualMetadata(defaultTextMetadata, hasher));
+            Assert.False(TestData.BuildIndexedVideo("index-id", BuildPersonalData("another-source-id"), Title, Description)
+                .HasEqualMetadata(defaultTextMetadata, hasher));
+        }
+
+        [Fact]
         public void HasEqualMetadata_IsFalseWhenTheDescriptionDiffers()
         {
             // Setup.

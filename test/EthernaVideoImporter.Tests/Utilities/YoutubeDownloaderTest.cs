@@ -63,11 +63,11 @@ namespace Etherna.VideoImporter.Utilities
                 Mock.Of<ISwarmClient>(),
                 new HlsService(uFileProvider),
                 ioServiceMock.Object,
-                Microsoft.Extensions.Options.Options.Create(new FFmpegServiceOptions
+                new FFmpegServiceOptions
                 {
                     BitrateReduction = FFmpegBitrateReduction.Insane,
                     Preset = FFmpegH264Preset.Ultrafast
-                }),
+                },
                 uFileProvider);
             var encodingService = new EncodingService(ffMpegService, ioServiceMock.Object);
             receiptService = new ReceiptService(encodingService, ioServiceMock.Object, uFileProvider);

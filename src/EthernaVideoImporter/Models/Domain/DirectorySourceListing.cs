@@ -12,25 +12,25 @@
 // You should have received a copy of the GNU Affero General Public License along with Etherna Video Importer.
 // If not, see <https://www.gnu.org/licenses/>.
 
+using Etherna.Sdk.Tools.Video.Models;
 using Etherna.VideoImporter.Services;
 using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
 
-namespace Etherna.VideoImporter
+namespace Etherna.VideoImporter.Models.Domain
 {
-    internal interface IEthernaVideoImporter
+    /// <summary>
+    /// The videos of the files of a directory. The directory owns every published video of its files, also when
+    /// published from the file alone, and none of the other directories, the ones it contains included
+    /// </summary>
+    internal sealed class DirectorySourceListing(
+        IVideoProvider videoProvider,
+        IEnumerable<VideoMetadataBase> videosMetadata,
+        string directoryId)
+        : SourceListing(videoProvider, videosMetadata)
     {
-        Task RunAsync(
-            IVideoProvider videoProvider,
-            IEnumerable<string> sourceUris,
-            bool removeUnrecognizedVideos,
-            bool removeMissingVideosFromSource,
-            bool forceVideoUpload,
-            bool fundDownload,
-            bool fundPinning,
-            bool unpinRemovedVideos,
-            bool ignoreAppUpdates,
-            CancellationToken cancellationToken);
+        // Methods.
+        public override bool Owns(VideoManifestPersonalData personalData) =>
+            base.Owns(personalData) &&
+            personalData.SourceChannelId == directoryId;
     }
 }

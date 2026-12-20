@@ -25,7 +25,6 @@ using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.FFmpeg;
 using Etherna.VideoImporter.Options;
 using Medallion.Shell;
-using Microsoft.Extensions.Options;
 using System.Threading;
 using System;
 using System.Collections.Generic;
@@ -104,6 +103,7 @@ namespace Etherna.VideoImporter.Services
         /// </summary>
         public const int HlsKeyframeIntervalSeconds = 6;
         private const string HlsMasterPlaylistName = "master.m3u8";
+        private static readonly byte[] HlsPlaylistHeader = "#EXTM3U"u8.ToArray();
 
         /// <summary>
         /// The target duration of an HLS segment, in seconds
@@ -142,13 +142,13 @@ namespace Etherna.VideoImporter.Services
             ISwarmClient beeClient,
             IHlsService hlsService,
             IIoService ioService,
-            IOptions<FFmpegServiceOptions> options,
+            FFmpegServiceOptions options,
             IUFileProvider uFileProvider)
         {
             this.chunkStore = new SwarmClientChunkStore(beeClient);
             this.hlsService = hlsService;
             this.ioService = ioService;
-            this.options = options.Value;
+            this.options = options;
             this.uFileProvider = uFileProvider;
             
             // Init tables.
@@ -177,7 +177,11 @@ namespace Etherna.VideoImporter.Services
             ArgumentNullException.ThrowIfNull(mainFileUri);
 
             var mainFileAbsoluteUri = mainFileUri.ToAbsoluteUri();
-            var mainFile = await uFileProvider.BuildFileAsync(mainFileAbsoluteUri, swarmAddress, chunkStore);
+            var mainFile = await uFileProvider.BuildFileAsync(
+                mainFileAbsoluteUri,
+                swarmAddress,
+                chunkStore,
+                cancellationToken);
             var ffProbeResult = await GetVideoInfoAsync(mainFileAbsoluteUri.OriginalUri, cancellationToken);
             var duration = TimeSpan.FromTicks((long)(ffProbeResult.Format.Duration * TimeSpan.TicksPerSecond));
             
@@ -188,34 +192,16 @@ namespace Etherna.VideoImporter.Services
             
             switch (Path.GetExtension(mainFile.FileName).ToLowerInvariant())
             {
-                //hls
-                case ".m3u8":
-                {
-                    var masterPlaylist = await hlsService.TryParseHlsMasterPlaylistFromFileAsync(mainFile);
-                    
-                    //if is a master playlist
-                    if (masterPlaylist is not null) 
-                        return await hlsService.ParseVideoEncodingFromHlsMasterPlaylistFileAsync(
-                            duration,
-                            mainFile,
-                            swarmAddress,
-                            masterPlaylist,
-                            chunkStore);
-                    
-                    //else, this is a single stream playlist
-                    var variant = await hlsService.ParseVideoVariantFromHlsStreamPlaylistFileAsync(
+                //hls, from its master playlist. The playlist of a stream alone is as any other file that FFmpeg reads
+                case ".m3u8" when await hlsService.TryParseHlsMasterPlaylistFromFileAsync(
+                    mainFile,
+                    cancellationToken) is { } masterPlaylist:
+                    return await hlsService.ParseVideoEncodingFromHlsMasterPlaylistFileAsync(
                         mainFile,
                         swarmAddress,
-                        ffProbeResult.Streams.First(s => s.Height != 0).Height,
-                        ffProbeResult.Streams.First(s => s.Height != 0).Width,
-                        chunkStore);
-                    return new HlsVideoEncoding(
-                        duration,
-                        masterFileDirectory.OriginalUri,
-                        null,
-                        [variant],
-                        []);
-                }
+                        masterPlaylist,
+                        chunkStore,
+                        cancellationToken);
                 
                 //mp4
                 case ".mp4":
@@ -280,7 +266,8 @@ namespace Etherna.VideoImporter.Services
                     uFileProvider.BuildNewUFile(
                         new BasicUUri(outputFilePath, UUriKind.Local)),
                         subtitleTracks[i].Language.Name,
-                        subtitleTracks[i].Language.Code));
+                        subtitleTracks[i].Language.Code,
+                        cancellationToken: cancellationToken));
             }
 
             return encodedSubFiles.ToArray();
@@ -370,7 +357,8 @@ namespace Etherna.VideoImporter.Services
                     blurhash,
                     height,
                     ImageType.Jpeg,
-                    width));
+                    width,
+                    cancellationToken: cancellationToken));
             }
 
             return thumbnailFiles.ToArray();
@@ -407,6 +395,7 @@ namespace Etherna.VideoImporter.Services
                         await GetFFprobeBinaryPathAsync(),
                         [
                             "-v", "error",
+                            .. GetPlaylistInputOptions(inputUri.OriginalUri),
                             "-show_entries", "stream=codec_type,avg_frame_rate:stream_disposition=attached_pic:format=duration",
                             "-of", "json",
                             inputUri.OriginalUri
@@ -588,22 +577,23 @@ namespace Etherna.VideoImporter.Services
                 {
                     //from the master playlist, which lists the streams with the audio rendition they share
                     var masterFile = await uFileProvider.BuildLocalFileAsync(
-                        masterPlaylistPath ?? throw new InvalidOperationException("Master playlist path can't be null here"));
-                    var masterPlaylist = await hlsService.TryParseHlsMasterPlaylistFromFileAsync(masterFile) ??
+                        masterPlaylistPath ?? throw new InvalidOperationException("Master playlist path can't be null here"),
+                        cancellationToken);
+                    var masterPlaylist = await hlsService.TryParseHlsMasterPlaylistFromFileAsync(masterFile, cancellationToken) ??
                                          throw new InvalidDataException($"{masterPlaylistPath} is not a master playlist");
                     return await hlsService.ParseVideoEncodingFromHlsMasterPlaylistFileAsync(
-                        duration,
                         masterFile,
                         null,
                         masterPlaylist,
-                        chunkStore);
+                        chunkStore,
+                        cancellationToken);
                 }
                 case VideoType.Mp4:
                 {
                     List<SingleFileVideoVariant> variants = [];
                     foreach (var varRef in outputVariantRefs)
                     {
-                        var variantFile = await uFileProvider.BuildLocalFileAsync(varRef.filePath);
+                        var variantFile = await uFileProvider.BuildLocalFileAsync(varRef.filePath, cancellationToken);
                         variants.Add(new SingleFileVideoVariant(variantFile, varRef.height, varRef.width));
                     }
                     return new Mp4VideoEncoding(
@@ -628,13 +618,15 @@ namespace Etherna.VideoImporter.Services
                 outputDirectory.CreateDirectory().FullName,
                 $"input_{inputVideoVariant.Width}x{inputVideoVariant.Height}.jpg");
             //the frame a run before extracted is overwritten
-            var args = new[] {
-                "-i", inputVideoVariant.EntryFile.UUri.ToAbsoluteUri().OriginalUri,
+            var inputUri = inputVideoVariant.EntryFile.UUri.ToAbsoluteUri().OriginalUri;
+            string[] args = [
+                .. GetPlaylistInputOptions(inputUri),
+                "-i", inputUri,
                 "-vf", "select='eq(pict_type\\,I)',random",
                 "-vframes", "1",
                 "-y",
                 outputThumbnailFilePath
-            };
+            ];
             var result = await (await StartFFmpegCommandAsync(args, cancellationToken)).Task;
 
             // Inspect and print result.
@@ -687,27 +679,25 @@ namespace Etherna.VideoImporter.Services
                 out _).ToArray();
         }
 
+        public Task<FFProbeResultDto> GetStreamsInfoAsync(
+            string videoFileAbsoluteUri,
+            CancellationToken cancellationToken) =>
+            ProbeAsync(
+                ["-show_entries", "stream=codec_name,codec_type,field_order,pix_fmt"],
+                videoFileAbsoluteUri,
+                cancellationToken);
+
         public async Task<FFProbeResultDto> GetVideoInfoAsync(
             string videoFileAbsoluteUri,
             CancellationToken cancellationToken)
         {
-            var args = new[] {
-                $"-v", "error",
-                "-show_entries", "format=duration",
-                "-show_entries", "stream=width,height",
-                "-of", "json",
-                videoFileAbsoluteUri};
-
-            var result = await StartCommand(await GetFFprobeBinaryPathAsync(), args, cancellationToken).Task;
-
-            // Inspect result.
-            if (!result.Success)
-                throw new InvalidOperationException($"ffprobe command failed with exit code {result.ExitCode}: {result.StandardError}");
-
-            var ffProbeResult = JsonSerializer.Deserialize(
-                                    result.StandardOutput.Trim(),
-                                    FFProbeJsonSerializerContext.Default.FFProbeResultDto)
-                                ?? throw new InvalidDataException($"FFProbe result have an invalid json");
+            var ffProbeResult = await ProbeAsync(
+                [
+                    "-show_entries", "format=duration",
+                    "-show_entries", "stream=width,height"
+                ],
+                videoFileAbsoluteUri,
+                cancellationToken);
 
             /*
              * ffProbe return even an empty element in Streams
@@ -728,6 +718,26 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
+        private async Task<FFProbeResultDto> ProbeAsync(
+            string[] entriesArgs,
+            string fileAbsoluteUri,
+            CancellationToken cancellationToken)
+        {
+            var result = await StartCommand(
+                await GetFFprobeBinaryPathAsync(),
+                ["-v", "error", .. GetPlaylistInputOptions(fileAbsoluteUri), .. entriesArgs, "-of", "json", fileAbsoluteUri],
+                cancellationToken).Task;
+
+            // Inspect result.
+            if (!result.Success)
+                throw new InvalidOperationException($"ffprobe command failed with exit code {result.ExitCode}: {result.StandardError}");
+
+            return JsonSerializer.Deserialize(
+                       result.StandardOutput.Trim(),
+                       FFProbeJsonSerializerContext.Default.FFProbeResultDto)
+                   ?? throw new InvalidDataException($"FFProbe result have an invalid json");
+        }
+
         [SuppressMessage("ReSharper", "AppendToCollectionExpression")]
         private List<string> BuildHlsFFmpegCommandArgs(
             string inputUri,
@@ -780,6 +790,7 @@ namespace Etherna.VideoImporter.Services
             // Build FFmpeg args.
             List<string> args = [];
 
+            args.AddRange(GetPlaylistInputOptions(inputUri));
             args.Add("-i"); args.Add(inputUri);                                                     //input
 
             //a key frame at the same times in every stream, the start of each segment among them, so that a
@@ -957,6 +968,25 @@ namespace Etherna.VideoImporter.Services
         /// <param name="args">The args of the binary</param>
         /// <param name="cancellationToken">The cancellation token</param>
         /// <returns>The running command</returns>
+        /// <summary>
+        /// The options that FFmpeg and FFprobe need to read an input that is a local HLS playlist, whatever the names of
+        /// its files. By default they refuse a segment with an extension that they don't know, or that is not the one of
+        /// its format: it keeps the playlist of another host away from the local files, while a local one is of the user,
+        /// or written by the importer for the copies of a video on Swarm
+        /// </summary>
+        private static string[] GetPlaylistInputOptions(string inputAbsoluteUri)
+        {
+            if (!File.Exists(inputAbsoluteUri))
+                return [];
+
+            using var stream = File.OpenRead(inputAbsoluteUri);
+            var header = new byte[HlsPlaylistHeader.Length];
+            return stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false) == header.Length &&
+                   header.AsSpan().SequenceEqual(HlsPlaylistHeader) ?
+                ["-allowed_extensions", "ALL", "-extension_picky", "0"] :
+                [];
+        }
+
         private static Command StartCommand(
             string executable,
             IEnumerable<object> args,

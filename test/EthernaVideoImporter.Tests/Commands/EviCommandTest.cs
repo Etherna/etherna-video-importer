@@ -13,10 +13,11 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Services;
+using Etherna.VideoImporter.Commands.Evi;
+using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Services;
 using Moq;
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -26,7 +27,9 @@ namespace Etherna.VideoImporter.Commands
     public class EviCommandTest
     {
         // Fields.
-        private readonly Mock<IEthernaVideoImporter> importerMock = new();
+        private readonly Mock<IAppVersionService> appVersionServiceMock = new();
+        private readonly Mock<IImportLauncherService> importLauncherServiceMock = new();
+        private readonly ImportOutcome importOutcome = new();
         private readonly Mock<IIoService> ioServiceMock = new();
 
         // Tests.
@@ -34,7 +37,7 @@ namespace Etherna.VideoImporter.Commands
         public void Description_DescribesTheProgram()
         {
             // Setup.
-            var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object);
+            var command = BuildCommand();
 
             // Assert.
             Assert.Equal("evi", command.Name);
@@ -43,14 +46,49 @@ namespace Etherna.VideoImporter.Commands
             Assert.Equal("Tool to import videos on Etherna from different sources", command.Description);
         }
 
+        [Fact]
+        public async Task RunAsync_ChecksTheNewVersionsOnceWithTheTokenOfTheRun()
+        {
+            // Setup.
+            using var cancellationTokenSource = new CancellationTokenSource();
+            var command = BuildCommand();
+
+            // Action.
+            await command.RunAsync(["import", "json", "list.json"], cancellationTokenSource.Token);
+
+            // Assert.
+            appVersionServiceMock.Verify(v => v.CheckNewVersionAsync(cancellationTokenSource.Token), Times.Once);
+            Assert.False(importOutcome.IsStopped);
+            VerifyImports(Times.Once());
+        }
+
         [Theory]
-        [InlineData(1, "--dry", "json", "list.json")]
-        [InlineData(1, "json", "--dry", "list.json")]
-        [InlineData(0, "json", "list.json")]
+        [InlineData("-i", "import", "json", "list.json")]
+        [InlineData("--ignore-update", "import", "json", "list.json")]
+        [InlineData("import", "json", "-i", "list.json")]
+        public async Task RunAsync_DoesNotCheckTheNewVersionsWhenUpdatesAreIgnored(params string[] args)
+        {
+            // Setup.
+            appVersionServiceMock.Setup(v => v.CheckNewVersionAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            var command = BuildCommand();
+
+            // Action.
+            await command.RunAsync(args, TestContext.Current.CancellationToken);
+
+            // Assert.
+            appVersionServiceMock.Verify(v => v.CheckNewVersionAsync(It.IsAny<CancellationToken>()), Times.Never);
+            Assert.False(importOutcome.IsStopped);
+            VerifyImports(Times.Once());
+        }
+
+        [Theory]
+        [InlineData(1, "--dry", "import", "json", "list.json")]
+        [InlineData(1, "import", "json", "--dry", "list.json")]
+        [InlineData(0, "import", "json", "list.json")]
         public async Task RunAsync_PrintsThatTheRunIsDryOnlyInDryMode(int expectedPrints, params string[] args)
         {
             // Setup.
-            var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object);
+            var command = BuildCommand();
 
             // Action.
             await command.RunAsync(args, TestContext.Current.CancellationToken);
@@ -69,7 +107,7 @@ namespace Etherna.VideoImporter.Commands
         public async Task RunAsync_PrintsTheHelpWithItsCommandsAndOptions(params string[] args)
         {
             // Setup.
-            var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object);
+            var command = BuildCommand();
 
             // Action.
             await command.RunAsync(args, TestContext.Current.CancellationToken);
@@ -77,39 +115,62 @@ namespace Etherna.VideoImporter.Commands
             // Assert.
             var help = ioServiceMock.GetWrittenData();
             Assert.Contains("Usage:  evi [OPTIONS] COMMAND", help);
-            Assert.Contains("  json       Import from json video list", help);
-            Assert.Contains("  youtube    Import from multiple YouTube links.", help);
+            Assert.Contains("  import    Import videos on Etherna from a source", help);
             Assert.Contains("  -k, --api-key string ", help);
             Assert.Contains("      --dry ", help);
-            Assert.Contains("  -t, --ttl int32 ", help);
-            Assert.Contains("--ttl has min value 2.", help);
             Assert.Contains("Run 'evi COMMAND -h' or 'evi COMMAND --help' for more information on a command.", help);
             Assert.Contains("Program distributed under AGPLv3 license. Copyright since 2022 by Etherna SA.", help);
             Assert.Contains("You can find source code at: https://github.com/Etherna/etherna-video-importer", help);
-            importerMock.VerifyNoOtherCalls();
+            appVersionServiceMock.VerifyNoOtherCalls();
+            importLauncherServiceMock.VerifyNoOtherCalls();
+        }
+
+        [Fact]
+        public async Task RunAsync_StopsOnANewRelease()
+        {
+            // Setup.
+            appVersionServiceMock.Setup(v => v.CheckNewVersionAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            var command = BuildCommand();
+
+            // Action.
+            await command.RunAsync(["import", "json", "list.json"], TestContext.Current.CancellationToken);
+
+            // Assert.
+            //a script must not take the run for an import that completed
+            Assert.True(importOutcome.IsStopped);
+            importLauncherServiceMock.VerifyNoOtherCalls();
         }
 
         [Theory]
-        [InlineData(typeof(JsonListVideoProvider), "json", "list.json")]
-        [InlineData(typeof(JsonListVideoProvider), "--force", "-m", "json", "list.json")]
-        [InlineData(typeof(JsonListVideoProvider), "json", "--force", "-m", "list.json")]
-        [InlineData(typeof(YouTubeVideoProvider), "youtube", "https://youtu.be/dQw4w9WgXcQ")]
-        public async Task RunAsync_RunsTheSubCommand(Type expectedVideoProviderType, params string[] args)
+        [InlineData("import", "json", "list.json")]
+        [InlineData("-i", "import", "json", "list.json")]
+        public async Task RunAsync_WritesTheRunningVersionWithoutTheTimeStamp(params string[] args)
         {
             // Setup.
-            var command = EviCommandFactory.Create(ioServiceMock.Object, importerMock.Object);
+            appVersionServiceMock.SetupGet(v => v.CurrentVersion).Returns(new Version(1, 2, 3, 4));
+            var command = BuildCommand();
 
             // Action.
             await command.RunAsync(args, TestContext.Current.CancellationToken);
 
             // Assert.
-            importerMock.Verify(
-                i => i.RunAsync(
-                    It.Is<IVideoProvider>(p => p.GetType() == expectedVideoProviderType),
-                    It.IsAny<IEnumerable<string>>(),
-                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(),
-                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
-                Times.Once);
+            ioServiceMock.Verify(io => io.WriteLine("Etherna Video Importer (v1.2.3.4)", false), Times.Once);
         }
+
+        // Helpers.
+        private EviCommand BuildCommand() => EviCommandFactory.Create(
+            ioServiceMock.Object,
+            importLauncherServiceMock.Object,
+            appVersionServiceMock.Object,
+            importOutcome);
+
+        private void VerifyImports(Times times) =>
+            importLauncherServiceMock.Verify(
+                s => s.LaunchAsync<JsonListVideoProvider, string>(
+                    "list.json",
+                    It.IsAny<EviCommandOptions>(),
+                    It.IsAny<ImportCommandOptions>(),
+                    It.IsAny<CancellationToken>()),
+                times);
     }
 }
