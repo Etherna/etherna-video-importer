@@ -448,6 +448,30 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal([$"video: {videoUri}", "thumbnail: from the video"], jsonVideoProvider.TryGetSourceState(metadata)!);
         }
 
+        [Theory]
+        [InlineData("bzz://video.mp4", null, "bzz://video.mp4")]
+        [InlineData("video.mp4", "bzz://1/thumbnail.png", "bzz://1/thumbnail.png")]
+        public async Task GetVideosMetadataAsync_RefusesAnAddressOnSwarmThatIsNotValid(
+            string videoUri,
+            string? thumbnailUri,
+            string wrongUri)
+        {
+            // Setup.
+            var listPath = WriteList(new
+            {
+                Id = "my-id",
+                Title = "My title",
+                Description = "My description",
+                Source = videoUri,
+                ThumbnailFilePath = thumbnailUri
+            });
+
+            // Assert.
+            var exception = await Assert.ThrowsAsync<InvalidDataException>(
+                () => BuildJsonListVideoProvider().GetVideosMetadataAsync(listPath, TestContext.Current.CancellationToken));
+            Assert.Equal($"Video my-id has a file on Swarm whose address is not valid: {wrongUri}", exception.Message);
+        }
+
         [Fact]
         public async Task GetVideosMetadataAsync_ReadsTheYouTubeVideosOfTheList()
         {

@@ -244,8 +244,9 @@ namespace Etherna.VideoImporter.Services
 
         //the relative paths of the list start from its directory
         private static UUri ParseFileUri(string fileUri, string videoId, string listDirectoryUri) =>
-            FileUriParser.TryParse(fileUri, listDirectoryUri) ??
-            throw new InvalidDataException(
-                $"Video {videoId} has a file on Swarm whose address is not valid: {fileUri}");
+            UUri.TryParse(fileUri, out var uri) ?
+                uri.ToAbsoluteUri(baseDirectory: listDirectoryUri) :
+                throw new InvalidDataException(
+                    $"Video {videoId} has a file on Swarm whose address is not valid: {fileUri}");
     }
 }

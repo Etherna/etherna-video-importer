@@ -21,6 +21,7 @@ using Moq;
 using System;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -29,6 +30,20 @@ namespace Etherna.VideoImporter.Utilities
 {
     public sealed class SwarmFileDownloaderTest : IDisposable
     {
+        // Classes.
+        /// <summary>
+        /// The content of a response whose connection closes before its end
+        /// </summary>
+        private sealed class InterruptedStream(byte[] content) : MemoryStream(content)
+        {
+            public override async ValueTask<int> ReadAsync(
+                Memory<byte> buffer,
+                CancellationToken cancellationToken = default) =>
+                await base.ReadAsync(buffer, cancellationToken) is var readByteSize and > 0 ?
+                    readByteSize :
+                    throw new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
+        }
+
         // Fields.
         private readonly byte[] content = [.. Enumerable.Range(0, 3_000_000).Select(i => (byte)(i % 251))];
         private readonly FakeSwarm fakeSwarm = new();
@@ -155,7 +170,8 @@ namespace Etherna.VideoImporter.Utilities
         public async Task DownloadAsync_TriesAgainAfterAnIncompleteDownload()
         {
             // Setup.
-            //a connection closed early ends the content with no error
+            //a connection that closes early fails the read of the content
+            await using var interruptedContent = new InterruptedStream(content[..1000]);
             var fileUri = await AddFileAsync();
             var downloader = BuildDownloader();
             var requestsCount = 0;
@@ -173,7 +189,7 @@ namespace Etherna.VideoImporter.Utilities
                     It.IsAny<string?>(),
                     It.IsAny<string?>(),
                     It.IsAny<CancellationToken>()))
-                .ReturnsAsync(() => new FileResponse(new SwarmResponseHeaders([]), new MemoryStream(content[..1000])));
+                .ReturnsAsync(() => new FileResponse(new SwarmResponseHeaders([]), interruptedContent));
 
             // Action.
             await downloader.DownloadAsync(fileUri, sourceDirectory, TestContext.Current.CancellationToken);
@@ -184,7 +200,8 @@ namespace Etherna.VideoImporter.Utilities
                 await File.ReadAllBytesAsync(
                     downloader.GetReadableUri(fileUri, sourceDirectory).OriginalUri,
                     TestContext.Current.CancellationToken));
-            ioServiceMock.Verify(io => io.WriteException(It.IsAny<IOException>()), Times.Once);
+            Assert.Single(Directory.GetFiles(sourceDirectory.DirPath));
+            ioServiceMock.Verify(io => io.WriteException(It.IsAny<HttpIOException>()), Times.Once);
         }
 
         [Fact]

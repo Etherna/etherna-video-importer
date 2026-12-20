@@ -299,6 +299,23 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
+        public async Task GetVideosMetadataAsync_TakesAPathFromTheCurrentDirectory()
+        {
+            // Setup.
+            var relativePath = Path.GetRelativePath(Directory.GetCurrentDirectory(), videoPath);
+
+            // Action.
+            var result = await videoProvider.GetVideosMetadataAsync(
+                new FileVideoSource(relativePath, "My title", "My description"),
+                TestContext.Current.CancellationToken);
+
+            // Assert.
+            //the same video as with its absolute path
+            Assert.NotEqual(videoPath, relativePath);
+            Assert.Equal(videoPath, Assert.Single(result.VideosMetadata).SourceId);
+        }
+
+        [Fact]
         public async Task GetVideosMetadataAsync_StopsAskingWhenTheRunIsCanceled()
         {
             // Setup.
@@ -316,8 +333,9 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Theory]
-        [InlineData("bzz://video.mp4", null, "'bzz://video.mp4' is not the address of a file on Swarm: it has to be bzz://REFERENCE[/PATH].")]
-        [InlineData("https://example.com/video.mp4", "bzz://1", "'bzz://1' is not the address of a file on Swarm: it has to be bzz://REFERENCE[/PATH].")]
+        [InlineData("bzz://video.mp4", null, "'bzz://video.mp4' is not a path, a url, or the address of a file on Swarm (bzz://REFERENCE[/PATH]).")]
+        [InlineData("https://example.com/video.mp4", "bzz://1", "'bzz://1' is not a path, a url, or the address of a file on Swarm (bzz://REFERENCE[/PATH]).")]
+        [InlineData("", null, "'' is not a path, a url, or the address of a file on Swarm (bzz://REFERENCE[/PATH]).")]
         [InlineData("/missing/video.mp4", null, "There is no file at '/missing/video.mp4'.")]
         [InlineData("https://example.com/video.mp4", "/missing/thumbnail.png", "There is no file at '/missing/thumbnail.png'.")]
         public async Task GetVideosMetadataAsync_ThrowsBeforeAskingTheTextsWithAWrongFile(

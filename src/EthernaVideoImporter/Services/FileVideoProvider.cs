@@ -55,7 +55,7 @@ namespace Etherna.VideoImporter.Services
                 this,
                 [
                     new FileVideoMetadata(
-                        videoUri.ToUserString(),
+                        videoUri.ToString(),
                         title,
                         description,
                         null,
@@ -71,9 +71,11 @@ namespace Etherna.VideoImporter.Services
         // Helpers.
         private static UUri ParseFileUri(string fileUri)
         {
-            var absoluteUri = FileUriParser.TryParse(fileUri) ??
+            if (!UUri.TryParse(fileUri, out var uri))
                 throw new CommandLineException(
-                    $"'{fileUri}' is not the address of a file on Swarm: it has to be {FileUriParser.SwarmScheme}REFERENCE[/PATH].");
+                    $"'{fileUri}' is not a path, a url, or the address of a file on Swarm (bzz://REFERENCE[/PATH]).");
+
+            var absoluteUri = uri.ToAbsoluteUri(UUriKind.Local | UUriKind.OnlineAbsolute);
             if (absoluteUri.UriKind == UUriKind.LocalAbsolute && !File.Exists(absoluteUri.OriginalUri))
                 throw new CommandLineException($"There is no file at '{absoluteUri.OriginalUri}'.");
 

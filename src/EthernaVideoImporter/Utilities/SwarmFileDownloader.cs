@@ -44,6 +44,7 @@ namespace Etherna.VideoImporter.Utilities
             string message,
             TimeProvider timeProvider,
             long totalByteSize)
+            : IProgress<long>
         {
             // Consts.
             private const double BytesPerMB = 1024 * 1024;
@@ -53,26 +54,24 @@ namespace Etherna.VideoImporter.Utilities
             private readonly DateTimeOffset startDateTime = timeProvider.GetUtcNow();
 
             // Methods.
-            public void Report(long downloadedByteSize)
+            public void Report(long value)
             {
-                var percentage = downloadedByteSize * 100 / totalByteSize;
+                var percentage = value * 100 / totalByteSize;
                 if (percentage == reportedPercentage)
                     return;
 
                 reportedPercentage = percentage;
                 ioService.WriteDownloadProgress(
                     message,
-                    (double)downloadedByteSize / totalByteSize,
+                    (double)value / totalByteSize,
                     totalByteSize / BytesPerMB,
                     timeProvider.GetUtcNow() - startDateTime);
             }
         }
 
         // Consts.
-        private const int BufferSize = 1024 * 1024;
         [GeneratedRegex(@"\.[A-Za-z0-9]{1,8}$")]
         private static partial Regex FileExtensionRegex();
-        private const string TemporaryFileExtension = ".tmp";
 
         // Methods.
         /// <summary>
@@ -92,24 +91,41 @@ namespace Etherna.VideoImporter.Utilities
 
             if (File.Exists(GetReadableUri(fileUri, sourceDirectory).OriginalUri))
             {
-                ioService.WriteLine($"{fileUri.ToUserString()} already downloaded by a run before");
+                ioService.WriteLine($"{fileUri} already downloaded by a run before");
                 return;
             }
 
-            await RetryAsync(
-                async () =>
+            sourceDirectory.CreateDirectory();
+
+            var swarmFile = uFileProvider.BuildNewUFile(fileUri);
+            for (int i = 1; ; i++)
+            {
+                try
                 {
-                    var byteSize = await uFileProvider.BuildNewUFile(fileUri).GetByteSizeAsync(
+                    //the copy has its name once it is complete: one that is there is whole
+                    await uFileProvider.ToLocalUFileAsync(
+                        swarmFile,
+                        outputUUri: GetReadableUri(fileUri, sourceDirectory),
+                        progress: new DownloadProgress(
+                            ioService,
+                            $"Downloading {fileUri}",
+                            timeProvider,
+                            await swarmFile.GetByteSizeAsync(cancellationToken: cancellationToken)),
                         cancellationToken: cancellationToken);
-                    await DownloadFileAsync(
-                        fileUri,
-                        byteSize,
-                        new DownloadProgress(ioService, $"Downloading {fileUri.ToUserString()}", timeProvider, byteSize).Report,
-                        sourceDirectory,
-                        cancellationToken);
-                },
-                cancellationToken);
-            ioService.WriteLine($"Downloaded {fileUri.ToUserString()}");
+                    break;
+                }
+                catch (Exception e) when (
+                    i < CommonConsts.DownloadMaxRetry &&
+                    !cancellationToken.IsCancellationRequested &&
+                    e.FindSessionEnded() is null)
+                {
+                    ioService.WriteException(e);
+                    ioService.WriteLine("Failed. Retry...");
+                    await Task.Delay(CommonConsts.DownloadTimespanRetry, cancellationToken);
+                }
+            }
+
+            ioService.WriteLine($"Downloaded {fileUri}");
         }
 
         /// <summary>
@@ -128,70 +144,6 @@ namespace Etherna.VideoImporter.Utilities
                     $"swarm_{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fileUri.OriginalUri)))}" +
                     FileExtensionRegex().Match(fileUri.OriginalUri).Value),
                 UUriKind.LocalAbsolute);
-        }
-
-        // Helpers.
-        private async Task DownloadFileAsync(
-            UUri fileUri,
-            long byteSize,
-            Action<long> reportDownloadedByteSize,
-            SourceDirectory sourceDirectory,
-            CancellationToken cancellationToken)
-        {
-            sourceDirectory.CreateDirectory();
-
-            //in one move: a file that is there with its name is complete
-            var filePath = GetReadableUri(fileUri, sourceDirectory).OriginalUri;
-            var temporaryFilePath = filePath + TemporaryFileExtension;
-            try
-            {
-                await using var swarmStream = (await uFileProvider.BuildNewUFile(fileUri).ReadToStreamAsync(
-                    cancellationToken: cancellationToken)).Stream;
-                await using (var fileStream = new FileStream(temporaryFilePath, FileMode.Create, FileAccess.Write))
-                {
-                    var buffer = new byte[BufferSize];
-                    var downloadedByteSize = 0L;
-                    int readSize;
-                    while ((readSize = await swarmStream.ReadAsync(buffer, cancellationToken)) != 0)
-                    {
-                        await fileStream.WriteAsync(buffer.AsMemory(0, readSize), cancellationToken);
-                        downloadedByteSize += readSize;
-                        reportDownloadedByteSize(downloadedByteSize);
-                    }
-
-                    //a connection closed early can end the stream with no error
-                    if (downloadedByteSize != byteSize)
-                        throw new IOException(
-                            $"Downloaded {downloadedByteSize} byte of {byteSize} of {fileUri.ToUserString()}");
-                }
-                File.Move(temporaryFilePath, filePath);
-            }
-            catch
-            {
-                File.Delete(temporaryFilePath);
-                throw;
-            }
-        }
-
-        private async Task RetryAsync(Func<Task> downloadAsync, CancellationToken cancellationToken)
-        {
-            for (int i = 1; ; i++)
-            {
-                try
-                {
-                    await downloadAsync();
-                    return;
-                }
-                catch (Exception e) when (
-                    i < CommonConsts.DownloadMaxRetry &&
-                    !cancellationToken.IsCancellationRequested &&
-                    e.FindSessionEnded() is null)
-                {
-                    ioService.WriteException(e);
-                    ioService.WriteLine("Failed. Retry...");
-                    await Task.Delay(CommonConsts.DownloadTimespanRetry, cancellationToken);
-                }
-            }
         }
     }
 }

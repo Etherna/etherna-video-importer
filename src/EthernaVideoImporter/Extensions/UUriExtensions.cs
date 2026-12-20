@@ -13,7 +13,6 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.Sdk.Tools.UniversalFiles;
-using Etherna.VideoImporter.Utilities;
 using System;
 using System.Globalization;
 using System.IO;
@@ -33,24 +32,12 @@ namespace Etherna.VideoImporter.Extensions
 
             var absoluteUri = fileUri.ToAbsoluteUri();
             if (absoluteUri.UriKind != UUriKind.LocalAbsolute)
-                return absoluteUri.ToUserString();
+                return absoluteUri.ToString();
 
             var fileInfo = new FileInfo(absoluteUri.OriginalUri);
             return string.Create(
                 CultureInfo.InvariantCulture,
                 $"{absoluteUri.OriginalUri}, {fileInfo.Length} byte, {fileInfo.LastWriteTimeUtc:O}");
-        }
-
-        /// <summary>
-        /// The uri as the user writes it, which <see cref="FileUriParser"/> reads
-        /// </summary>
-        public static string ToUserString(this UUri fileUri)
-        {
-            ArgumentNullException.ThrowIfNull(fileUri);
-
-            return fileUri is SwarmUUri ?
-                FileUriParser.SwarmScheme + fileUri.OriginalUri :
-                fileUri.OriginalUri;
         }
     }
 }
