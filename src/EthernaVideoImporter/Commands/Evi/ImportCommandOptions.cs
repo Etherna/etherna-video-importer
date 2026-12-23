@@ -44,6 +44,7 @@ namespace Etherna.VideoImporter.Commands.Evi
 
         //video management
         public CommandOption<int> TtlPostageStamp { get; } = new("-t", "--ttl", $"TTL (days) Postage Stamp (default: {VideoUploaderServiceOptions.DefaultTtlPostageStamp.TotalDays} days)", (int)VideoUploaderServiceOptions.DefaultTtlPostageStamp.TotalDays);
+        public CommandOption<ushort> CompactLevel { get; } = new("-c", "--compact-level", $"Compaction level of the chunks, which lowers the depth of the postage batch: 0 for none (default: {VideoUploaderServiceOptions.DefaultCompactLevel})", VideoUploaderServiceOptions.DefaultCompactLevel);
         public CommandOption FundVideosDownload { get; } = new("-o", "--offer", "Offer video downloads to everyone");
         public CommandOption Pin { get; } = new(null, "--pin", "Pin videos");
         public CommandOption ForceVideoUpload { get; } = new(null, "--force", "Force upload video if they already have been uploaded");

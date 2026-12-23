@@ -760,7 +760,8 @@ namespace Etherna.VideoImporter.Services
             new(
                 new EncodingService(ffMpegService, ioServiceMock.Object),
                 ioServiceMock.Object,
-                TestData.BuildUFileProvider());
+                TestData.BuildUFileProvider(),
+                new VideoUploaderServiceOptions());
 
         private SwarmHlsService BuildSwarmHlsService(IFFmpegService? ffMpegService = null, bool fundPinning = false) =>
             TestData.BuildSwarmHlsService(

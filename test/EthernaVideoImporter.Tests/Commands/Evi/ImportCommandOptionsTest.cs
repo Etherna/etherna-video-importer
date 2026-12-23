@@ -51,12 +51,12 @@ namespace Etherna.VideoImporter.Commands.Evi
         }
 
         [Theory]
-        [InlineData("-f", "-a", "-w", "-t", "-o", "-m", "-u")]
+        [InlineData("-f", "-a", "-w", "-t", "-c", "-o", "-m", "-u")]
         [InlineData(
-            "--ffmpeg-path", "--auto-purchase", "--write-file", "--ttl", "--offer",
+            "--ffmpeg-path", "--auto-purchase", "--write-file", "--ttl", "--compact-level", "--offer",
             "--remove-missing", "--unpin")]
         public void ParseArgs_ReadsEveryOption(
-            string ffmpegPath, string autoPurchase, string writeFile, string ttl,
+            string ffmpegPath, string autoPurchase, string writeFile, string ttl, string compactLevel,
             string offer, string removeMissing, string unpin)
         {
             // Setup.
@@ -70,6 +70,7 @@ namespace Etherna.VideoImporter.Commands.Evi
                 "--yt-autogen-sub",
                 "--yt-cookies", "first=1; second=2",
                 ttl, "30",
+                compactLevel, "100",
                 offer,
                 "--pin",
                 "--force",
@@ -87,6 +88,7 @@ namespace Etherna.VideoImporter.Commands.Evi
             Assert.Equal(args.Length, parsedArgsCount);
             Assert.True(options.AutoPurchaseBatches.IsFound);
             Assert.Equal(FFmpegBitrateReduction.High, options.BitrateReduction.Value);
+            Assert.Equal(100, options.CompactLevel.Value);
             Assert.Equal(tempDirectory.GetPath("ffmpeg"), options.CustomFFmpegFolderPath.Value);
             Assert.Equal(tempDirectory.GetPath("working"), options.CustomWorkingDirectory.Value);
             Assert.True(options.DefundRemovedVideosPin.IsFound);

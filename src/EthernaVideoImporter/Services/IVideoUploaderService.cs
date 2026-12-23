@@ -27,7 +27,8 @@ namespace Etherna.VideoImporter.Services
     {
         /// <summary>
         /// Create the chunks of the files of a video in its directory, and give each file its Swarm reference. The
-        /// chunks that a run before left there are deleted
+        /// chunks that a run before left there are deleted. The chunks of all the files are compacted together, at
+        /// the level of the options
         /// </summary>
         /// <param name="video">The encoded video</param>
         /// <param name="projectDirectory">The directory of the video</param>
@@ -46,7 +47,8 @@ namespace Etherna.VideoImporter.Services
         public Task FundPinningAsync(SwarmReference videoManifestReference, CancellationToken cancellationToken);
 
         /// <summary>
-        /// Upload a video with its manifest, and list it on the index
+        /// Upload a video with its manifest, and list it on the index. The manifest is compacted in the buckets that
+        /// the other chunks of its postage batch leave free
         /// </summary>
         /// <param name="video">The video, whose files have their Swarm reference</param>
         /// <param name="isContentUploaded">True when the files of the video are already on Swarm, and only its manifest
@@ -56,7 +58,12 @@ namespace Etherna.VideoImporter.Services
         /// <param name="ownerEthAddress">Owner eth address</param>
         /// <param name="projectDirectory">The directory of the video</param>
         /// <param name="cancellationToken">The cancellation token</param>
-        /// <param name="batchId">Use existing batch id</param>
+        /// <param name="batchId">The postage batch of the published video, to upload with it: the node tells the
+        /// chunks that its buckets hold, and a chunk that finds its bucket full fails the upload. Null to take the
+        /// batch that a run before bought for the video, or to buy one</param>
+        /// <exception cref="Etherna.SwarmSdk.Exceptions.PostageBucketFullException">
+        /// A chunk has no place in the given postage batch. Nothing is uploaded.
+        /// </exception>
         public Task UploadVideoAsync(
             SourceVideo video,
             bool isContentUploaded,

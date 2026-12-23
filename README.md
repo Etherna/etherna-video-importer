@@ -109,6 +109,7 @@ Options:
       --yt-cookies string                           List of cookies to use with YouTube requests, divided by ';'
       --yt-cookies-file string                      File path with list of cookies to use with YouTube requests, divided by ';'
   -t, --ttl int32                                   TTL (days) Postage Stamp (default: 365 days)
+  -c, --compact-level uint16                        Compaction level of the chunks, which lowers the depth of the postage batch: 0 for none (default: 65535)
   -o, --offer                                       Offer video downloads to everyone
       --pin                                         Pin videos
       --force                                       Force upload video if they already have been uploaded
@@ -190,6 +191,7 @@ Options of evi import:
       --yt-cookies string                           List of cookies to use with YouTube requests, divided by ';'
       --yt-cookies-file string                      File path with list of cookies to use with YouTube requests, divided by ';'
   -t, --ttl int32                                   TTL (days) Postage Stamp (default: 365 days)
+  -c, --compact-level uint16                        Compaction level of the chunks, which lowers the depth of the postage batch: 0 for none (default: 65535)
   -o, --offer                                       Offer video downloads to everyone
       --pin                                         Pin videos
       --force                                       Force upload video if they already have been uploaded
@@ -215,6 +217,20 @@ Option requirements:
 Run 'evi import json -h' or 'evi import json --help' to print help.
 ```
 
+### Data compaction
+A video is uploaded with a postage batch, which holds its chunks in 65536 buckets and must be as deep as its fullest
+bucket needs: each level of depth doubles its price. `evi` compacts the chunks of a video: it places each one in the
+bucket that holds the fewest, so the buckets fill evenly, and the batch is the smallest that holds the video. The files
+of a video of 400 MB fit a batch of depth 17 in place of one of depth 20, an eighth of its price.
+
+A chunk is placed by encrypting it with a key, chosen among the ones that its content gives, up to the level of
+`--compact-level` for each chunk: the default is the highest one, since a chunk stops at the first key that takes it
+to a bucket among the emptiest, and `0` uploads the chunks as they are. The reference of a compacted file holds its
+key, so it is twice as long, while the reference of the video, the one of its manifest, is as long as ever.
+
+A video whose title or description changes gets a new manifest in the postage batch it has, in the buckets that still
+have place: when none has, the update fails, and `--force` imports the video again, with a batch of its own.
+
 ### Working directory
 `evi` imports more videos at once, each at a different step: while a video is encoded, the next one is downloaded,
 and the one before is uploaded. Each step works on one video at a time, and a video that completed a step waits for
@@ -226,7 +242,7 @@ and one with its chunks waiting for the upload.
 directory given with `--working-dir`. The directory of a video is deleted when the video is imported. When the
 import of a video fails, or the run stops, its directory is kept, and the next run goes on from the last step that was
 completed (the download from YouTube or from Swarm, the encoding, the chunks to upload), when the video and the encoding options are
-the same. The files of a step are deleted when the next ones don't need them, so a video whose encoding options change
+the same, and for the chunks the compaction level too. The files of a step are deleted when the next ones don't need them, so a video whose encoding options change
 can have to be downloaded again. A YouTube video starts from the beginning when YouTube gives it in a better quality
 than the one downloaded, and a video read from an url always does. The postage batch bought for an upload that didn't
 complete is used again for the same chunks, when it still lasts at least half of the `--ttl` asked. A run deletes, when

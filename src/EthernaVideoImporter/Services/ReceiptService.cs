@@ -20,6 +20,7 @@ using Etherna.SwarmSdk.Stores;
 using Etherna.VideoImporter.Models.Domain;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.Receipts;
+using Etherna.VideoImporter.Options;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -33,7 +34,8 @@ namespace Etherna.VideoImporter.Services
     internal sealed class ReceiptService(
         IEncodingService encodingService,
         IIoService ioService,
-        IUFileProvider uFileProvider)
+        IUFileProvider uFileProvider,
+        VideoUploaderServiceOptions uploaderOptions)
         : IReceiptService
     {
         // Consts.
@@ -52,7 +54,7 @@ namespace Etherna.VideoImporter.Services
                 await WriteReceiptAsync(
                     BuildVideoReceipt(
                         video,
-                        BuildOrigin(sourceState),
+                        BuildChunksOrigin(sourceState),
                         CountContentChunks(projectDirectory),
                         projectDirectory),
                     projectDirectory.ChunksDirectory.ReceiptPath,
@@ -164,7 +166,7 @@ namespace Etherna.VideoImporter.Services
                 ReceiptJsonSerializerContext.Default.VideoReceiptDto);
             if (receipt is null ||
                 sourceState is null ||
-                !receipt.Origin.SequenceEqual(BuildOrigin(sourceState)) ||
+                !receipt.Origin.SequenceEqual(BuildChunksOrigin(sourceState)) ||
                 !projectDirectory.ChunksDirectory.ContentDir.Exists() ||
                 receipt.ChunksCount != CountContentChunks(projectDirectory) ||
                 !GetOtherFiles(receipt).All(f => IsFileThere(f, projectDirectory)))
@@ -181,6 +183,14 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
+        /// <summary>
+        /// What the chunks of the files depend on: the files, and the compaction level, since each one changes the
+        /// chunks and the references of the files. The uploader that makes them can't tell it here, as the encoder
+        /// does: it takes this service
+        /// </summary>
+        private string[] BuildChunksOrigin(string[] sourceState) =>
+            [.. BuildOrigin(sourceState), $"compact level: {uploaderOptions.CompactLevel}"];
+
         private string[] BuildOrigin(string[] sourceState) =>
             [.. sourceState, .. encodingService.GetVideoEncodingSettings()];
 
@@ -189,12 +199,23 @@ namespace Etherna.VideoImporter.Services
             VideoMetadataBase videoMetadata,
             ProjectDirectory projectDirectory)
         {
-            //the sizes of the encoded video come from the receipt: its files may be deleted
-            FileBase BuildFile(ReceiptFileDto file) => new(
-                file.ByteSize,
-                Path.GetFileName(file.Path),
-                BuildUFile(file),
-                TryParseReference(file));
+            //the sizes of the encoded video come from the receipt: its files may be deleted. A file that more streams
+            //list, as the segments of a variant in its i-frame playlist, is one file for them all, as in the encoding:
+            //its chunks are created once, while each time they are created again, compacted, it takes another reference
+            Dictionary<string, FileBase> filesByPath = [];
+            FileBase BuildFile(ReceiptFileDto file)
+            {
+                if (!filesByPath.TryGetValue(file.Path, out var builtFile))
+                {
+                    builtFile = new FileBase(
+                        file.ByteSize,
+                        Path.GetFileName(file.Path),
+                        BuildUFile(file),
+                        TryParseReference(file));
+                    filesByPath.Add(file.Path, builtFile);
+                }
+                return builtFile;
+            }
             UFile BuildUFile(ReceiptFileDto file) => uFileProvider.BuildNewUFile(
                 new BasicUUri(GetFilePath(file, projectDirectory), UUriKind.Local));
 

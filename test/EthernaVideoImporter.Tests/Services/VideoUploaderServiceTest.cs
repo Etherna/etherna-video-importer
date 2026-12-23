@@ -35,6 +35,7 @@ using Microsoft.Extensions.Time.Testing;
 using Moq;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -75,7 +76,11 @@ namespace Etherna.VideoImporter.Services
         public VideoUploaderServiceTest()
         {
             projectDirectory = new WorkingDirectory(tempDirectory.DirPath).GetProjectDirectory("video");
-            receiptService = new ReceiptService(Mock.Of<IEncodingService>(), ioServiceMock.Object, uFileProvider);
+            receiptService = new ReceiptService(
+                Mock.Of<IEncodingService>(),
+                ioServiceMock.Object,
+                uFileProvider,
+                new VideoUploaderServiceOptions());
             videoManifestService = new VideoManifestService(chunkService);
 
             appVersionServiceMock.SetupGet(s => s.CurrentVersion).Returns(CurrentVersion);
@@ -137,12 +142,66 @@ namespace Etherna.VideoImporter.Services
             gatewayServiceMock
                 .Setup(g => g.GetChainStateAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ChainState(1, 1, BzzValue.FromPlurDecimal(24000), BzzValue.FromInt32(0), 12));
+            SetupPostageBatchBuckets(new uint[PostageBuckets.BucketsSize], 20);
             videoProviderMock.SetupGet(p => p.PublishedSourceName).Returns(PublishedSourceName);
         }
 
         public void Dispose() => tempDirectory.Dispose();
 
         // Tests.
+        [Theory]
+        [InlineData(0, false)]
+        [InlineData(1, true)]
+        [InlineData(ushort.MaxValue, true)]
+        public async Task CreateContentChunksAsync_CompactsEveryFileUnlessTheLevelIsZero(int compactLevel, bool isCompacted)
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync(withSubtitles: true, withAudioRendition: true, withOtherStreams: true);
+            var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions
+            {
+                CompactLevel = (ushort)compactLevel
+            });
+
+            // Action.
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
+
+            // Assert.
+            //a compacted chunk is encrypted, and the reference of a file holds the key of its root chunk
+            Assert.All(GetAllFiles(video), f => Assert.Equal(isCompacted, f.SwarmReference!.Value.IsEncrypted));
+        }
+
+        [Fact]
+        public async Task CreateContentChunksAsync_CompactsTheChunksOfEveryFileTogether()
+        {
+            // Setup.
+            //every file has 200 chunks, of the thousands of the video: the ones of a file compacted alone, or not
+            //compacted, would share a bucket with some of the other files
+            var video = await BuildHlsVideoAsync(withSubtitles: true, withAudioRendition: true, withOtherStreams: true);
+            var random = new Random(1);
+            var content = new byte[800_000];
+            foreach (var file in GetAllFiles(video))
+            {
+                random.NextBytes(content);
+                await File.WriteAllBytesAsync(file.UUri.OriginalUri, content, TestContext.Current.CancellationToken);
+            }
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
+
+            // Assert.
+            var hashes = (await new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ContentDir.DirPath)
+                .GetAllHashesAsync()).ToArray();
+            Assert.InRange(hashes.Length, 3000, PostageBuckets.BucketsSize);
+            Assert.Equal(hashes.Length, hashes.Select(h => h.ToBucketId()).Distinct().Count());
+        }
+
         [Theory]
         [InlineData(true, false, true)]
         [InlineData(false, false, false)]
@@ -266,6 +325,106 @@ namespace Etherna.VideoImporter.Services
 
             // Assert.
             Assert.Equal(PostageBatch.BucketDepth + 7, Assert.Single(purchasedBatches).Depth);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_CompactsTheManifestInTheBucketsThatAGivenBatchHasFree()
+        {
+            // Setup.
+            //the batch of a published video has one place left in a bucket every 64, and none in the other ones
+            var video = await BuildHlsVideoAsync();
+            var collisions = Enumerable.Range(0, PostageBuckets.BucketsSize).Select(i => i % 64 == 0 ? 1u : 2u).ToArray();
+            SetupPostageBatchBuckets(collisions, PostageBatch.MinDepth);
+            var videoUploaderService = BuildVideoUploaderService();
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(
+                video,
+                true,
+                false,
+                false,
+                OwnerAddress,
+                projectDirectory,
+                TestContext.Current.CancellationToken,
+                KeptBatchId);
+
+            // Assert.
+            var uploadedBucketIds = uploadedChunkBatches
+                .SelectMany(b => b.Chunks)
+                .Select(c => c.Hash.ToBucketId())
+                .ToArray();
+            Assert.NotEmpty(uploadedBucketIds);
+            Assert.All(uploadedBucketIds, id => Assert.Equal(1u, collisions[id]));
+            Assert.Equal(uploadedBucketIds.Length, uploadedBucketIds.Distinct().Count());
+        }
+
+        [Theory]
+        [InlineData(ushort.MaxValue, PostageBatch.MinDepth)]
+        [InlineData(0, PostageBatch.MinDepth + 1)] //without compaction a chunk stays where its content places it
+        public async Task UploadVideoAsync_CompactsTheManifestInTheBucketsThatTheFilesLeaveFree(
+            int compactLevel,
+            int expectedBatchDepth)
+        {
+            // Setup.
+            //the chunks of the files fill the buckets that the chunks of the manifest take without them, up to the 2
+            //places of the smallest batch. The same manifest is made again: in dry mode nothing reads the content of a
+            //chunk, and no batch is saved
+            var video = await BuildHlsVideoAsync();
+            gatewayServiceMock.SetupGet(g => g.IsDryMode).Returns(true);
+            var videoUploaderService = BuildVideoUploaderService(
+                new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true, CompactLevel = (ushort)compactLevel },
+                new FakeTimeProvider(DateTimeOffset.UtcNow));
+            await UploadAsync(videoUploaderService, video, false, false);
+            await FillContentBucketsOfManifestAsync();
+            purchasedBatches.Clear();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(
+                video,
+                false,
+                false,
+                false,
+                OwnerAddress,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
+
+            // Assert.
+            Assert.Equal(expectedBatchDepth, Assert.Single(purchasedBatches).Depth);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_CompactsTheManifestInTheBucketsThatTheManifestsBeforeLeaveFree()
+        {
+            // Setup.
+            //the manifests of the runs before fill, in the smallest batch, the buckets that the chunks of the manifest
+            //take without them. The same manifest is made again
+            var video = await BuildHlsVideoAsync();
+            gatewayServiceMock.SetupGet(g => g.IsDryMode).Returns(true);
+            var videoUploaderService = BuildVideoUploaderService(timeProvider: new FakeTimeProvider(DateTimeOffset.UtcNow));
+            await UploadAsync(videoUploaderService, video, false, false);
+            await SavePostageBatchAsync(manifestChunkHashes: (await GetManifestChunkHashesAsync())
+                .SelectMany(BuildHashesInTheSameBucket)
+                .Select(h => h.ToString())
+                .ToArray());
+            SetupPostageBatch(TimeSpan.FromDays(365), PostageBatch.MinDepth);
+            purchasedBatches.Clear();
+
+            // Action.
+            await videoUploaderService.UploadVideoAsync(
+                video,
+                false,
+                false,
+                false,
+                OwnerAddress,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
+
+            // Assert.
+            Assert.Empty(purchasedBatches);
         }
 
         [Fact]
@@ -471,6 +630,39 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             Assert.Equal(NewIndexId, video.EthernaIndexId);
             ioServiceMock.Verify(io => io.WriteErrorLine("Error funding public download"), Times.Once);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_FailsWhenAGivenBatchHasNoPlaceForTheManifest()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            SetupPostageBatchBuckets(
+                Enumerable.Repeat(2u, PostageBuckets.BucketsSize).ToArray(),
+                PostageBatch.MinDepth);
+            var videoUploaderService = BuildVideoUploaderService();
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
+
+            // Action.
+            var exception = await Assert.ThrowsAsync<PostageBucketFullException>(() =>
+                videoUploaderService.UploadVideoAsync(
+                    video,
+                    true,
+                    false,
+                    false,
+                    OwnerAddress,
+                    projectDirectory,
+                    TestContext.Current.CancellationToken,
+                    KeptBatchId));
+
+            // Assert.
+            //a chunk uploaded to a full bucket would take the stamp of another one
+            Assert.Equal(KeptBatchId, exception.BatchId);
+            Assert.Empty(uploadedChunkBatches);
+            VerifyNotPublished();
         }
 
         [Theory]
@@ -788,7 +980,10 @@ namespace Etherna.VideoImporter.Services
             var allFiles = GetAllFiles(video).ToArray();
             Assert.Equal(10, allFiles.Length); //master, 2 playlists with 2 segments each, 2 thumbnails, 1 subtitle
             Assert.All(allFiles, f => Assert.NotNull(f.SwarmReference));
+
+            //the files are compacted, so their references are encrypted, while the one of the manifest is not
             Assert.NotNull(video.EthernaPermalinkReference);
+            Assert.False(video.EthernaPermalinkReference.Value.IsEncrypted);
         }
 
         [Fact]
@@ -1779,6 +1974,15 @@ namespace Etherna.VideoImporter.Services
                 error);
 
         /// <summary>
+        /// Build two hashes of the bucket of a hash, which starts with the same 16 bits
+        /// </summary>
+        private static SwarmHash[] BuildHashesInTheSameBucket(SwarmHash hash) =>
+        [
+            .. Enumerable.Range(0, 2).Select(i =>
+                SwarmHash.FromString(hash.ToString()[..4] + i.ToString("x60", CultureInfo.InvariantCulture)))
+        ];
+
+        /// <summary>
         /// Add chunks to the ones of the files of the video, all in the same bucket: their hashes start with the same 16
         /// bits. They have no content, so they can't be uploaded
         /// </summary>
@@ -1789,6 +1993,21 @@ namespace Etherna.VideoImporter.Services
                     Path.Combine(
                         projectDirectory.ChunksDirectory.ContentDir.DirPath,
                         TestData.BuildReference(i) + LocalDirectoryChunkStore.CacFileExtension),
+                    "",
+                    TestContext.Current.CancellationToken);
+        }
+
+        /// <summary>
+        /// Add two chunks to the ones of the files of the video, in the bucket of each chunk of the manifest that
+        /// was made. They have no content, so they can't be uploaded
+        /// </summary>
+        private async Task FillContentBucketsOfManifestAsync()
+        {
+            foreach (var hash in (await GetManifestChunkHashesAsync()).SelectMany(BuildHashesInTheSameBucket))
+                await File.WriteAllTextAsync(
+                    Path.Combine(
+                        projectDirectory.ChunksDirectory.ContentDir.DirPath,
+                        hash + LocalDirectoryChunkStore.CacFileExtension),
                     "",
                     TestContext.Current.CancellationToken);
         }
@@ -1826,6 +2045,10 @@ namespace Etherna.VideoImporter.Services
         private static DateTimeOffset GetCurrentManifestDateTime() =>
             DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
+        private async Task<SwarmHash[]> GetManifestChunkHashesAsync() =>
+            (await new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ManifestDir.DirPath).GetAllHashesAsync())
+            .ToArray();
+
         /// <summary>
         /// Save a batch that a run of the day before bought
         /// </summary>
@@ -1855,6 +2078,18 @@ namespace Etherna.VideoImporter.Services
                 .Returns(() => statusCode is null ?
                     Task.FromResult(BuildPostageBatchResponse(ttl, depth, exists, isUsable, error)) :
                     Task.FromException<PostageBatchResponse>(BuildApiException(statusCode.Value)));
+
+        /// <summary>
+        /// Set the chunks that the gateway answers for each bucket of a batch
+        /// </summary>
+        private void SetupPostageBatchBuckets(uint[] collisions, int depth) =>
+            gatewayServiceMock
+                .Setup(g => g.GetPostageBatchBucketsAsync(It.IsAny<PostageBatchId>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PostageBucketsStatus(
+                    PostageBatch.BucketDepth,
+                    PostageBuckets.PostageBatchDepthToMaxCollisions(depth),
+                    collisions,
+                    depth));
 
         /// <summary>
         /// Upload a video with the chunks of its files

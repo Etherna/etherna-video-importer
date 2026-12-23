@@ -41,6 +41,10 @@ namespace Etherna.VideoImporter
     public sealed class FakeSwarm : IDisposable
     {
         // Consts.
+        /// <summary>
+        /// The depth of the batches of the node, which hold no chunk
+        /// </summary>
+        private const int BatchDepth = 20;
         public static readonly PostageBatchId BoughtBatchId = PostageBatchId.FromString(new string('b', 64));
 
         // Fields.
@@ -160,6 +164,13 @@ namespace Etherna.VideoImporter
             GatewayServiceMock
                 .Setup(g => g.GetChainStateAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ChainState(1, 1, BzzValue.FromPlurDecimal(24000), BzzValue.FromInt32(0), 12));
+            GatewayServiceMock
+                .Setup(g => g.GetPostageBatchBucketsAsync(It.IsAny<PostageBatchId>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PostageBucketsStatus(
+                    PostageBatch.BucketDepth,
+                    PostageBuckets.PostageBatchDepthToMaxCollisions(BatchDepth),
+                    new uint[PostageBuckets.BucketsSize],
+                    BatchDepth));
         }
 
         public void Dispose() => tempDirectory.Dispose();
