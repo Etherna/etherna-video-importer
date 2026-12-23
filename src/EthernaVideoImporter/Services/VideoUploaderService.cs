@@ -341,7 +341,7 @@ namespace Etherna.VideoImporter.Services
                 try
                 {
                     await gatewayService.FundResourceDownloadAsync(
-                        videoManifestReference.Hash,
+                        videoManifestReference,
                         cancellationToken: cancellationToken);
                     ioService.WriteLine("Funded public download");
                 }
