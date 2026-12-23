@@ -22,6 +22,7 @@ using Etherna.Sdk.Users.Index.Clients;
 using Etherna.SwarmSdk.Exceptions;
 using Etherna.SwarmSdk.Extensions;
 using Etherna.SwarmSdk.Hashing;
+using Etherna.SwarmSdk.Hashing.Postage;
 using Etherna.SwarmSdk.Manifest;
 using Etherna.SwarmSdk.Models;
 using Etherna.SwarmSdk.Services;
@@ -480,14 +481,26 @@ namespace Etherna.VideoImporter.Services
         public async Task UploadVideoAsync_FundsPinningAndDownloadOnlyWhenRequired(bool fundPinning, bool fundDownload)
         {
             // Setup.
+            //the reference of the manifest is an encrypted one, which its hash alone doesn't name
             var video = await BuildHlsVideoAsync();
-            var videoUploaderService = BuildVideoUploaderService();
+            var manifestReference = new SwarmReference(new string('1', 64) + new string('3', 64));
+            var videoManifestServiceMock = new Mock<IVideoManifestService>();
+            videoManifestServiceMock
+                .Setup(s => s.CreateVideoManifestChunksAsync(
+                    It.IsAny<VideoManifest>(),
+                    It.IsAny<string>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<IPostageStamper?>(),
+                    It.IsAny<ushort>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(manifestReference);
+            var videoUploaderService = BuildVideoUploaderService(
+                customVideoManifestService: videoManifestServiceMock.Object);
 
             // Action.
             await UploadAsync(videoUploaderService, video, fundPinning, fundDownload);
 
             // Assert.
-            var manifestReference = video.EthernaPermalinkReference!.Value;
             gatewayServiceMock.Verify(
                 g => g.CreatePinAsync(manifestReference, null, It.IsAny<CancellationToken>()),
                 fundPinning ? Times.Once : Times.Never);
@@ -1727,7 +1740,8 @@ namespace Etherna.VideoImporter.Services
         private VideoUploaderService BuildVideoUploaderService(
             VideoUploaderServiceOptions? options = null,
             TimeProvider? timeProvider = null,
-            IReceiptService? customReceiptService = null) =>
+            IReceiptService? customReceiptService = null,
+            IVideoManifestService? customVideoManifestService = null) =>
             new(
                 appVersionServiceMock.Object,
                 chunkService,
@@ -1738,7 +1752,7 @@ namespace Etherna.VideoImporter.Services
                 options ?? new VideoUploaderServiceOptions { AcceptPurchaseOfAllBatches = true },
                 customReceiptService ?? receiptService,
                 timeProvider ?? TimeProvider.System,
-                videoManifestService,
+                customVideoManifestService ?? videoManifestService,
                 new VideoMappingService(new HlsService(uFileProvider), uFileProvider));
 
         private static SwarmSdkApiException BuildApiException(int statusCode) =>
