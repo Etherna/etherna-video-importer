@@ -95,9 +95,9 @@ namespace Etherna.VideoImporter.Services
             Assert.SkipWhen(OperatingSystem.IsWindows(), "The FFmpeg of this test is a shell script");
 
             // Setup.
-            //an FFmpeg that tells it started, and goes on for a while
-            var startedPath = tempDirectory.GetPath("started");
-            var ffMpegService = BuildFFmpegServiceOverScript("", $"touch '{startedPath}'\nexec sleep 10");
+            //an FFmpeg that tells its process, and goes on for a while
+            var processIdPath = tempDirectory.GetPath("process-id");
+            var ffMpegService = BuildFFmpegServiceOverScript("", $"echo $$ > '{processIdPath}'\nexec sleep 10");
             var inputFile = TestData.CreateFile(uFileProvider, tempDirectory.GetPath("input.mp4"), "content");
             var inputVariant = new SingleFileVideoVariant(inputFile, 720, 1280);
             using var cancellation = new CancellationTokenSource();
@@ -123,14 +123,25 @@ namespace Etherna.VideoImporter.Services
                     new SourceDirectory(tempDirectory.DirPath),
                     cancellation.Token)
             };
-            while (!File.Exists(startedPath) && !command.IsCompleted)
+            var processId = 0;
+            while (processId == 0 && !command.IsCompleted)
+            {
                 await Task.Delay(10, TestContext.Current.CancellationToken);
+                if (File.Exists(processIdPath))
+                    _ = int.TryParse(
+                        await File.ReadAllTextAsync(processIdPath, TestContext.Current.CancellationToken),
+                        out processId);
+            }
             await cancellation.CancelAsync();
 
             // Assert.
             //the command ends as canceled, long before FFmpeg would
             await Assert.ThrowsAnyAsync<OperationCanceledException>(
                 () => command.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+            //and the process of FFmpeg has ended with it
+            Assert.NotEqual(0, processId);
+            Assert.False(Process.TryGetProcessById(processId, out _));
         }
 
         [Theory]
@@ -143,11 +154,9 @@ namespace Etherna.VideoImporter.Services
             Assert.SkipWhen(OperatingSystem.IsWindows(), "The FFmpeg of this test is a shell script");
 
             // Setup.
-            //an FFmpeg that asks on its input, as the real one does on an output that exists, unless it runs without
-            //its input, and then fails
-            var ffMpegService = BuildFFmpegServiceOverScript(
-                "",
-                "case \" $* \" in *\" -nostdin \"*) exit 1;; esac\nread answer");
+            //an FFmpeg that asks on its input, as the real one does on an output that exists, and fails without an
+            //answer
+            var ffMpegService = BuildFFmpegServiceOverScript("", "read answer || exit 1\nexit 0");
             var inputFile = TestData.CreateFile(uFileProvider, tempDirectory.GetPath("input.mp4"), "content");
             var inputVariant = new SingleFileVideoVariant(inputFile, 720, 1280);
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -1560,25 +1569,15 @@ namespace Etherna.VideoImporter.Services
 
         private static async Task<string> RunFFprobeAsync(params string[] args)
         {
-            var startInfo = new ProcessStartInfo(
-                FFmpegLocator.FFprobePath ?? throw new InvalidOperationException(FFmpegLocator.UnavailableMessage))
-            {
-                RedirectStandardError = true,
-                RedirectStandardOutput = true,
-                UseShellExecute = false
-            };
-            foreach (var arg in args)
-                startInfo.ArgumentList.Add(arg);
+            var result = await Process.RunAndCaptureTextAsync(
+                FFmpegLocator.FFprobePath ?? throw new InvalidOperationException(FFmpegLocator.UnavailableMessage),
+                args,
+                TestContext.Current.CancellationToken);
 
-            using var process = Process.Start(startInfo) ??
-                                throw new InvalidOperationException("Can't start FFprobe");
-            var outputTask = process.StandardOutput.ReadToEndAsync();
-            var errorTask = process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
-
-            if (process.ExitCode != 0)
-                throw new InvalidOperationException($"FFprobe failed with exit code {process.ExitCode}: {await errorTask}");
-            return (await outputTask).Trim();
+            if (result.ExitStatus.ExitCode != 0)
+                throw new InvalidOperationException(
+                    $"FFprobe failed with exit code {result.ExitStatus.ExitCode}: {result.StandardError}");
+            return result.StandardOutput.Trim();
         }
 
         /// <summary>

@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>Etherna.VideoImporter</RootNamespace>
 
     <Authors>Etherna SA</Authors>
@@ -18,6 +18,10 @@
     <!-- The publish gives the native executable alone: its debug symbols stay in the build output. -->
     <PublishAot>true</PublishAot>
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <!-- The stack trace of an error tells the file and the line of the code of the program, without its symbols:
+         the file by its path in the repository, not by the one on the machine that built it. -->
+    <StackTraceLineNumberSupport>true</StackTraceLineNumberSupport>
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
 
     <AssemblyName>evi</AssemblyName>
     <RepositoryUrl>https://github.com/Etherna/etherna-video-importer</RepositoryUrl>
@@ -49,7 +53,6 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="MedallionShell" Version="1.6.2" />
   </ItemGroup>
 
   <ItemGroup>
@@ -57,24 +60,23 @@
     <None Include="..\..\README.md" />
   </ItemGroup>
 
-  <!-- Two assemblies raise trim warnings that can't be solved from this project, and the warnings are errors here.
-       Microsoft.Extensions.Caching.Hybrid, asked by Duende.AccessTokenManagement, registers a json serializer based on
-       reflection, which the sign in and the token refresh of the program never reach. MedallionShell creates by
-       reflection the exceptions of its checks on its arguments and on its state, which fail only on a misuse of the
-       library. The warnings of those assemblies alone are collapsed into IL2104 and IL3053, and these two are
-       silenced: with TrimmerSingleWarn false no other assembly raises them. IL2026 escapes the collapse, so it is
-       silenced for the native compiler only: the analyzers of the build keep raising it on the code of the program. -->
+  <!-- Microsoft.Extensions.Caching.Hybrid, asked by Duende.AccessTokenManagement, registers a json serializer
+       based on reflection, which the sign in and the token refresh of the program never reach. The native
+       compiler warns on it, and the warnings are errors here: they can't be solved from this project.
+       Those of that assembly alone are collapsed into IL2104 and IL3053, and these two are silenced: with
+       TrimmerSingleWarn false no other assembly raises them. IL2026 escapes the collapse, so it is silenced
+       for the native compiler only: the analyzers of the build keep raising it on the code of the program. -->
   <PropertyGroup>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <NoWarn>$(NoWarn);IL2104;IL3053</NoWarn>
   </PropertyGroup>
 
-  <Target Name="ExemptAssembliesFromTrimWarnings" BeforeTargets="WriteIlcRspFileForCompilation;PrepareForILLink">
+  <Target Name="ExemptCachingHybridFromTrimWarnings" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
       <IlcArg Include="--nowarn:IL2026" />
-      <ManagedAssemblyToLink Condition="'%(Filename)' == 'MedallionShell' Or '%(Filename)' == 'Microsoft.Extensions.Caching.Hybrid'">
+      <ResolvedFileToPublish Condition="'%(Filename)' == 'Microsoft.Extensions.Caching.Hybrid'">
         <TrimmerSingleWarn>true</TrimmerSingleWarn>
-      </ManagedAssemblyToLink>
+      </ResolvedFileToPublish>
     </ItemGroup>
   </Target>
 

@@ -229,22 +229,13 @@ namespace Etherna.VideoImporter
 
         private static void RunFFmpeg(string[] args)
         {
-            var startInfo = new ProcessStartInfo(
-                FFmpegLocator.FFmpegPath ?? throw new InvalidOperationException(FFmpegLocator.UnavailableMessage))
-            {
-                RedirectStandardError = true,
-                UseShellExecute = false
-            };
-            foreach (var arg in (string[])["-loglevel", "error", "-nostdin", "-y", .. args])
-                startInfo.ArgumentList.Add(arg);
+            var result = Process.RunAndCaptureText(
+                FFmpegLocator.FFmpegPath ?? throw new InvalidOperationException(FFmpegLocator.UnavailableMessage),
+                ["-loglevel", "error", "-nostdin", "-y", .. args]);
 
-            using var process = Process.Start(startInfo) ??
-                                throw new InvalidOperationException("Can't start FFmpeg");
-            var errors = process.StandardError.ReadToEnd();
-            process.WaitForExit();
-
-            if (process.ExitCode != 0)
-                throw new InvalidOperationException($"FFmpeg failed with exit code {process.ExitCode}: {errors}");
+            if (result.ExitStatus.ExitCode != 0)
+                throw new InvalidOperationException(
+                    $"FFmpeg failed with exit code {result.ExitStatus.ExitCode}: {result.StandardError}");
         }
     }
 }

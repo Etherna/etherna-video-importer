@@ -36,7 +36,7 @@ jobs:
       - name: Setup dotnet
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       # The tests that run FFmpeg are skipped where it is missing or older than 9, which the importer requires:
       # without it the job would be green on a suite that did not test the encoding. The check fails the step, as
