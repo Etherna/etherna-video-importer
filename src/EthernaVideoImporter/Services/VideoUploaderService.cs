@@ -13,6 +13,7 @@
 // If not, see <https://www.gnu.org/licenses/>.
 
 using Etherna.CliHelper.Services;
+using Etherna.Sdk.Tools.UniversalFiles;
 using Etherna.Sdk.Tools.Video.Models;
 using Etherna.Sdk.Tools.Video.Services;
 using Etherna.Sdk.Users.Gateway.Services;
@@ -80,41 +81,30 @@ namespace Etherna.VideoImporter.Services
             var chunksStore = new LocalDirectoryChunkStore(
                 projectDirectory.ChunksDirectory.ContentDir.CreateDirectory().FullName);
 
+            //one issuer counts the chunks of every file in the buckets of a postage batch: the compaction places each
+            //chunk in the bucket with the fewest of them all, and not of its file alone, which would spread nothing
+            var stampIssuer = new PostageStampIssuer(PostageBatch.MaxDepthInstance);
+
             //video source files, exclude already uploaded Swarm files
             var hlsEncoding = video.VideoEncoding as HlsVideoEncoding;
             if (hlsEncoding is { MasterFile.SwarmReference: null })
             {
                 ioService.WriteLine($"Creating chunks of master playlist in progress...");
-
-                await using var stream = await hlsEncoding.MasterFile.ReadToStreamAsync(cancellationToken);
-                hlsEncoding.MasterFile.SwarmReference = await chunkService.WriteDataChunksAsync(
-                    chunksStore,
-                    stream,
-                    cancellationToken: cancellationToken);
+                await CreateFileChunksAsync(hlsEncoding.MasterFile, chunksStore, stampIssuer, cancellationToken);
             }
             foreach (var variant in video.VideoEncoding.Variants.Where(v => v.EntryFile.SwarmReference is null))
             {
                 ioService.WriteLine($"Creating chunks of {variant.QualityLabel} video variant in progress...");
                 
                 //common entry file
-                await using var stream = await variant.EntryFile.ReadToStreamAsync(cancellationToken);
-                variant.EntryFile.SwarmReference = await chunkService.WriteDataChunksAsync(
-                    chunksStore,
-                    stream,
-                    cancellationToken: cancellationToken);
+                await CreateFileChunksAsync(variant.EntryFile, chunksStore, stampIssuer, cancellationToken);
                 
                 //additional files.
                 switch (variant)
                 {
                     case HlsVideoVariant hlsVariant:
                         foreach (var mediaFile in hlsVariant.MediaFiles)
-                        {
-                            await using var mediaStream = await mediaFile.ReadToStreamAsync(cancellationToken);
-                            mediaFile.SwarmReference = await chunkService.WriteDataChunksAsync(
-                                chunksStore,
-                                mediaStream,
-                                cancellationToken: cancellationToken);
-                        }
+                            await CreateFileChunksAsync(mediaFile, chunksStore, stampIssuer, cancellationToken);
                         break;
                     case SingleFileVideoVariant: break;
                     default: throw new InvalidOperationException();
@@ -143,36 +133,18 @@ namespace Etherna.VideoImporter.Services
 
                     foreach (var file in otherStream.MediaFiles.Prepend(otherStream.PlaylistFile)
                                  .Where(f => f.SwarmReference is null))
-                    {
-                        await using var stream = await file.ReadToStreamAsync(cancellationToken);
-                        file.SwarmReference = await chunkService.WriteDataChunksAsync(
-                            chunksStore,
-                            stream,
-                            cancellationToken: cancellationToken);
-                    }
+                        await CreateFileChunksAsync(file, chunksStore, stampIssuer, cancellationToken);
                 }
             
             //thumbnail source files, exclude already uploaded Swarm files 
             ioService.WriteLine($"Creating chunks of thumbnail in progress...");
             foreach (var thumbnailFile in video.ThumbnailFiles.Where(f => f.SwarmReference is null))
-            {
-                await using var stream = await thumbnailFile.ReadToStreamAsync(cancellationToken);
-                thumbnailFile.SwarmReference = await chunkService.WriteDataChunksAsync(
-                    chunksStore,
-                    stream,
-                    cancellationToken: cancellationToken);
-            }
+                await CreateFileChunksAsync(thumbnailFile, chunksStore, stampIssuer, cancellationToken);
             
             //subtitle source files, exclude already uploaded Swarm files 
             ioService.WriteLine($"Creating chunks of subtitles in progress...");
             foreach (var subtitleFile in video.SubtitleFiles.Where(f => f.SwarmReference is null))
-            {
-                await using var stream = await subtitleFile.ReadToStreamAsync(cancellationToken);
-                subtitleFile.SwarmReference = await chunkService.WriteDataChunksAsync(
-                    chunksStore,
-                    stream,
-                    cancellationToken: cancellationToken);
-            }
+                await CreateFileChunksAsync(subtitleFile, chunksStore, stampIssuer, cancellationToken);
         }
 
         public async Task FundPinningAsync(SwarmReference videoManifestReference, CancellationToken cancellationToken)
@@ -219,23 +191,56 @@ namespace Etherna.VideoImporter.Services
             ArgumentNullException.ThrowIfNull(projectDirectory);
             ArgumentNullException.ThrowIfNull(video);
 
-            // Count the chunks of the files, to evaluate required postage batch depth.
-            //from their names, since a run before can have created them. One stamper counts them and the ones of the
-            //manifest, so a chunk of the manifest that repeats one of the files is counted once
-            List<string> chunkFiles = [];
+            // Count the chunks that the postage batch of the upload holds before the manifest.
+            //one stamper counts them and the ones of the manifest, which is compacted in the buckets they leave free,
+            //and counts once a chunk of the manifest that repeats one of them. A given batch is the one of the
+            //published video, with the chunks of every upload made with it: the node tells its buckets. It is counted
+            //as an immutable one, so a chunk that finds its bucket full fails the upload here, where the node of a
+            //batch that is not would give it the stamp of another chunk
+            var givenBatchBuckets = batchId is null ?
+                null :
+                await gatewayService.GetPostageBatchBucketsAsync(batchId.Value, cancellationToken);
+            using var postageBuckets = new PostageBuckets(givenBatchBuckets?.Collisions.ToArray());
             var postageStamper = new PostageStamper(
                 new FakeSigner(),
-                new PostageStampIssuer(PostageBatch.MaxDepthInstance),
+                new PostageStampIssuer(
+                    givenBatchBuckets is null ?
+                        PostageBatch.MaxDepthInstance :
+                        new PostageBatch(
+                            batchId!.Value,
+                            amount: null,
+                            blockNumber: 0,
+                            givenBatchBuckets.Depth,
+                            exists: true,
+                            isImmutable: true,
+                            isUsable: true,
+                            label: null,
+                            ttl: TimeSpan.Zero,
+                            utilization: 0),
+                    buckets: postageBuckets),
                 new MemoryStampStore());
-            if (!isContentUploaded)
+
+            //the batch that a run before bought, when this one takes it again, holds the chunks of the files in the
+            //directory, which that run can have stamped with it also when this one uploads the manifest alone, and the
+            //manifest of each run. The node gives a chunk the stamp it already has in the batch, so the ones uploaded
+            //again take no more place
+            var batchReceipt = batchId is null ? await receiptService.TryGetPostageBatchAsync(projectDirectory) : null;
+
+            //the chunks of the files from their names, since a run before can have created them
+            List<string> chunkFiles = [];
+            if (!isContentUploaded ||
+                (batchReceipt is not null && projectDirectory.ChunksDirectory.ContentDir.Exists()))
             {
                 var contentChunksStore = new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ContentDir.DirPath);
                 foreach (var hash in await contentChunksStore.GetAllHashesAsync())
                 {
-                    chunkFiles.Add(GetChunkFilePath(contentChunksStore, hash));
+                    if (!isContentUploaded)
+                        chunkFiles.Add(GetChunkFilePath(contentChunksStore, hash));
                     postageStamper.Stamp(hash);
                 }
             }
+            foreach (var hash in batchReceipt?.ManifestChunkHashes ?? [])
+                postageStamper.Stamp(SwarmHash.FromString(hash));
 
             //personal data
             var sourceIds = video.Metadata.BuildPublishedSourceIds(hasher, video.IndexedPersonalData);
@@ -263,14 +268,18 @@ namespace Etherna.VideoImporter.Services
             var videoManifestReference = await videoManifestService.CreateVideoManifestChunksAsync(
                 videoManifest,
                 manifestChunksStore.DirectoryPath,
-                postageStamper: postageStamper);
+                postageStamper: postageStamper,
+                compactLevel: options.CompactLevel,
+                cancellationToken: cancellationToken);
             var manifestChunkHashes = (await manifestChunksStore.GetAllHashesAsync()).ToArray();
             chunkFiles.AddRange(manifestChunkHashes.Select(hash => GetChunkFilePath(manifestChunksStore, hash)));
             video.EthernaPermalinkReference = videoManifestReference;
             
             // Take the batch of a run before, or create a new one, if required.
             batchId ??= await GetPostageBatchAsync(
+                batchReceipt,
                 postageStamper.StampIssuer.Buckets.RequiredPostageBatchDepth,
+                chunkFiles.Select(chunkPath => SwarmHash.FromString(Path.GetFileNameWithoutExtension(chunkPath))),
                 manifestChunkHashes.Select(hash => hash.ToString()).ToArray(),
                 projectDirectory,
                 cancellationToken);
@@ -379,6 +388,31 @@ namespace Etherna.VideoImporter.Services
         }
 
         // Helpers.
+        /// <summary>
+        /// Create the chunks of a file, compacted, and give the file its Swarm reference
+        /// </summary>
+        /// <param name="file">The file</param>
+        /// <param name="chunksStore">The store of the chunks</param>
+        /// <param name="stampIssuer">The issuer that counts the chunks of every file in the buckets of a postage
+        /// batch</param>
+        /// <param name="cancellationToken">The cancellation token</param>
+        private async Task CreateFileChunksAsync(
+            FileBase file,
+            LocalDirectoryChunkStore chunksStore,
+            PostageStampIssuer stampIssuer,
+            CancellationToken cancellationToken)
+        {
+            //each file has a stamper of its own, which remembers its chunks only while they are created: the stamps
+            //of a whole video would take hundreds of bytes for each of its chunks
+            await using var stream = await file.ReadToStreamAsync(cancellationToken);
+            file.SwarmReference = await chunkService.WriteDataChunksAsync(
+                chunksStore,
+                stream,
+                new PostageStamper(new FakeSigner(), stampIssuer, new MemoryStampStore()),
+                options.CompactLevel,
+                cancellationToken: cancellationToken);
+        }
+
         private async Task<PostageBatchId> CreatePostageBatchAsync(
             int batchDepth,
             Action<PostageBatchId> onBatchCreated,
@@ -444,38 +478,29 @@ namespace Etherna.VideoImporter.Services
         /// Get the postage batch for the chunks of a video: the one that a run before bought for them, when it can
         /// still be used, else a new one
         /// </summary>
-        /// <param name="newBatchDepth">The depth of a new batch, for the chunks to upload</param>
+        /// <param name="receipt">The batch that a run before bought, null when there is none</param>
+        /// <param name="heldChunksDepth">The depth for every chunk counted for the upload: the ones to upload, and
+        /// with a batch of a run before every other one that it can hold</param>
+        /// <param name="uploadedChunkHashes">The hashes of the chunks to upload</param>
         /// <param name="manifestChunkHashes">The hashes of the chunks of the manifest</param>
         /// <param name="projectDirectory">The directory of the video</param>
         /// <param name="cancellationToken">The cancellation token</param>
         private async Task<PostageBatchId> GetPostageBatchAsync(
-            int newBatchDepth,
+            PostageBatchReceiptDto? receipt,
+            int heldChunksDepth,
+            IEnumerable<SwarmHash> uploadedChunkHashes,
             string[] manifestChunkHashes,
             ProjectDirectory projectDirectory,
             CancellationToken cancellationToken)
         {
             // Take the batch of a run before.
-            var receipt = await receiptService.TryGetPostageBatchAsync(projectDirectory);
             if (receipt is not null)
             {
-                //it is judged on every chunk it can hold: the ones of the files in the directory, which a run before can
-                //have stamped with it also when this one uploads the manifest alone, and the ones of the manifest of each
-                //run. The node gives a chunk the stamp it already has in the batch, so the ones uploaded again take no
-                //more place
-                HashSet<SwarmHash> heldChunkHashes =
-                    [.. receipt.ManifestChunkHashes.Union(manifestChunkHashes).Select(SwarmHash.FromString)];
-                if (projectDirectory.ChunksDirectory.ContentDir.Exists())
-                    heldChunkHashes.UnionWith(await new LocalDirectoryChunkStore(
-                        projectDirectory.ChunksDirectory.ContentDir.DirPath).GetAllHashesAsync());
-                var heldChunksIssuer = new PostageStampIssuer(PostageBatch.MaxDepthInstance);
-                foreach (var hash in heldChunkHashes)
-                    heldChunksIssuer.IncrementBucketCount(hash);
-
                 var batchId = PostageBatchId.FromString(receipt.BatchId);
                 if (await CanReusePostageBatchAsync(
                         batchId,
                         receipt.CreatedAt,
-                        heldChunksIssuer.Buckets.RequiredPostageBatchDepth,
+                        heldChunksDepth,
                         cancellationToken))
                 {
                     await SavePostageBatchAsync(
@@ -487,6 +512,17 @@ namespace Etherna.VideoImporter.Services
             }
 
             // Create a new batch.
+            //it holds the chunks to upload alone, and none of the other ones that were counted for the batch of a run
+            //before
+            var newBatchDepth = heldChunksDepth;
+            if (receipt is not null)
+            {
+                var uploadedChunksIssuer = new PostageStampIssuer(PostageBatch.MaxDepthInstance);
+                foreach (var hash in uploadedChunkHashes.Distinct())
+                    uploadedChunksIssuer.IncrementBucketCount(hash);
+                newBatchDepth = uploadedChunksIssuer.Buckets.RequiredPostageBatchDepth;
+            }
+
             //it is saved as soon as it is created, while the purchase waits for it to be usable: a run stopped meanwhile
             //leaves it to the next one. The purchase tells it with no wait for the saving, which ends with the purchase
             Task? savingTask = null;

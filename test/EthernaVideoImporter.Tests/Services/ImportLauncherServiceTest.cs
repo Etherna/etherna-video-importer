@@ -88,6 +88,7 @@ namespace Etherna.VideoImporter.Services
             Assert.False(import.SwarmHlsOptions.FundPinning);
 
             Assert.False(import.UploaderOptions.AcceptPurchaseOfAllBatches);
+            Assert.Equal(ushort.MaxValue, import.UploaderOptions.CompactLevel); //the chunks are compacted by default
             Assert.False(import.UploaderOptions.IsDryRun);
             Assert.Equal(TimeSpan.FromDays(365), import.UploaderOptions.TtlPostageStamp);
 
@@ -110,6 +111,7 @@ namespace Etherna.VideoImporter.Services
                     "--yt-cookies", "first=1; second=2",
                     "--pin",
                     "--ttl", "30",
+                    "--compact-level", "100",
                     "--bitrate-reduction", "high",
                     "--ffmpeg-preset", "slow"
                 ]);
@@ -129,6 +131,7 @@ namespace Etherna.VideoImporter.Services
             Assert.True(import.SwarmHlsOptions.FundPinning);
 
             Assert.True(import.UploaderOptions.AcceptPurchaseOfAllBatches);
+            Assert.Equal(100, import.UploaderOptions.CompactLevel);
             Assert.True(import.UploaderOptions.IsDryRun);
             Assert.Equal(TimeSpan.FromDays(30), import.UploaderOptions.TtlPostageStamp);
 

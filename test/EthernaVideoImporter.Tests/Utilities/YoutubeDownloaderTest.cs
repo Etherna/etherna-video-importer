@@ -70,7 +70,11 @@ namespace Etherna.VideoImporter.Utilities
                 },
                 uFileProvider);
             var encodingService = new EncodingService(ffMpegService, ioServiceMock.Object);
-            receiptService = new ReceiptService(encodingService, ioServiceMock.Object, uFileProvider);
+            receiptService = new ReceiptService(
+                encodingService,
+                ioServiceMock.Object,
+                uFileProvider,
+                new VideoUploaderServiceOptions());
             youtubeDownloader = new YoutubeDownloader(
                 encodingService,
                 ffMpegService,

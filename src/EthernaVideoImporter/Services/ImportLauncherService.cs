@@ -69,6 +69,7 @@ namespace Etherna.VideoImporter.Services
 
             var uploaderOptions = services.GetRequiredService<VideoUploaderServiceOptions>();
             uploaderOptions.AcceptPurchaseOfAllBatches = importOptions.AutoPurchaseBatches.IsFound;
+            uploaderOptions.CompactLevel = importOptions.CompactLevel.Value;
             uploaderOptions.IsDryRun = eviOptions.IsDryRun.IsFound;
             uploaderOptions.TtlPostageStamp = TimeSpan.FromDays(importOptions.TtlPostageStamp.Value);
 

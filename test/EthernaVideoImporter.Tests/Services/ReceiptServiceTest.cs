@@ -48,6 +48,7 @@ namespace Etherna.VideoImporter.Services
         private readonly ReceiptService receiptService;
         private readonly TempDirectory tempDirectory = new();
         private readonly IUFileProvider uFileProvider = TestData.BuildUFileProvider();
+        private readonly VideoUploaderServiceOptions uploaderOptions = new();
         private readonly TestVideoMetadata videoMetadata = new(
             Mock.Of<IVideoProvider>(),
             "my-id",
@@ -61,7 +62,7 @@ namespace Etherna.VideoImporter.Services
         {
             projectDirectory = new WorkingDirectory(tempDirectory.DirPath).GetProjectDirectory("video");
             encodingServiceMock.Setup(e => e.GetVideoEncodingSettings()).Returns(["-preset", "medium"]);
-            receiptService = new ReceiptService(encodingServiceMock.Object, ioServiceMock.Object, uFileProvider);
+            receiptService = new ReceiptService(encodingServiceMock.Object, ioServiceMock.Object, uFileProvider, uploaderOptions);
             videoUploaderService = new VideoUploaderService(
                 Mock.Of<IAppVersionService>(),
                 chunkService,
@@ -69,7 +70,7 @@ namespace Etherna.VideoImporter.Services
                 Mock.Of<IGatewayService>(),
                 new Hasher(),
                 ioServiceMock.Object,
-                new VideoUploaderServiceOptions(),
+                uploaderOptions,
                 receiptService,
                 TimeProvider.System,
                 new VideoManifestService(chunkService),
@@ -224,6 +225,7 @@ namespace Etherna.VideoImporter.Services
 
         [Theory]
         [InlineData("no change", true)]
+        [InlineData("another compaction level", true)] //it changes the chunks of the files, not the files
         [InlineData("another source", false)]
         [InlineData("a source without a state", false)]
         [InlineData("other encoding settings", false)]
@@ -239,6 +241,7 @@ namespace Etherna.VideoImporter.Services
             var sourceState = SourceState;
             switch (change)
             {
+                case "another compaction level": uploaderOptions.CompactLevel = 0; break;
                 case "another source": sourceState = ["video: another", SourceState[1]]; break;
                 case "a source without a state": sourceState = null; break;
                 case "other encoding settings": ChangeEncodingSettings(); break;
@@ -263,6 +266,7 @@ namespace Etherna.VideoImporter.Services
 
         [Theory]
         [InlineData("no change", true)]
+        [InlineData("another compaction level", false)]
         [InlineData("another source", false)]
         [InlineData("a source without a state", false)]
         [InlineData("other encoding settings", false)]
@@ -281,6 +285,7 @@ namespace Etherna.VideoImporter.Services
             var sourceState = SourceState;
             switch (change)
             {
+                case "another compaction level": uploaderOptions.CompactLevel = 0; break;
                 case "another source": sourceState = ["video: another", SourceState[1]]; break;
                 case "a source without a state": sourceState = null; break;
                 case "other encoding settings": ChangeEncodingSettings(); break;

@@ -19,10 +19,22 @@ namespace Etherna.VideoImporter.Options
     internal sealed class VideoUploaderServiceOptions
     {
         // Consts.
+        /// <summary>
+        /// The highest level: a chunk tries its keys only until one places it in a bucket with the fewest chunks, so
+        /// a lower limit spares little work, and leaves the buckets less even
+        /// </summary>
+        public const ushort DefaultCompactLevel = ushort.MaxValue;
         public static readonly TimeSpan DefaultTtlPostageStamp = TimeSpan.FromDays(365);
 
         // Properties.
         public bool AcceptPurchaseOfAllBatches { get; set; }
+
+        /// <summary>
+        /// The compaction level of the chunks of an upload: the keys tried for each chunk, to place it in the bucket
+        /// of the postage batch with the fewest chunks, 0 for none. A compacted chunk is encrypted with its key, and
+        /// the reference of its file holds it
+        /// </summary>
+        public ushort CompactLevel { get; set; } = DefaultCompactLevel;
         public bool IsDryRun { get; set; } //move on IndexService when ready https://etherna.atlassian.net/browse/EVI-109
         public TimeSpan TtlPostageStamp { get; set; } = DefaultTtlPostageStamp;
     }
