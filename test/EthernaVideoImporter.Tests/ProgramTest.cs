@@ -588,23 +588,11 @@ namespace Etherna.VideoImporter
                 Path.GetDirectoryName(typeof(object).Assembly.Location)!, "..", "..", "..",
                 OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
 
-            using var process = new Process();
-            process.StartInfo = new ProcessStartInfo(dotnetHostPath)
-            {
-                RedirectStandardError = true,
-                RedirectStandardOutput = true
-            };
-            process.StartInfo.ArgumentList.Add(typeof(Program).Assembly.Location);
-            foreach (var arg in args)
-                process.StartInfo.ArgumentList.Add(arg);
-
-            process.Start();
-            await Task.WhenAll(
-                process.StandardOutput.ReadToEndAsync(),
-                process.StandardError.ReadToEndAsync());
-            await process.WaitForExitAsync();
-
-            return process.ExitCode;
+            var result = await Process.RunAndCaptureTextAsync(
+                dotnetHostPath,
+                [typeof(Program).Assembly.Location, .. args],
+                TestContext.Current.CancellationToken);
+            return result.ExitStatus.ExitCode;
         }
     }
 }

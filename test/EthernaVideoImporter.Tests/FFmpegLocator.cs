@@ -40,11 +40,7 @@ namespace Etherna.VideoImporter
         {
             try
             {
-                using var process = Process.Start(
-                    new ProcessStartInfo(binaryPath, "-version") { RedirectStandardOutput = true }) ??
-                    throw new InvalidOperationException($"Can't start {binaryPath}");
-                var versionOutput = process.StandardOutput.ReadToEnd();
-                process.WaitForExit();
+                var versionOutput = Process.RunAndCaptureText(binaryPath, ["-version"]).StandardOutput;
                 return FFmpegService.TryReadLibavformatMajorVersion(versionOutput) >=
                        FFmpegService.MinLibavformatMajorVersion;
             }
