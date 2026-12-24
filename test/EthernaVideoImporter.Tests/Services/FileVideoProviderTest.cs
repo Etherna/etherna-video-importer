@@ -392,6 +392,36 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
+        public async Task TryGetSourceState_ChangesWithTheAudioRenditionOfAnHlsVideo()
+        {
+            // Setup.
+            //the best stream of a local HLS video plays with an audio rendition: another file that FFmpeg reads
+            var encoding = TestData.BuildHlsVideoEncoding(
+                uFileProvider,
+                tempDirectory.GetPath("hls"),
+                [(720, 1280)],
+                withAudioRendition: true);
+            ffMpegServiceMock
+                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(
+                    It.IsAny<BasicUUri>(),
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<SwarmAddress?>()))
+                .ReturnsAsync(encoding);
+            var metadata = await ListFetchedVideoAsync(videoPath);
+            var state = videoProvider.TryGetSourceState(metadata);
+
+            // Action.
+            await File.AppendAllTextAsync(
+                Assert.Single(encoding.Renditions).PlaylistFile.UUri.OriginalUri,
+                "more",
+                TestContext.Current.CancellationToken);
+
+            // Assert.
+            Assert.NotNull(state);
+            Assert.NotEqual(state, videoProvider.TryGetSourceState(metadata));
+        }
+
+        [Fact]
         public async Task TryGetSourceState_ChangesWithTheFileAndItsThumbnail()
         {
             // Setup.
@@ -414,6 +444,49 @@ namespace Etherna.VideoImporter.Services
             // Assert.
             Assert.All(states, Assert.NotNull);
             Assert.Equal(states.Count, states.Select(state => string.Join('\n', state!)).Distinct().Count());
+        }
+
+        [Fact]
+        public async Task TryGetSourceState_IsNullWhenTheAudioRenditionOfAnHlsVideoIsOnline()
+        {
+            // Setup.
+            //the stream is a local file, the audio it plays with is not: it can change with no sign of it
+            var localEncoding = TestData.BuildHlsVideoEncoding(uFileProvider, tempDirectory.GetPath("hls"), [(720, 1280)]);
+            var localVariant = Assert.IsType<HlsVideoVariant>(localEncoding.BestVariant);
+            FileBase[] audioFiles = new[] { "playlist.m3u8", "0.ts" }
+                .Select(name => new FileBase(
+                    10,
+                    name,
+                    uFileProvider.BuildNewUFile(
+                        new BasicUUri($"https://example.com/audio/{name}", UUriKind.OnlineAbsolute)),
+                    null))
+                .ToArray();
+            var audioRendition = new HlsRendition(audioFiles[0], [audioFiles[1]], HlsRenditionType.Audio, "audio", null);
+            ffMpegServiceMock
+                .Setup(f => f.DecodeVideoEncodingFromUUriAsync(
+                    It.IsAny<BasicUUri>(),
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<SwarmAddress?>()))
+                .ReturnsAsync(new HlsVideoEncoding(
+                    localEncoding.Duration,
+                    localEncoding.EncodingDirectoryPath,
+                    localEncoding.MasterFile,
+                    [
+                        new HlsVideoVariant(
+                            localVariant.EntryFile,
+                            localVariant.MediaFiles.ToArray(),
+                            localVariant.Height,
+                            localVariant.Width,
+                            localVariant.Codecs,
+                            audioRendition)
+                    ],
+                    [],
+                    [audioRendition],
+                    []));
+            var metadata = await ListFetchedVideoAsync(videoPath);
+
+            // Assert.
+            Assert.Null(videoProvider.TryGetSourceState(metadata));
         }
 
         [Fact]

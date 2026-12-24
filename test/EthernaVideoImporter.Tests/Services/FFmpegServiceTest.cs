@@ -614,12 +614,60 @@ namespace Etherna.VideoImporter.Services
             }
         }
 
+        [FFmpegFact]
+        public async Task EncodeVideoAsync_EncodesAgainAnHlsVariantWithAnOnlineAudioRendition()
+        {
+            // Setup.
+            //a local stream, which plays with an audio rendition read from its url: it can change with no sign of it
+            var ffMpegService = BuildFFmpegService();
+            using var server = new FakeWebServer();
+            var localVariant = Assert.IsType<HlsVideoVariant>((await EncodeAsync(
+                ffMpegService,
+                samples.VideoPath,
+                VideoType.Hls,
+                [360],
+                new EncodedVideoDirectory(server.DirPath))).BestVariant);
+            var onlineVariant = Assert.IsType<HlsVideoVariant>((await ffMpegService.DecodeVideoEncodingFromUUriAsync(
+                new BasicUUri($"{server.BaseUrl}video/master.m3u8", UUriKind.OnlineAbsolute),
+                TestContext.Current.CancellationToken)).BestVariant);
+            var inputVariant = new HlsVideoVariant(
+                localVariant.EntryFile,
+                localVariant.MediaFiles.ToArray(),
+                localVariant.Height,
+                localVariant.Width,
+                localVariant.Codecs,
+                onlineVariant.AudioRendition);
+            var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("reused"));
+            await ffMpegService.EncodeVideoAsync(
+                inputVariant,
+                [360],
+                VideoType.Hls,
+                outputDirectory,
+                TestContext.Current.CancellationToken);
+            var previousFilePath = Path.Combine(outputDirectory.DirPath, "previous");
+            await File.WriteAllTextAsync(previousFilePath, "content", TestContext.Current.CancellationToken);
+
+            // Action.
+            var result = await ffMpegService.EncodeVideoAsync(
+                inputVariant,
+                [360],
+                VideoType.Hls,
+                outputDirectory,
+                TestContext.Current.CancellationToken);
+
+            // Assert.
+            //what the output directory held is deleted, and the stream is encoded with its audio
+            Assert.False(File.Exists(previousFilePath));
+            Assert.Single(Assert.IsType<HlsVideoEncoding>(result).Renditions);
+        }
+
         [FFmpegTheory]
         [InlineData("output heights")]
         [InlineData("input written")]
         [InlineData("input size")]
         [InlineData("encoding not completed")]
         [InlineData("online input")]
+        [InlineData("audio rendition written")]
         public async Task EncodeVideoAsync_EncodesAgainWithoutTheSameEncodingCompletedInTheOutputDirectory(
             string difference)
         {
@@ -629,13 +677,25 @@ namespace Etherna.VideoImporter.Services
             using var otherServer = new FakeWebServer();
             var sourceFilePath = tempDirectory.GetPath("source.mp4");
             File.Copy(samples.VideoPath, sourceFilePath);
-            var inputVariant = (difference == "online input" ?
-                await ffMpegService.DecodeVideoEncodingFromUUriAsync(
+            var inputVariant = (difference switch
+            {
+                "online input" => await ffMpegService.DecodeVideoEncodingFromUUriAsync(
                     new BasicUUri(
                         await PublishOnlineHlsVideoAsync(ffMpegService, mainServer, otherServer),
                         UUriKind.OnlineAbsolute),
-                        TestContext.Current.CancellationToken) :
-                await DecodeAsync(ffMpegService, sourceFilePath)).BestVariant;
+                    TestContext.Current.CancellationToken),
+
+                //a local HLS video, whose stream plays with an audio rendition: another file
+                "audio rendition written" => await DecodeAsync(
+                    ffMpegService,
+                    Assert.IsType<HlsVideoEncoding>(await EncodeAsync(
+                        ffMpegService,
+                        sourceFilePath,
+                        VideoType.Hls,
+                        [360],
+                        new EncodedVideoDirectory(tempDirectory.GetPath("hls-source")))).MasterFile.UUri.OriginalUri),
+                _ => await DecodeAsync(ffMpegService, sourceFilePath)
+            }).BestVariant;
             var outputDirectory = new EncodedVideoDirectory(tempDirectory.GetPath("reused"));
             await ffMpegService.EncodeVideoAsync(
                 inputVariant,
@@ -663,6 +723,11 @@ namespace Etherna.VideoImporter.Services
                 case "encoding not completed":
                     File.Delete(Path.Combine(outputDirectory.DirPath, FFmpegService.EncodingCompletionFileName));
                     break;
+                case "audio rendition written":
+                    var audioPlaylistPath = Assert.IsType<HlsVideoVariant>(inputVariant)
+                        .AudioRendition!.PlaylistFile.UUri.OriginalUri;
+                    File.SetLastWriteTimeUtc(audioPlaylistPath, File.GetLastWriteTimeUtc(audioPlaylistPath).AddSeconds(1));
+                    break;
             }
 
             // Action.
@@ -681,6 +746,48 @@ namespace Etherna.VideoImporter.Services
             ioServiceMock.Verify(
                 io => io.WriteLine(It.Is<string>(s => s.EndsWith("already encoded by a run before", StringComparison.Ordinal))),
                 Times.Never);
+        }
+
+        [FFmpegFact]
+        public async Task EncodeVideoAsync_EncodesAnHlsVariantWithItsAudioInside()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+
+            // Action.
+            var result = await EncodeAsync(ffMpegService, samples.HlsVideoWithAudioInsidePath, VideoType.Hls, [360]);
+
+            // Assert.
+            //the best stream, with the audio it carries as its rendition
+            var encoding = Assert.IsType<HlsVideoEncoding>(result);
+            Assert.Equal([(360, 640), (360, 640)], encoding.Variants.Select(v => (v.Height, v.Width)));
+            Assert.InRange(
+                await ReadFormatTimeAsync("duration", Assert.Single(encoding.Renditions).PlaylistFile.UUri.OriginalUri),
+                1.9,
+                2.2);
+        }
+
+        [FFmpegFact]
+        public async Task EncodeVideoAsync_EncodesAnHlsVariantWithTheAudioRenditionOfItsGroup()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+
+            // Action.
+            var result = await EncodeAsync(ffMpegService, samples.HlsVideoWithTwoAudioGroupsPath, VideoType.Hls, [360]);
+
+            // Assert.
+            //the best stream is not the first of the master playlist, and plays with the audio of the second group,
+            //the stereo one: a file of its own, which lasts as the video
+            var encoding = Assert.IsType<HlsVideoEncoding>(result);
+            Assert.Equal([(360, 640), (360, 640)], encoding.Variants.Select(v => (v.Height, v.Width)));
+            var audioPlaylistPath = Assert.Single(encoding.Renditions).PlaylistFile.UUri.OriginalUri;
+            Assert.Equal(
+                "2",
+                await RunFFprobeAsync(
+                    "-v", "error", "-show_entries", "stream=channels", "-of", "csv=p=0",
+                    audioPlaylistPath));
+            Assert.InRange(await ReadFormatTimeAsync("duration", audioPlaylistPath), 1.9, 2.2);
         }
 
         [FFmpegFact]
@@ -718,6 +825,12 @@ namespace Etherna.VideoImporter.Services
                     Path.Combine("avc1-360p", "playlist.m3u8")
                 ],
                 encoding.Variants.Select(v => Path.GetRelativePath(outputDirectory.DirPath, v.EntryFile.UUri.OriginalUri)));
+
+            //with the audio rendition it plays with, read from its url too, which lasts as the video
+            Assert.InRange(
+                await ReadFormatTimeAsync("duration", Assert.Single(encoding.Renditions).PlaylistFile.UUri.OriginalUri),
+                1.9,
+                2.2);
         }
 
         [FFmpegFact]
@@ -898,6 +1011,24 @@ namespace Etherna.VideoImporter.Services
         }
 
         [FFmpegFact]
+        public async Task EncodeVideoAsync_EncodesToMp4AnHlsVariantWithItsAudioRendition()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+
+            // Action.
+            var result = await EncodeAsync(ffMpegService, samples.HlsVideoWithTwoAudioGroupsPath, VideoType.Mp4, [360]);
+
+            // Assert.
+            //the file has the stereo audio that its stream plays with
+            Assert.Equal(
+                "2",
+                await RunFFprobeAsync(
+                    "-v", "error", "-select_streams", "a", "-show_entries", "stream=channels", "-of", "csv=p=0",
+                    Assert.Single(result.Variants).EntryFile.UUri.OriginalUri));
+        }
+
+        [FFmpegFact]
         public async Task EncodeVideoAsync_EncodesToMp4TheHeightsUpToTheSourceOne()
         {
             // Setup.
@@ -920,6 +1051,30 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal(
                 [Path.Combine(outputDirectory.DirPath, "720.mp4"), Path.Combine(outputDirectory.DirPath, "360.mp4")],
                 encoding.Variants.Select(v => v.EntryFile.UUri.OriginalUri));
+        }
+
+        [FFmpegFact]
+        public async Task EncodeVideoAsync_KeepsTheAudioRenditionOfAnHlsVariantAtItsTime()
+        {
+            // Setup.
+            var ffMpegService = BuildFFmpegService();
+
+            // Action.
+            var result = await EncodeAsync(ffMpegService, samples.HlsVideoWithLateAudioPath, VideoType.Hls, [360]);
+
+            // Assert.
+            //the audio starts 1 second after the video, as in the source, and the video is whole: FFmpeg starts each
+            //of its inputs at zero, and a master playlist where the last of its streams starts
+            var encoding = Assert.IsType<HlsVideoEncoding>(result);
+            var audioStartTime = await ReadFormatTimeAsync(
+                "start_time",
+                Assert.Single(encoding.Renditions).PlaylistFile.UUri.OriginalUri);
+            Assert.Equal(2, encoding.Variants.Count);
+            foreach (var videoPlaylistPath in encoding.Variants.Select(v => v.EntryFile.UUri.OriginalUri))
+            {
+                Assert.InRange(audioStartTime - await ReadFormatTimeAsync("start_time", videoPlaylistPath), 0.9, 1.1);
+                Assert.InRange(await ReadFormatTimeAsync("duration", videoPlaylistPath), 1.9, 2.2);
+            }
         }
 
         [Fact]
@@ -1566,6 +1721,14 @@ namespace Etherna.VideoImporter.Services
             }
             return boxTypes;
         }
+
+        /// <summary>
+        /// Read a time that FFprobe gives of a media file, or of a playlist, in seconds: its duration, or its start time
+        /// </summary>
+        private static async Task<double> ReadFormatTimeAsync(string entryName, string filePath) =>
+            double.Parse(
+                await RunFFprobeAsync("-v", "error", "-show_entries", $"format={entryName}", "-of", "csv=p=0", filePath),
+                CultureInfo.InvariantCulture);
 
         private static async Task<string> RunFFprobeAsync(params string[] args)
         {

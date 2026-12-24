@@ -19,7 +19,7 @@ namespace Etherna.VideoImporter.Models.FFmpeg
 {
     /// <summary>
     /// A video encoding that FFmpeg completed, written in its output directory: an encoding of the same command, with
-    /// its input unchanged, takes the files there
+    /// its inputs unchanged, takes the files there
     /// </summary>
     internal sealed class EncodingCompletionDto
     {
@@ -27,7 +27,11 @@ namespace Etherna.VideoImporter.Models.FFmpeg
         [SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "A DTO")]
         public required string[] Args { get; init; }
         public required TimeSpan Duration { get; init; }
-        public required DateTime InputLastWriteTimeUtc { get; init; }
-        public required long InputLength { get; init; }
+
+        /// <summary>
+        /// The state of each input, a local file: its path, its size and the time it was last written
+        /// </summary>
+        [SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "A DTO")]
+        public required string[] InputStates { get; init; }
     }
 }
