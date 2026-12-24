@@ -59,6 +59,7 @@ namespace Etherna.VideoImporter.Services
         // Fields.
         private readonly Mock<IAppVersionService> appVersionServiceMock = new();
         private readonly ChunkService chunkService = new();
+        private readonly List<(PostageBatchId BatchId, int Depth)> dilutedBatches = [];
         private readonly Mock<IEthernaUserIndexClient> ethernaIndexClientMock = new();
         private readonly Mock<IGatewayService> gatewayServiceMock = new();
         private readonly Hasher hasher = new();
@@ -360,6 +361,9 @@ namespace Etherna.VideoImporter.Services
             Assert.NotEmpty(uploadedBucketIds);
             Assert.All(uploadedBucketIds, id => Assert.Equal(1u, collisions[id]));
             Assert.Equal(uploadedBucketIds.Length, uploadedBucketIds.Distinct().Count());
+
+            //the batch has place for them all, so it stays as deep as it is
+            VerifyNoDilution();
         }
 
         [Theory]
@@ -556,6 +560,107 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
+        public async Task UploadVideoAsync_DilutesAGivenBatchToTheDepthThatItsChunksNeed()
+        {
+            // Setup.
+            //three chunks of the manifest in one bucket of a batch whose buckets are full with two chunks each: the
+            //five chunks of that bucket need two levels more
+            var video = await BuildHlsVideoAsync();
+            SetupFullGivenBatch();
+            var videoManifestServiceMock = new Mock<IVideoManifestService>();
+            videoManifestServiceMock
+                .Setup(s => s.CreateVideoManifestChunksAsync(
+                    It.IsAny<VideoManifest>(),
+                    It.IsAny<string>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<IPostageStamper?>(),
+                    It.IsAny<ushort>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync((VideoManifest _, string _, bool _, IPostageStamper? postageStamper, ushort _, CancellationToken _) =>
+                {
+                    for (var i = 0; i < 3; i++)
+                        postageStamper!.Stamp(SwarmHash.FromString(i.ToString("x64", CultureInfo.InvariantCulture)));
+                    return TestData.BuildReference(1);
+                });
+            var videoUploaderService = BuildVideoUploaderService(
+                customVideoManifestService: videoManifestServiceMock.Object);
+
+            // Action.
+            await UploadManifestAsync(videoUploaderService, video);
+
+            // Assert.
+            //each level halves the time that the batch lasts
+            Assert.Equal((KeptBatchId, PostageBatch.MinDepth + 2), Assert.Single(dilutedBatches));
+            ioServiceMock.Verify(
+                io => io.WriteLine(
+                    "Diluting postage batch... Depth: from 17 to 19, days to the expiration: from 300.0 to 75.0"),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_DilutesAGivenBatchWithNoPlaceForTheManifest()
+        {
+            // Setup.
+            //every purchase and dilution is accepted: a question would deny this one
+            var video = await BuildHlsVideoAsync();
+            SetupFullGivenBatch();
+            ioServiceMock.Setup(io => io.ReadKey(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(new ConsoleKeyInfo('n', ConsoleKey.N, false, false, false));
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            await UploadManifestAsync(videoUploaderService, video);
+
+            // Assert.
+            //a chunk of the manifest in a full bucket asks for a level more, which halves the time that the batch lasts
+            Assert.Equal((KeptBatchId, PostageBatch.MinDepth + 1), Assert.Single(dilutedBatches));
+            ioServiceMock.Verify(
+                io => io.WriteLine(
+                    "Diluting postage batch... Depth: from 17 to 18, days to the expiration: from 300.0 to 150.0"),
+                Times.Once);
+            ioServiceMock.Verify(io => io.ReadKey(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+
+            Assert.Empty(purchasedBatches);
+            Assert.NotEmpty(uploadedChunkBatches);
+            Assert.All(uploadedChunkBatches, b => Assert.Equal(KeptBatchId, b.BatchId));
+            ethernaIndexClientMock.Verify(
+                c => c.PublishNewVideoAsync(
+                    video.EthernaPermalinkReference!.Value,
+                    KeptBatchId,
+                    It.IsAny<CancellationToken>()),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_DilutesNoBatchWithTheGatewayInDryMode()
+        {
+            // Setup.
+            //the gateway service in dry mode dilutes nothing, so the batch never has the new depth
+            var video = await BuildHlsVideoAsync();
+            SetupFullGivenBatch(isDilutionRefused: true);
+            gatewayServiceMock.SetupGet(g => g.IsDryMode).Returns(true);
+            var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions
+            {
+                AcceptPurchaseOfAllBatches = true,
+                IsDryRun = true
+            });
+
+            // Action.
+            await UploadManifestAsync(videoUploaderService, video);
+
+            // Assert.
+            //the run tells the dilution that it would ask for, and doesn't wait for it
+            ioServiceMock.Verify(
+                io => io.WriteLine(
+                    "Diluting postage batch... Depth: from 17 to 18, days to the expiration: from 300.0 to 150.0"),
+                Times.Once);
+            VerifyNoDilution();
+            gatewayServiceMock.Verify(
+                g => g.GetPostageBatchAsync(KeptBatchId, It.IsAny<CancellationToken>()),
+                Times.Once);
+            Assert.Empty(uploadedChunkBatches);
+        }
+
+        [Fact]
         public async Task UploadVideoAsync_DoesNotBuyABatchWhenOneIsGiven()
         {
             // Setup.
@@ -633,34 +738,48 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
-        public async Task UploadVideoAsync_FailsWhenAGivenBatchHasNoPlaceForTheManifest()
+        public async Task UploadVideoAsync_FailsWhenADilutedBatchKeepsItsDepth()
         {
             // Setup.
+            //the node never gives the batch with the depth of its dilution
             var video = await BuildHlsVideoAsync();
-            SetupPostageBatchBuckets(
-                Enumerable.Repeat(2u, PostageBuckets.BucketsSize).ToArray(),
-                PostageBatch.MinDepth);
-            var videoUploaderService = BuildVideoUploaderService();
-            await videoUploaderService.CreateContentChunksAsync(
-                video,
-                projectDirectory,
-                TestContext.Current.CancellationToken);
+            SetupFullGivenBatch();
+            SetupPostageBatch(TimeSpan.FromDays(300), PostageBatch.MinDepth);
+            var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+            var videoUploaderService = BuildVideoUploaderService(timeProvider: timeProvider);
 
             // Action.
-            var exception = await Assert.ThrowsAsync<PostageBucketFullException>(() =>
-                videoUploaderService.UploadVideoAsync(
-                    video,
-                    true,
-                    false,
-                    false,
-                    OwnerAddress,
-                    projectDirectory,
-                    TestContext.Current.CancellationToken,
-                    KeptBatchId));
+            var uploadTask = UploadManifestAsync(videoUploaderService, video);
+            await WaitForDilutedBatchAsync(uploadTask, timeProvider, PostageBatchUsablePoller.DefaultTimeout * 2);
 
             // Assert.
-            //a chunk uploaded to a full bucket would take the stamp of another one
-            Assert.Equal(KeptBatchId, exception.BatchId);
+            Assert.True(uploadTask.IsCompleted);
+            var exception = await Assert.ThrowsAsync<TimeoutException>(() => uploadTask);
+            Assert.Equal(
+                $"Postage batch {KeptBatchId} did not reach depth 18 within {PostageBatchUsablePoller.DefaultTimeout}",
+                exception.Message);
+            Assert.Single(dilutedBatches);
+            Assert.Empty(uploadedChunkBatches);
+            VerifyNotPublished();
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_FailsWithoutDilutingWhenTheGivenBatchCanNotBeRead()
+        {
+            // Setup.
+            //the gateway answers the batch with the error of its node, and without the time that it lasts
+            var video = await BuildHlsVideoAsync();
+            SetupFullGivenBatch(isDilutionRefused: true);
+            SetupPostageBatch(TimeSpan.Zero, PostageBatch.MinDepth, exists: false, error: "node unreachable");
+            var videoUploaderService = BuildVideoUploaderService();
+
+            // Action.
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => UploadManifestAsync(videoUploaderService, video));
+
+            // Assert.
+            Assert.Equal($"Unable to read postage batch {KeptBatchId}: node unreachable", exception.Message);
+            VerifyNoDilution();
             Assert.Empty(uploadedChunkBatches);
             VerifyNotPublished();
         }
@@ -1045,6 +1164,39 @@ namespace Etherna.VideoImporter.Services
             VerifyNotPublished();
         }
 
+        [Fact]
+        public async Task UploadVideoAsync_StopsWaitingForADilutedBatchWhenTheRunIsCanceled()
+        {
+            // Setup.
+            //the run is canceled while the batch is waited for, at its first read after the dilution
+            var video = await BuildHlsVideoAsync();
+            SetupFullGivenBatch();
+            using var cancellation = new CancellationTokenSource();
+            var readsCount = 0;
+            gatewayServiceMock
+                .Setup(g => g.GetPostageBatchAsync(KeptBatchId, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    if (++readsCount == 2)
+                        cancellation.Cancel();
+                    return Task.FromResult(BuildPostageBatchResponse(TimeSpan.FromDays(300), PostageBatch.MinDepth));
+                });
+            var videoUploaderService = BuildVideoUploaderService(
+                timeProvider: new FakeTimeProvider(DateTimeOffset.UtcNow));
+
+            // Action.
+            //the time doesn't pass: only the cancellation ends the wait
+            var exception = await Record.ExceptionAsync(() =>
+                UploadManifestAsync(videoUploaderService, video, cancellation.Token)
+                    .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+
+            // Assert.
+            Assert.IsType<OperationCanceledException>(exception, exactMatch: false);
+            Assert.Equal(2, readsCount);
+            Assert.Empty(uploadedChunkBatches);
+            VerifyNotPublished();
+        }
+
         [Theory]
         [InlineData(nameof(IGatewayService.ChunksBulkUploadAsync))]
         [InlineData(nameof(IGatewayService.CreatePinAsync))]
@@ -1163,6 +1315,29 @@ namespace Etherna.VideoImporter.Services
         }
 
         [Fact]
+        public async Task UploadVideoAsync_ThrowsWhenTheUserDeniesTheDilution()
+        {
+            // Setup.
+            var video = await BuildHlsVideoAsync();
+            SetupFullGivenBatch();
+            ioServiceMock.Setup(io => io.ReadKey(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(new ConsoleKeyInfo('n', ConsoleKey.N, false, false, false));
+            var videoUploaderService = BuildVideoUploaderService(new VideoUploaderServiceOptions());
+
+            // Assert.
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => UploadManifestAsync(videoUploaderService, video));
+            Assert.Equal("Batch dilution denied", exception.Message);
+            ioServiceMock.Verify(
+                io => io.ReadKey(
+                    "Confirm the batch dilution? Y to confirm, A to confirm all, N to deny [Y|a|n]",
+                    It.IsAny<CancellationToken>()),
+                Times.Once);
+            VerifyNoDilution();
+            Assert.Empty(uploadedChunkBatches);
+            VerifyNotPublished();
+        }
+
+        [Fact]
         public async Task UploadVideoAsync_ThrowsWhenTheUserDeniesThePurchase()
         {
             // Setup.
@@ -1265,6 +1440,46 @@ namespace Etherna.VideoImporter.Services
             Assert.All(
                 uploadedChunkBatches,
                 b => Assert.InRange(b.Chunks.Length, 1, VideoUploaderService.ChunkBatchMaxSize));
+        }
+
+        [Fact]
+        public async Task UploadVideoAsync_UploadsOnADilutedBatchOnceItsNodeGivesItsNewDepth()
+        {
+            // Setup.
+            //after the dilution the node still gives the batch with its depth, then it can't read it, which the
+            //gateway answers with the error of the node and the depth that the dilution asked for, then it gives it
+            //with the new depth
+            var video = await BuildHlsVideoAsync();
+            SetupFullGivenBatch();
+            List<int> uploadsAtEachRead = [];
+            gatewayServiceMock
+                .Setup(g => g.GetPostageBatchAsync(KeptBatchId, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    uploadsAtEachRead.Add(uploadedChunkBatches.Count);
+                    return Task.FromResult(uploadsAtEachRead.Count switch
+                    {
+                        <= 2 => BuildPostageBatchResponse(TimeSpan.FromDays(300), 17),
+                        3 => BuildPostageBatchResponse(
+                            TimeSpan.Zero, 18, exists: false, isUsable: false, error: "node unreachable"),
+                        _ => BuildPostageBatchResponse(TimeSpan.FromDays(150), 18)
+                    });
+                });
+            var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+            var videoUploaderService = BuildVideoUploaderService(timeProvider: timeProvider);
+
+            // Action.
+            var uploadTask = UploadManifestAsync(videoUploaderService, video);
+            await WaitForDilutedBatchAsync(uploadTask, timeProvider, PostageBatchUsablePoller.DefaultTimeout / 2);
+
+            // Assert.
+            //the read before the dilution, and three after it: no chunk is uploaded before the last one
+            Assert.True(uploadTask.IsCompleted);
+            await uploadTask;
+            Assert.Equal([0, 0, 0, 0], uploadsAtEachRead);
+            Assert.Single(dilutedBatches);
+            Assert.NotEmpty(uploadedChunkBatches);
+            Assert.All(uploadedChunkBatches, b => Assert.Equal(KeptBatchId, b.BatchId));
         }
 
         [Fact]
@@ -2063,6 +2278,38 @@ namespace Etherna.VideoImporter.Services
                 projectDirectory);
 
         /// <summary>
+        /// Set the batch of the published video as one of the minimum depth whose buckets are all full, which lasts
+        /// 300 days, and which its node gives with the depth of a dilution as soon as it is asked for
+        /// </summary>
+        /// <param name="isDilutionRefused">Whether a dilution fails, for a test where none is asked for</param>
+        private void SetupFullGivenBatch(bool isDilutionRefused = false)
+        {
+            SetupPostageBatchBuckets(
+                Enumerable.Repeat(2u, PostageBuckets.BucketsSize).ToArray(),
+                PostageBatch.MinDepth);
+            gatewayServiceMock
+                .Setup(g => g.GetPostageBatchAsync(KeptBatchId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => dilutedBatches.Count == 0 ?
+                    BuildPostageBatchResponse(TimeSpan.FromDays(300), PostageBatch.MinDepth) :
+                    BuildPostageBatchResponse(TimeSpan.FromDays(150), dilutedBatches[^1].Depth));
+            gatewayServiceMock
+                .Setup(g => g.DilutePostageBatchAsync(
+                    It.IsAny<PostageBatchId>(),
+                    It.IsAny<int>(),
+                    It.IsAny<XDaiValue?>(),
+                    It.IsAny<ulong?>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync((PostageBatchId batchId, int depth, XDaiValue? _, ulong? _, CancellationToken _) =>
+                {
+                    if (isDilutionRefused)
+                        throw new InvalidOperationException("The batch must not be diluted");
+
+                    dilutedBatches.Add((batchId, depth));
+                    return EthTxHash.Zero;
+                });
+        }
+
+        /// <summary>
         /// Set what the gateway answers for the batch of a run before
         /// </summary>
         private void SetupPostageBatch(
@@ -2114,6 +2361,46 @@ namespace Etherna.VideoImporter.Services
                 TestContext.Current.CancellationToken);
         }
 
+        /// <summary>
+        /// Upload the manifest alone of a video, with the batch of its published one
+        /// </summary>
+        private async Task UploadManifestAsync(
+            VideoUploaderService videoUploaderService,
+            SourceVideo video,
+            CancellationToken? cancellationToken = null)
+        {
+            await videoUploaderService.CreateContentChunksAsync(
+                video,
+                projectDirectory,
+                TestContext.Current.CancellationToken);
+            await videoUploaderService.UploadVideoAsync(
+                video,
+                true,
+                false,
+                false,
+                OwnerAddress,
+                projectDirectory,
+                cancellationToken ?? TestContext.Current.CancellationToken,
+                KeptBatchId);
+        }
+
+        /// <summary>
+        /// Let the time pass once the batch is diluted, until the upload ends, or for the given time at most
+        /// </summary>
+        private async Task WaitForDilutedBatchAsync(Task uploadTask, FakeTimeProvider timeProvider, TimeSpan maxWait)
+        {
+            var waited = TimeSpan.Zero;
+            while (!uploadTask.IsCompleted && waited < maxWait)
+            {
+                if (dilutedBatches.Count > 0)
+                {
+                    timeProvider.Advance(PostageBatchUsablePoller.DefaultPollInterval);
+                    waited += PostageBatchUsablePoller.DefaultPollInterval;
+                }
+                await Task.Delay(5, TestContext.Current.CancellationToken);
+            }
+        }
+
         private async Task VerifyAllChunksUploadedAsync()
         {
             var createdHashes = (await new LocalDirectoryChunkStore(projectDirectory.ChunksDirectory.ContentDir.DirPath)
@@ -2126,6 +2413,16 @@ namespace Etherna.VideoImporter.Services
             Assert.Equal(uploadedHashes.Length, uploadedHashes.Distinct().Count());
             Assert.Equal(createdHashes.Order(), uploadedHashes.Order());
         }
+
+        private void VerifyNoDilution() =>
+            gatewayServiceMock.Verify(
+                g => g.DilutePostageBatchAsync(
+                    It.IsAny<PostageBatchId>(),
+                    It.IsAny<int>(),
+                    It.IsAny<XDaiValue?>(),
+                    It.IsAny<ulong?>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Never);
 
         private void VerifyNotPublished()
         {

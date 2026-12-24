@@ -27,6 +27,9 @@ namespace Etherna.VideoImporter.Options
         public static readonly TimeSpan DefaultTtlPostageStamp = TimeSpan.FromDays(365);
 
         // Properties.
+        /// <summary>
+        /// Whether every purchase and every dilution of a postage batch is accepted, without asking the user
+        /// </summary>
         public bool AcceptPurchaseOfAllBatches { get; set; }
 
         /// <summary>

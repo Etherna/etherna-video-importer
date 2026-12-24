@@ -33,7 +33,7 @@ namespace Etherna.VideoImporter.Commands.Evi
         // Options.
         //general
         public CommandOption<string> CustomFFmpegFolderPath { get; } = new("-f", "--ffmpeg-path", "Path to FFmpeg folder (default: search to <app_dir>/FFmpeg or global install)");
-        public CommandOption AutoPurchaseBatches { get; } = new("-a", "--auto-purchase", "Accept automatically purchase of all batches");
+        public CommandOption AutoPurchaseBatches { get; } = new("-a", "--auto-purchase", "Accept automatically the purchase and the dilution of all batches");
         public CommandOption<string> OutputFilePath { get; } = new("-w", "--write-file", "Write the result of each video as a JSON line to a file, or to the standard output with '-'");
         public CommandOption<string> CustomWorkingDirectory { get; } = new(null, "--working-dir", "Use custom working directory (default: etherna-video in the cache directory of the user)");
 

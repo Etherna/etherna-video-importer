@@ -194,30 +194,17 @@ namespace Etherna.VideoImporter.Services
             // Count the chunks that the postage batch of the upload holds before the manifest.
             //one stamper counts them and the ones of the manifest, which is compacted in the buckets they leave free,
             //and counts once a chunk of the manifest that repeats one of them. A given batch is the one of the
-            //published video, with the chunks of every upload made with it: the node tells its buckets. It is counted
-            //as an immutable one, so a chunk that finds its bucket full fails the upload here, where the node of a
-            //batch that is not would give it the stamp of another chunk
+            //published video, with the chunks of every upload made with it: the node tells its buckets. No bucket has
+            //a limit here: the fullest one tells the depth that the batch needs, and a given batch that is less deep
+            //is diluted to it before the upload, where its node would give a chunk the stamp of another one, or
+            //refuse it
             var givenBatchBuckets = batchId is null ?
                 null :
                 await gatewayService.GetPostageBatchBucketsAsync(batchId.Value, cancellationToken);
             using var postageBuckets = new PostageBuckets(givenBatchBuckets?.Collisions.ToArray());
             var postageStamper = new PostageStamper(
                 new FakeSigner(),
-                new PostageStampIssuer(
-                    givenBatchBuckets is null ?
-                        PostageBatch.MaxDepthInstance :
-                        new PostageBatch(
-                            batchId!.Value,
-                            amount: null,
-                            blockNumber: 0,
-                            givenBatchBuckets.Depth,
-                            exists: true,
-                            isImmutable: true,
-                            isUsable: true,
-                            label: null,
-                            ttl: TimeSpan.Zero,
-                            utilization: 0),
-                    buckets: postageBuckets),
+                new PostageStampIssuer(PostageBatch.MaxDepthInstance, buckets: postageBuckets),
                 new MemoryStampStore());
 
             //the batch that a run before bought, when this one takes it again, holds the chunks of the files in the
@@ -275,10 +262,19 @@ namespace Etherna.VideoImporter.Services
             chunkFiles.AddRange(manifestChunkHashes.Select(hash => GetChunkFilePath(manifestChunksStore, hash)));
             video.EthernaPermalinkReference = videoManifestReference;
             
+            // Dilute the given batch, if it is less deep than its chunks need.
+            var requiredBatchDepth = postageStamper.StampIssuer.Buckets.RequiredPostageBatchDepth;
+            if (givenBatchBuckets is not null && requiredBatchDepth > givenBatchBuckets.Depth)
+                await DilutePostageBatchAsync(
+                    batchId!.Value,
+                    givenBatchBuckets.Depth,
+                    requiredBatchDepth,
+                    cancellationToken);
+
             // Take the batch of a run before, or create a new one, if required.
             batchId ??= await GetPostageBatchAsync(
                 batchReceipt,
-                postageStamper.StampIssuer.Buckets.RequiredPostageBatchDepth,
+                requiredBatchDepth,
                 chunkFiles.Select(chunkPath => SwarmHash.FromString(Path.GetFileNameWithoutExtension(chunkPath))),
                 manifestChunkHashes.Select(hash => hash.ToString()).ToArray(),
                 projectDirectory,
@@ -389,6 +385,35 @@ namespace Etherna.VideoImporter.Services
 
         // Helpers.
         /// <summary>
+        /// Ask the user to confirm an operation on a postage batch, unless they are all accepted
+        /// </summary>
+        /// <param name="operation">The name of the operation</param>
+        /// <param name="cancellationToken">The cancellation token</param>
+        /// <exception cref="InvalidOperationException">The user denied the operation</exception>
+        private void ConfirmBatchOperation(string operation, CancellationToken cancellationToken)
+        {
+            if (options.AcceptPurchaseOfAllBatches)
+                return;
+
+            while (true)
+                switch (ioService.ReadKey(
+                            $"Confirm the batch {operation}? Y to confirm, A to confirm all, N to deny [Y|a|n]",
+                            cancellationToken))
+                {
+                    case { Key: ConsoleKey.Y or ConsoleKey.Enter }:
+                        return;
+                    case { Key: ConsoleKey.A }:
+                        options.AcceptPurchaseOfAllBatches = true;
+                        return;
+                    case { Key: ConsoleKey.N }:
+                        throw new InvalidOperationException($"Batch {operation} denied");
+                    default:
+                        ioService.WriteLine("Invalid selection");
+                        break;
+                }
+        }
+
+        /// <summary>
         /// Create the chunks of a file, compacted, and give the file its Swarm reference
         /// </summary>
         /// <param name="file">The file</param>
@@ -426,32 +451,7 @@ namespace Etherna.VideoImporter.Services
 
             //user confirmation
             ioService.WriteLine($"Creating postage batch... Depth: {batchDepth}, Amount: {amount.ToPlurString()}, BZZ price: {bzzPrice}");
-            if (!options.AcceptPurchaseOfAllBatches)
-            {
-                bool validSelection = false;
-
-                while (validSelection == false)
-                {
-                    switch (ioService.ReadKey(
-                                "Confirm the batch purchase? Y to confirm, A to confirm all, N to deny [Y|a|n]",
-                                cancellationToken))
-                    {
-                        case { Key: ConsoleKey.Y }:
-                        case { Key: ConsoleKey.Enter }:
-                            validSelection = true;
-                            break;
-                        case { Key: ConsoleKey.A }:
-                            options.AcceptPurchaseOfAllBatches = true;
-                            validSelection = true;
-                            break;
-                        case { Key: ConsoleKey.N }:
-                            throw new InvalidOperationException("Batch purchase denied");
-                        default:
-                            ioService.WriteLine("Invalid selection");
-                            break;
-                    }
-                }
-            }
+            ConfirmBatchOperation("purchase", cancellationToken);
 
             //create batch
             var (batchId, _) = await gatewayService.BuyPostageBatchAsync(
@@ -469,6 +469,61 @@ namespace Etherna.VideoImporter.Services
                 cancellationToken: cancellationToken);
             ioService.WriteLine($"Postage batch: {batchId}");
             return batchId;
+        }
+
+        /// <summary>
+        /// Dilute a postage batch to a higher depth, with the confirmation of the user, and wait until its node
+        /// gives it with the new depth
+        /// </summary>
+        /// <param name="batchId">The batch</param>
+        /// <param name="depth">The depth of the batch</param>
+        /// <param name="newDepth">The depth to dilute the batch to</param>
+        /// <param name="cancellationToken">The cancellation token</param>
+        private async Task DilutePostageBatchAsync(
+            PostageBatchId batchId,
+            int depth,
+            int newDepth,
+            CancellationToken cancellationToken)
+        {
+            //a dilution costs no BZZ: it splits what the batch has left over twice the chunks for each level it
+            //adds, so the batch lasts half the time, with every file of the video on it. A batch that can't be read
+            //now tells no time, and its node can't dilute it
+            var response = await gatewayService.GetPostageBatchAsync(batchId, cancellationToken);
+            if (response.Error is not null)
+                throw new InvalidOperationException($"Unable to read postage batch {batchId}: {response.Error}");
+            var ttl = response.PostageBatch.Ttl;
+
+            //user confirmation
+            ioService.WriteLine($"Postage batch {batchId} has no place for the chunks to upload");
+            ioService.WriteLine(
+                $"Diluting postage batch... Depth: from {depth} to {newDepth}, " +
+                $"days to the expiration: from {ttl.TotalDays:N1} to {(ttl / (1 << (newDepth - depth))).TotalDays:N1}");
+            ConfirmBatchOperation("dilution", cancellationToken);
+
+            //in dry mode the gateway dilutes nothing, and the batch would never have the new depth
+            if (gatewayService.IsDryMode)
+                return;
+
+            await gatewayService.DilutePostageBatchAsync(batchId, newDepth, cancellationToken: cancellationToken);
+
+            //the nodes take a chunk in the new places of the batch once they have read its dilution from the chain,
+            //as its node, which gives it with the new depth then. An answer with an error doesn't come from the
+            //node: its depth is the one that the dilution asked for
+            ioService.Write("Waiting for batch diluted... (it may take a while)");
+            var waitStartTimestamp = timeProvider.GetTimestamp();
+            while (true)
+            {
+                response = await gatewayService.GetPostageBatchAsync(batchId, cancellationToken);
+                if (response.Error is null && response.PostageBatch.Depth >= newDepth)
+                    break;
+
+                if (timeProvider.GetElapsedTime(waitStartTimestamp) >= PostageBatchUsablePoller.DefaultTimeout)
+                    throw new TimeoutException(
+                        $"Postage batch {batchId} did not reach depth {newDepth} within {PostageBatchUsablePoller.DefaultTimeout}");
+
+                await Task.Delay(PostageBatchUsablePoller.DefaultPollInterval, timeProvider, cancellationToken);
+            }
+            ioService.WriteLine(". Done");
         }
 
         private static string GetChunkFilePath(LocalDirectoryChunkStore chunkStore, SwarmHash hash) =>
