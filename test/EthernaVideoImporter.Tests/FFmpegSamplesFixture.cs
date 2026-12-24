@@ -27,6 +27,9 @@ namespace Etherna.VideoImporter
         private readonly Lazy<string> audioPath;
         private readonly Lazy<string> audioWithCoverPath;
         private readonly Lazy<string> highFrameRateVideoPath;
+        private readonly Lazy<string> hlsVideoWithAudioInsidePath;
+        private readonly Lazy<string> hlsVideoWithLateAudioPath;
+        private readonly Lazy<string> hlsVideoWithTwoAudioGroupsPath;
         private readonly Lazy<string> longVideoPath;
         private readonly Lazy<string> lowResolutionVideoPath;
         private readonly Lazy<string> oddHeightVideoPath;
@@ -43,6 +46,34 @@ namespace Etherna.VideoImporter
             audioPath = new(CreateAudio);
             audioWithCoverPath = new(CreateAudioWithCover);
             highFrameRateVideoPath = new(() => CreateVideo("high-frame-rate.mp4", 320, 240, false, 1, 300));
+            hlsVideoWithAudioInsidePath = new(() => CreateHlsVideo(
+                "hls-audio-inside",
+                [
+                    "-f", "lavfi", "-i", "testsrc=size=640x360:rate=10:duration=2",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                    "-map", "0:v", "-map", "0:v", "-map", "1:a", "-map", "1:a",
+                    "-s:v:0", "320x180", "-s:v:1", "640x360"
+                ],
+                "v:0,a:0,name:180p v:1,a:1,name:360p"));
+            hlsVideoWithLateAudioPath = new(() => CreateHlsVideo(
+                "hls-late-audio",
+                [
+                    "-f", "lavfi", "-i", "testsrc=size=640x360:rate=10:duration=2",
+                    "-itsoffset", "1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                    "-map", "0:v", "-map", "1:a"
+                ],
+                "a:0,agroup:audio,default:yes,name:audio v:0,agroup:audio,name:360p"));
+            hlsVideoWithTwoAudioGroupsPath = new(() => CreateHlsVideo(
+                "hls-two-audio-groups",
+                [
+                    "-f", "lavfi", "-i", "testsrc=size=640x360:rate=10:duration=2",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                    "-map", "0:v", "-map", "0:v", "-map", "1:a", "-map", "1:a",
+                    "-s:v:0", "320x180", "-s:v:1", "640x360",
+                    "-ac:a:0", "1", "-ac:a:1", "2"
+                ],
+                "a:0,agroup:mono,default:yes,name:audio-mono a:1,agroup:stereo,default:yes,name:audio-stereo " +
+                "v:0,agroup:mono,name:180p v:1,agroup:stereo,name:360p"));
             longVideoPath = new(CreateLongVideo);
             lowResolutionVideoPath = new(() => CreateVideo("low-resolution.mp4", 320, 240, true));
             oddHeightVideoPath = new(CreateOddHeightVideo);
@@ -67,6 +98,25 @@ namespace Etherna.VideoImporter
 
         /// <summary>A 320x240 video of 1 second at 300 frames per second, without any audio track</summary>
         public string HighFrameRateVideoPath => highFrameRateVideoPath.Value;
+
+        /// <summary>
+        /// The master playlist of an HLS video of 2 seconds, whose streams have their audio inside: a 320x180 one and
+        /// a 640x360 one, in this order
+        /// </summary>
+        public string HlsVideoWithAudioInsidePath => hlsVideoWithAudioInsidePath.Value;
+
+        /// <summary>
+        /// The master playlist of a 640x360 HLS video of 2 seconds, with its audio in a rendition that starts 1 second
+        /// after the video, and lasts 1 second
+        /// </summary>
+        public string HlsVideoWithLateAudioPath => hlsVideoWithLateAudioPath.Value;
+
+        /// <summary>
+        /// The master playlist of an HLS video of 2 seconds, with its audio in the renditions of two groups: a 320x180
+        /// stream that plays with a mono audio, and a 640x360 one that plays with a stereo audio. The lowest stream
+        /// and its group are the first ones of the playlist
+        /// </summary>
+        public string HlsVideoWithTwoAudioGroupsPath => hlsVideoWithTwoAudioGroupsPath.Value;
 
         /// <summary>A 128x72 video of 100 hours at a frame every 10 seconds, without any audio track</summary>
         public string LongVideoPath => longVideoPath.Value;
@@ -140,6 +190,30 @@ namespace Etherna.VideoImporter
                 filePath
             ]);
             return filePath;
+        }
+
+        /// <summary>
+        /// Create an HLS video in a directory of its own, each stream in the directory of its name
+        /// </summary>
+        /// <param name="name">The name of the directory</param>
+        /// <param name="streamsArgs">The inputs, and the streams mapped from them</param>
+        /// <param name="streamMap">The streams of the video, as the HLS muxer of FFmpeg takes them</param>
+        /// <returns>The path of the master playlist</returns>
+        private string CreateHlsVideo(string name, string[] streamsArgs, string streamMap)
+        {
+            var directoryPath = tempDirectory.GetPath(name);
+            RunFFmpeg(
+            [
+                .. streamsArgs,
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                "-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod",
+                "-hls_segment_filename", Path.Combine(directoryPath, "%v/%d.ts"),
+                "-var_stream_map", streamMap,
+                "-master_pl_name", "master.m3u8",
+                Path.Combine(directoryPath, "%v/playlist.m3u8")
+            ]);
+            return Path.Combine(directoryPath, "master.m3u8");
         }
 
         private string CreateLongVideo()

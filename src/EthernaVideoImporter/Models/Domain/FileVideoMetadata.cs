@@ -195,10 +195,15 @@ namespace Etherna.VideoImporter.Models.Domain
         /// </summary>
         public string[]? TryGetSourceState()
         {
-            var sourceVideoUri = videoUri is BasicUUri ? VideoEncoding.BestVariant.EntryFile.UUri : videoUri;
-            return sourceVideoUri is SwarmUUri || sourceVideoUri.ToAbsoluteUri().UriKind == UUriKind.LocalAbsolute ?
+            //of a file that is not on Swarm, the files that FFmpeg reads: its best stream, and the audio rendition
+            //that an HLS one plays with
+            var bestVariant = videoUri is BasicUUri ? VideoEncoding.BestVariant : null;
+            (string Name, UUri Uri)[] sourceFiles = bestVariant is HlsVideoVariant { AudioRendition: { } audioRendition } ?
+                [("video", bestVariant.EntryFile.UUri), ("audio", audioRendition.PlaylistFile.UUri)] :
+                [("video", bestVariant?.EntryFile.UUri ?? videoUri)];
+            return sourceFiles.All(f => f.Uri is SwarmUUri || f.Uri.ToAbsoluteUri().UriKind == UUriKind.LocalAbsolute) ?
                 [
-                    $"video: {sourceVideoUri.ToFileState()}",
+                    .. sourceFiles.Select(f => $"{f.Name}: {f.Uri.ToFileState()}"),
                     $"thumbnail: {ThumbnailUri?.ToFileState() ?? "from the video"}"
                 ] :
                 null;

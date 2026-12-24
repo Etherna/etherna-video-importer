@@ -21,6 +21,7 @@ using Etherna.Sdk.Tools.Video.Services;
 using Etherna.SwarmSdk;
 using Etherna.SwarmSdk.Models;
 using Etherna.SwarmSdk.Stores;
+using Etherna.VideoImporter.Extensions;
 using Etherna.VideoImporter.Models.Domain.Directories;
 using Etherna.VideoImporter.Models.FFmpeg;
 using Etherna.VideoImporter.Options;
@@ -398,8 +399,22 @@ namespace Etherna.VideoImporter.Services
             if (outputHeights.All(height => height > inputVideoVariant.Height))
                 outputHeights = [inputVideoVariant.Height - inputVideoVariant.Height % 2];
 
-            // Compose FFmpeg command args.
+            // Find the inputs of FFmpeg.
+            //the audio of an HLS variant can be in a rendition, a playlist of its own: another input. FFmpeg starts
+            //each of its inputs at zero: with -isync the audio keeps the time it starts at after the variant, where
+            //a player plays it
             var inputUri = inputVideoVariant.EntryFile.UUri.ToAbsoluteUri();
+            var audioInputUri = (inputVideoVariant as HlsVideoVariant)?.AudioRendition?.PlaylistFile.UUri.ToAbsoluteUri();
+            List<string> inputArgs = [.. GetPlaylistInputOptions(inputUri.OriginalUri), "-i", inputUri.OriginalUri];
+            if (audioInputUri is not null)
+                inputArgs.AddRange(
+                [
+                    "-isync", "0",
+                    .. GetPlaylistInputOptions(audioInputUri.OriginalUri),
+                    "-i", audioInputUri.OriginalUri
+                ]);
+
+            // Compose FFmpeg command args.
             List<string> args;
             string? masterPlaylistPath = null;
             (string filePath, int height, int width)[] outputVariantRefs;
@@ -408,8 +423,8 @@ namespace Etherna.VideoImporter.Services
                 case VideoType.Dash: throw new NotImplementedException();
                 case VideoType.Hls:
                 {
-                    // Find the streams of the input: whether it has an audio stream to encode, and the frame rate of
-                    // its video, which the length of a GOP is counted in.
+                    // Find the streams of the variant: whether it has an audio stream to encode, when its audio is
+                    // not in a rendition, and the frame rate of its video, which the length of a GOP is counted in.
                     //a probe that fails is not an input without audio
                     var probeResult = await RunCommandAsync(
                         await GetFFprobeBinaryPathAsync(),
@@ -446,10 +461,13 @@ namespace Etherna.VideoImporter.Services
                         CoverPictureFrameRate;
 
                     args = BuildHlsFFmpegCommandArgs(
-                        inputUri.OriginalUri,
+                        inputArgs,
                         inputVideoVariant.Height,
                         inputVideoVariant.Width,
-                        inputStreams.Any(s => s.CodecType == "audio"),
+                        //the audio of the rendition, else the one that the variant carries
+                        audioInputUri is not null ? "1:a:0" :
+                        inputStreams.Any(s => s.CodecType == "audio") ? "0:a:0" :
+                        null,
                         inputFrameRate,
                         coverPictureDuration,
                         outputHeights,
@@ -460,6 +478,7 @@ namespace Etherna.VideoImporter.Services
                 }
                 case VideoType.Mp4:
                     args = BuildMp4FFmpegCommandArgs(
+                        inputArgs,
                         inputVideoVariant,
                         outputHeights,
                         outputDirectoryPath,
@@ -470,12 +489,15 @@ namespace Etherna.VideoImporter.Services
             }
 
             // Reuse the encoding of the same command that a run before completed in the output directory, with its
-            // input unchanged.
+            // inputs unchanged.
             //only a local input is known unchanged, by its size and the time it was last written
-            var inputFile = inputUri.UriKind == UUriKind.LocalAbsolute ? new FileInfo(inputUri.OriginalUri) : null;
+            UUri[] inputUris = audioInputUri is null ? [inputUri] : [inputUri, audioInputUri];
+            var inputStates = inputUris.All(uri => uri.UriKind == UUriKind.LocalAbsolute) ?
+                inputUris.Select(uri => uri.ToFileState()).ToArray() :
+                null;
             var completionFilePath = Path.Combine(outputDirectoryPath, EncodingCompletionFileName);
             EncodingCompletionDto? completion = null;
-            if (inputFile is not null && File.Exists(completionFilePath))
+            if (inputStates is not null && File.Exists(completionFilePath))
             {
                 //a completion that can't be read is not one
                 try
@@ -492,8 +514,7 @@ namespace Etherna.VideoImporter.Services
             TimeSpan duration;
             if (completion is not null &&
                 completion.Args.SequenceEqual(args) &&
-                completion.InputLastWriteTimeUtc == inputFile!.LastWriteTimeUtc &&
-                completion.InputLength == inputFile.Length)
+                completion.InputStates.SequenceEqual(inputStates!))
             {
                 ioService.WriteLine($"Variants [{outputHeightsText}] already encoded by a run before");
                 duration = completion.Duration;
@@ -568,7 +589,7 @@ namespace Etherna.VideoImporter.Services
                 // Complete the encoding, for the next run.
                 //written last: an output without its completion was not completed. Written whole, also when the run is
                 //canceled: a completion cut short would make the next run encode the video again
-                if (inputFile is not null)
+                if (inputStates is not null)
                     await File.WriteAllTextAsync(
                         completionFilePath,
                         JsonSerializer.Serialize(
@@ -576,8 +597,7 @@ namespace Etherna.VideoImporter.Services
                             {
                                 Args = args.ToArray(),
                                 Duration = duration,
-                                InputLastWriteTimeUtc = inputFile.LastWriteTimeUtc,
-                                InputLength = inputFile.Length
+                                InputStates = inputStates
                             },
                             EncodingCompletionJsonSerializerContext.Default.EncodingCompletionDto),
                         CancellationToken.None);
@@ -687,10 +707,10 @@ namespace Etherna.VideoImporter.Services
             //a video of every output height, with audio
             var inputHeight = outputHeights.Max();
             return BuildHlsFFmpegCommandArgs(
-                "input",
+                ["-i", "input"],
                 inputHeight,
                 inputHeight * 16 / 9,
-                true,
+                "0:a:0",
                 30,
                 null,
                 outputHeights,
@@ -762,10 +782,10 @@ namespace Etherna.VideoImporter.Services
 
         [SuppressMessage("ReSharper", "AppendToCollectionExpression")]
         private List<string> BuildHlsFFmpegCommandArgs(
-            string inputUri,
+            IEnumerable<string> inputArgs,
             int inputHeight,
             int inputWidth,
-            bool encodeAudio,
+            string? inputAudioStream,
             double inputFrameRate,
             decimal? coverPictureDuration,
             int[] outputHeights,
@@ -812,8 +832,7 @@ namespace Etherna.VideoImporter.Services
             // Build FFmpeg args.
             List<string> args = [];
 
-            args.AddRange(GetPlaylistInputOptions(inputUri));
-            args.Add("-i"); args.Add(inputUri);                                                     //input
+            args.AddRange(inputArgs);                                                               //inputs
 
             //a key frame at the same times in every stream, the start of each segment among them, so that a
             //player switches between the streams at the boundary of a segment
@@ -822,9 +841,9 @@ namespace Etherna.VideoImporter.Services
             //no frame rate over the one SVT-AV1 takes, which refuses a source over it
             args.Add("-fpsmax:v"); args.Add(Av1MaxFrameRate.ToString(CultureInfo.InvariantCulture));
 
-            if (encodeAudio)                                                                        //map input to streams
+            if (inputAudioStream is not null)                                                       //map input to streams
             {
-                args.Add("-map"); args.Add("0:a:0");
+                args.Add("-map"); args.Add(inputAudioStream);
             }
             foreach (var _ in outputStreams)
             {
@@ -832,7 +851,9 @@ namespace Etherna.VideoImporter.Services
             }
 
             //the audio is encoded once, in a rendition that every stream refers to, and that plays alone
-            List<string> streamMap = encodeAudio ? [$"a:0,agroup:audio,default:yes,name:{HlsAudioRenditionName}"] : [];
+            List<string> streamMap = inputAudioStream is not null ?
+                [$"a:0,agroup:audio,default:yes,name:{HlsAudioRenditionName}"] :
+                [];
 
             //no other key frame from the GOP length of the encoders. At least 2 frames: on a GOP of one FFmpeg asks
             //SVT-AV1 to take forced key frames in its own mode, which it refuses with a target bitrate
@@ -840,7 +861,9 @@ namespace Etherna.VideoImporter.Services
             for (int i = 0; i < outputStreams.Length; i++)                                          //build output streams
             {
                 var stream = outputStreams[i];
-                streamMap.Add(encodeAudio ? $"v:{i},agroup:audio,name:{stream.name}" : $"v:{i},name:{stream.name}");
+                streamMap.Add(inputAudioStream is not null ?
+                    $"v:{i},agroup:audio,name:{stream.name}" :
+                    $"v:{i},name:{stream.name}");
                 if (coverPictureDuration is not null)
                 {
                     //the picture, and its copies after it up to the end of the audio: a playlist of the frame alone
@@ -866,7 +889,7 @@ namespace Etherna.VideoImporter.Services
                 }
                 args.Add($"-g:v:{i}"); args.Add(gopLength.ToString(CultureInfo.InvariantCulture));
             }
-            if (encodeAudio)
+            if (inputAudioStream is not null)
             {
                 args.Add("-c:a"); args.Add("aac");                                                  //audio codec
             }
@@ -897,12 +920,14 @@ namespace Etherna.VideoImporter.Services
         /// <summary>
         /// Build FFmpeg command args to encode current source video
         /// </summary>
+        /// <param name="inputArgs">The args of the inputs of FFmpeg</param>
         /// <param name="inputVariant">Input video variant</param>
         /// <param name="outputHeights">Required output video heights</param>
         /// <param name="outputDirectory">The destination directory for encoded files</param>
         /// <param name="outputVariantRefs">Output video variant references</param>
         /// <returns>FFmpeg args list</returns>
         private List<string> BuildMp4FFmpegCommandArgs(
+            IEnumerable<string> inputArgs,
             VideoVariantBase inputVariant,
             int[] outputHeights,
             string outputDirectory,
@@ -929,7 +954,7 @@ namespace Etherna.VideoImporter.Services
             var args = new List<string>();
             var outputVariantRefsList = new List<(string filePath, int height, int width)>();
             
-            args.Add("-i"); args.Add(inputVariant.EntryFile.UUri.ToAbsoluteUri().OriginalUri); //input
+            args.AddRange(inputArgs);                                                          //inputs
 
             //all output variants
             foreach (var (height, width) in outputResolutions)
